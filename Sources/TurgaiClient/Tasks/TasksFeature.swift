@@ -60,35 +60,29 @@ package struct TasksFeature {
 
     @ObservableState
     package struct State: Equatable {
-        package var rows: IdentifiedArrayOf<Row> = []
-        /// Whether they're folded under their heading, whichever space is shown.
+        /// The shown space's tasks, each with its info while it's open.
+        package var rows: IdentifiedArrayOf<TaskItem.State> = []
+        /// The tasks folded away under their heading.
         package var collapsed = false
-        /// The task whose info is open, while one's is.
-        package var shown: TaskListing.ID?
     }
 
-    package enum Action {
-        /// `space` is shown: its tasks are followed until it isn't.
+    package enum Action: ViewAction {
+        /// The tasks of the space `space` are listed, as they change; none while no space is shown.
         case follow(SpaceID?)
-        /// Their heading: they're folded under it, or shown again.
-        case headingTapped
-        /// A task clicked: its info opens.
-        case rowTapped(TaskListing.ID)
-        /// Its info closed.
-        case infoDismissed
-        /// The tasks, as they are as they're followed.
         case current([Row])
-        /// One, as it's kept now: new, or changed.
         case kept(Row)
-        /// The one with this id isn't due any more.
         case ended(TaskListing.ID)
-        /// Something picked from a task's menu.
-        case picked(Command)
+        case rows(IdentifiedActionOf<TaskItem>)
         case delegate(Delegate)
 
         package enum Delegate: Equatable {
-            /// What went wrong, to show.
             case failed(String)
+        }
+        case view(View)
+
+        @CasePathable
+        package enum View {
+            case headingTapped
         }
     }
 
@@ -101,37 +95,31 @@ package struct TasksFeature {
             switch action {
             case .follow(let space):
                 state.rows = []
-                state.shown = nil
                 guard let space else { return .cancel(id: CancelID.following) }
                 return follow(space).cancellable(id: CancelID.following, cancelInFlight: true)
-
-            case .headingTapped:
+            case .view(.headingTapped):
                 state.collapsed.toggle()
                 return .none
-
-            case .rowTapped(let id):
-                state.shown = id
-                return .none
-
-            case .infoDismissed:
-                state.shown = nil
-                return .none
-
             case .current(let rows):
-                state.rows = IdentifiedArray(uniqueElements: rows)
-                if let shown = state.shown, state.rows[id: shown] == nil { state.shown = nil }
+                // Each row as it is now; one whose info is open keeps it open.
+                state.rows = IdentifiedArray(
+                    uniqueElements: rows.map { row in
+                        var item = state.rows[id: row.id] ?? TaskItem.State(row: row)
+                        item.row = row
+                        return item
+                    })
                 return .none
-
             case .kept(let row):
-                state.rows.updateOrAppend(row)
+                if state.rows[id: row.id] == nil {
+                    state.rows.append(TaskItem.State(row: row))
+                } else {
+                    state.rows[id: row.id]?.row = row
+                }
                 return .none
-
             case .ended(let id):
                 state.rows.remove(id: id)
-                if state.shown == id { state.shown = nil }
                 return .none
-
-            case .picked(let command):
+            case .rows(.element(_, .delegate(.picked(let command)))):
                 // What it changed comes as the task kept, or ended.
                 return .run { send in
                     do {
@@ -142,11 +130,13 @@ package struct TasksFeature {
                         await send(.delegate(.failed("Couldn't change the task.")))
                     }
                 }
-
+            case .rows:
+                return .none
             case .delegate:
                 return .none
             }
         }
+        .forEach(\.rows, action: \.rows) { TaskItem() }
     }
 
     /// `space`'s tasks: what they are, then each change, until it's cancelled; then they're left.
@@ -208,6 +198,100 @@ extension TasksFeature.Command {
         case .cancelSchedule(let schedule):
             .changeSchedule(in: schedule.chat, of: schedule.space, named: schedule.name, .cancel)
         case .cancelReminder(let reminder): .cancelReminder(in: reminder.chat, of: reminder.space, named: reminder.name)
+        }
+    }
+}
+
+/// A task in the list: pressed, its info opens beside it; from its menu, or its info, it's paused,
+/// resumed or cancelled.
+@Reducer
+package struct TaskItem {
+    package init() {}
+
+    @ObservableState
+    package struct State: Equatable, Identifiable {
+        package var row: TasksFeature.Row
+        /// Its info, open beside it while it is.
+        @Presents package var info: TaskInfo.State?
+
+        package init(row: TasksFeature.Row, info: TaskInfo.State? = nil) {
+            self.row = row
+            self.info = info
+        }
+
+        package var id: TaskListing.ID { row.id }
+    }
+
+    package enum Action: ViewAction {
+        case info(PresentationAction<TaskInfo.Action>)
+        case view(View)
+        case delegate(Delegate)
+
+        package enum View {
+            case tapped
+            case picked(TasksFeature.Command)
+        }
+
+        @CasePathable
+        package enum Delegate: Equatable {
+            /// Something to do to the task, picked from its menu or its info.
+            case picked(TasksFeature.Command)
+        }
+    }
+
+    package var body: some ReducerOf<Self> {
+        Reduce { state, action in
+            switch action {
+            case .view(.tapped):
+                state.info = TaskInfo.State()
+                return .none
+            case .view(.picked(let command)), .info(.presented(.delegate(.picked(let command)))):
+                return .send(.delegate(.picked(command)))
+            case .info, .delegate:
+                return .none
+            }
+        }
+        .ifLet(\.$info, action: \.info) { TaskInfo() }
+    }
+}
+
+/// A task's info, beside it: what's picked there is done to it, and the info closes.
+@Reducer
+package struct TaskInfo {
+    package init() {}
+
+    @ObservableState
+    package struct State: Equatable {
+        package init() {}
+    }
+
+    package enum Action: ViewAction {
+        case view(View)
+        case delegate(Delegate)
+
+        package enum View {
+            case picked(TasksFeature.Command)
+        }
+
+        @CasePathable
+        package enum Delegate: Equatable {
+            case picked(TasksFeature.Command)
+        }
+    }
+
+    @Dependency(\.dismiss) var dismiss
+
+    package var body: some ReducerOf<Self> {
+        Reduce { _, action in
+            switch action {
+            case .view(.picked(let command)):
+                return .run { send in
+                    await send(.delegate(.picked(command)))
+                    await dismiss()
+                }
+            case .delegate:
+                return .none
+            }
         }
     }
 }

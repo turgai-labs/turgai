@@ -81,7 +81,7 @@ struct SidebarFeatureTests {
         let store = TestStore(initialState: state) { SidebarFeature() }
         let family = SpaceSummary(id: familySpace, name: "Family", permissions: memberMay, status: .active)
         await store.send(.spaceJoined(family)) { $0.lists.spaces = [self.turgai, family] }
-        await store.send(.spaceSwitched(familySpace)) { $0.shownSpaceID = familySpace }
+        await store.send(.view(.spaceSwitched(familySpace))) { $0.shownSpaceID = familySpace }
         let home = SpaceSummary(id: familySpace, name: "Home", permissions: memberMay, status: .archived)
         await store.send(.spaceListed(home)) { $0.lists.spaces = [self.turgai, home] }
         await store.send(.spaceLeft(familySpace)) {
@@ -186,7 +186,7 @@ struct SidebarFeatureTests {
                 .init(id: self.dinner.id, title: "plan dinner", spaceID: turgaiSpace, people: 1),
             ]
         }
-        await store.send(.selected(trip.id)) {
+        await store.send(.view(.selected(trip.id))) {
             $0.selected = self.trip.id
             $0.shownSpaceID = turgaiSpace
             $0.lists.conversations[id: self.trip.id]?.unread = false
@@ -209,22 +209,22 @@ struct SidebarFeatureTests {
             $0.server.titleConversation = { _, _, _, title in titled.withValue { $0.append(title) } }
         }
 
-        await store.send(.conversationMenuPicked(dinner.id, .rename)) {
+        await store.send(.view(.conversationMenuPicked(dinner.id, .rename))) {
             $0.destination = .renaming(
                 .init(subject: .conversation(self.dinner.id, in: turgaiSpace), name: "plan dinner"))
         }
         await store.send(.destination(.presented(.renaming(.binding(.set(\.name, " Dinner ")))))) {
             $0.destination = .renaming(.init(subject: .conversation(self.dinner.id, in: turgaiSpace), name: " Dinner "))
         }
-        await store.send(.renameConfirmed) { $0.destination = nil }
+        await store.send(.view(.renameConfirmed)) { $0.destination = nil }
         await store.receive(\.renamed) { $0.lists.conversations[id: self.dinner.id]?.title = "Dinner" }
-        await store.send(.conversationMenuPicked(dinner.id, .rename)) {
+        await store.send(.view(.conversationMenuPicked(dinner.id, .rename))) {
             $0.destination = .renaming(.init(subject: .conversation(self.dinner.id, in: turgaiSpace), name: "Dinner"))
         }
         await store.send(.destination(.presented(.renaming(.binding(.set(\.name, " ")))))) {
             $0.destination = .renaming(.init(subject: .conversation(self.dinner.id, in: turgaiSpace), name: " "))
         }
-        await store.send(.renameConfirmed) { $0.destination = nil }
+        await store.send(.view(.renameConfirmed)) { $0.destination = nil }
         #expect(titled.value == ["Dinner"])
     }
 
@@ -259,31 +259,31 @@ struct SidebarFeatureTests {
             }
             $0.server.startConversation = { _, _ in self.trip }
         }
-        let adding = SidebarFeature.AddingSpace.State(session: session)
+        let adding = SidebarFeature.AddSpace.State(session: session)
 
-        await store.send(.addSpaceTapped) { $0.destination = .addingSpace(adding) }
-        await store.send(.destination(.presented(.addingSpace(.binding(.set(\.name, "Family")))))) {
-            $0.destination = .addingSpace(.init(session: self.session, name: "Family"))
+        await store.send(.view(.addSpaceTapped)) { $0.destination = .addSpace(adding) }
+        await store.send(.destination(.presented(.addSpace(.binding(.set(\.text, "Family")))))) {
+            $0.destination = .addSpace(.init(session: self.session, text: "Family"))
         }
-        // Its bot, as the bot step writes it.
-        var named = SidebarFeature.AddingSpace.State(session: session, name: "Family")
+        // A name: Next, and its bot, as the bot step writes it.
+        var named = SidebarFeature.AddSpace.State(session: session, text: "Family")
         named.bot = BotForm.State(session: session, name: "Family")
-        await store.send(.destination(.presented(.addingSpace(.nextTapped)))) {
-            $0.destination = .addingSpace(named)
+        await store.send(.destination(.presented(.addSpace(.view(.confirmTapped))))) {
+            $0.destination = .addSpace(named)
         }
         named.bot?.models = .asking
-        await store.receive(\.destination.presented.addingSpace.bot.shown) { $0.destination = .addingSpace(named) }
+        await store.receive(\.destination.presented.addSpace.bot.presented.shown) { $0.destination = .addSpace(named) }
         named.bot?.models = .found(["llama3"])
-        await store.receive(\.destination.presented.addingSpace.bot.modelsAnswered) {
-            $0.destination = .addingSpace(named)
+        await store.receive(\.destination.presented.addSpace.bot.presented.modelsAnswered) {
+            $0.destination = .addSpace(named)
         }
         named.bot?.model = "llama3"
-        await store.send(.destination(.presented(.addingSpace(.bot(.binding(.set(\.model, "llama3"))))))) {
-            $0.destination = .addingSpace(named)
+        await store.send(.destination(.presented(.addSpace(.bot(.presented(.binding(.set(\.model, "llama3")))))))) {
+            $0.destination = .addSpace(named)
         }
-        named.making = true
-        await store.send(.destination(.presented(.addingSpace(.makeTapped)))) { $0.destination = .addingSpace(named) }
-        await store.receive(\.destination.presented.addingSpace.delegate, .added(family)) {
+        named.adding = true
+        await store.send(.destination(.presented(.addSpace(.view(.makeTapped))))) { $0.destination = .addSpace(named) }
+        await store.receive(\.destination.presented.addSpace.delegate, .added(family)) {
             $0.destination = nil
             $0.lists.spaces = [self.turgai, family]
             $0.shownSpaceID = familySpace
@@ -291,28 +291,36 @@ struct SidebarFeatureTests {
         }
         await store.receive(\.delegate, .open(dinner.id))
 
-        await store.send(.addSpaceTapped) { $0.destination = .addingSpace(adding) }
-        await store.send(.destination(.presented(.addingSpace(.binding(.set(\.link, "turgai://join/family/x")))))) {
-            $0.destination = .addingSpace(.init(session: self.session, link: "turgai://join/family/x"))
+        // A link that isn't an invite names no space, and can't be confirmed.
+        await store.send(.view(.addSpaceTapped)) { $0.destination = .addSpace(adding) }
+        await store.send(.destination(.presented(.addSpace(.binding(.set(\.text, "turgai://join/family/x")))))) {
+            $0.destination = .addSpace(.init(session: self.session, text: "turgai://join/family/x"))
         }
-        await store.send(.destination(.presented(.addingSpace(.joinTapped))))
+        #expect(store.state.destination?.addSpace?.intent == nil)
+        await store.send(.destination(.presented(.addSpace(.view(.confirmTapped)))))
+        // An invite's link: Join, and one used up says so.
         let bad = "turgai://join/\(space)/bad"
-        await store.send(.destination(.presented(.addingSpace(.binding(.set(\.link, bad)))))) {
-            $0.destination = .addingSpace(.init(session: self.session, link: bad))
+        await store.send(.destination(.presented(.addSpace(.binding(.set(\.text, bad)))))) {
+            $0.destination = .addSpace(.init(session: self.session, text: bad))
         }
-        await store.send(.destination(.presented(.addingSpace(.joinTapped))))
-        await store.receive(\.destination.presented.addingSpace.failed) {
-            $0.destination = .addingSpace(
+        #expect(store.state.destination?.addSpace?.confirmTitle == "Join")
+        await store.send(.destination(.presented(.addSpace(.view(.confirmTapped))))) {
+            $0.destination = .addSpace(.init(session: self.session, text: bad, adding: true))
+        }
+        await store.receive(\.destination.presented.addSpace.failed) {
+            $0.destination = .addSpace(
                 .init(
-                    session: self.session, link: bad,
-                    problem: "That link didn't work: it may be used up or out of date."))
+                    session: self.session, text: bad,
+                    error: "That link didn't work: it may be used up or out of date."))
         }
         let good = "turgai://join/\(space)/good"
-        await store.send(.destination(.presented(.addingSpace(.binding(.set(\.link, good)))))) {
-            $0.destination = .addingSpace(.init(session: self.session, link: good))
+        await store.send(.destination(.presented(.addSpace(.binding(.set(\.text, good)))))) {
+            $0.destination = .addSpace(.init(session: self.session, text: good))
         }
-        await store.send(.destination(.presented(.addingSpace(.joinTapped))))
-        await store.receive(\.destination.presented.addingSpace.delegate, .added(work)) {
+        await store.send(.destination(.presented(.addSpace(.view(.confirmTapped))))) {
+            $0.destination = .addSpace(.init(session: self.session, text: good, adding: true))
+        }
+        await store.receive(\.destination.presented.addSpace.delegate, .added(work)) {
             $0.destination = nil
             $0.lists.spaces = [self.turgai, family, work]
             $0.shownSpaceID = work.id
@@ -366,14 +374,14 @@ struct SidebarFeatureTests {
 
         await store.send(.shown)
         await store.receive(\.read) { $0.bots = [helper] }
-        await store.send(.addTapped) { $0.form = BotForm.State(session: self.session) }
-        await store.receive(\.form.shown) { $0.form?.models = .asking }
-        await store.receive(\.form.modelsAnswered) { $0.form?.models = .found(["gpt-5"]) }
-        await store.send(.form(.binding(.set(\.name, "Chef")))) { $0.form?.name = "Chef" }
-        await store.send(.form(.binding(.set(\.model, "gpt-5")))) { $0.form?.model = "gpt-5" }
-        await store.send(.saveTapped) { $0.saving = true }
+        await store.send(.view(.addTapped)) { $0.editing = BotForm.State(session: self.session) }
+        await store.receive(\.editing.presented.shown) { $0.editing?.models = .asking }
+        await store.receive(\.editing.presented.modelsAnswered) { $0.editing?.models = .found(["gpt-5"]) }
+        await store.send(.editing(.presented(.binding(.set(\.name, "Chef"))))) { $0.editing?.name = "Chef" }
+        await store.send(.editing(.presented(.binding(.set(\.model, "gpt-5"))))) { $0.editing?.model = "gpt-5" }
+        await store.send(.view(.saveTapped)) { $0.saving = true }
         await store.receive(\.saved) {
-            $0.form = nil
+            $0.editing = nil
             $0.saving = false
         }
         await store.receive(\.read) { $0.bots = [helper, chef] }
@@ -381,18 +389,18 @@ struct SidebarFeatureTests {
         // Changed with a key typed, it's refused, and says why; its saved key is kept when none is.
         // Past here, the provider is asked for its models again, which isn't what's checked.
         store.exhaustivity = .off
-        await store.send(.changeTapped(chef)) {
-            $0.form = BotForm.State(session: self.session, changing: chef, in: familySpace)
+        await store.send(.view(.changeTapped(chef))) {
+            $0.editing = BotForm.State(session: self.session, changing: chef, in: familySpace)
         }
-        await store.send(.form(.binding(.set(\.apiKey, "sk-new"))))
-        await store.send(.saveTapped)
-        await store.receive(\.failed) { $0.problem = "No." }
-        await store.send(.form(.binding(.set(\.apiKey, ""))))
-        await store.send(.saveTapped)
+        await store.send(.editing(.presented(.binding(.set(\.apiKey, "sk-new")))))
+        await store.send(.view(.saveTapped))
+        await store.receive(\.failed) { $0.error = "No." }
+        await store.send(.editing(.presented(.binding(.set(\.apiKey, "")))))
+        await store.send(.view(.saveTapped))
         await store.receive(\.saved)
-        await store.send(.mainTapped(chef))
+        await store.send(.view(.mainTapped(chef)))
         await store.receive(\.saved)
-        await store.send(.removeTapped(helper))
+        await store.send(.view(.removeTapped(helper)))
         await store.receive(\.saved)
         await store.finish()
         #expect(
@@ -420,27 +428,26 @@ struct SidebarFeatureTests {
 
         await store.send(.shown)
         await store.receive(\.read)
-        await store.send(.addTapped) { $0.form = SidebarFeature.SpaceConnections.Form() }
-        var form = SidebarFeature.SpaceConnections.Form()
-        form.label = "Kids"
-        form.enabled = true
-        form.chatIDs = "42, x"
-        await store.send(.binding(.set(\.form, form))) { $0.form = form }
+        await store.send(.view(.addTapped)) { $0.editing = SidebarFeature.ConnectionForm.State() }
+        await store.send(.editing(.presented(.binding(.set(\.label, "Kids"))))) { $0.editing?.label = "Kids" }
+        await store.send(.editing(.presented(.binding(.set(\.enabled, true))))) { $0.editing?.enabled = true }
+        await store.send(.editing(.presented(.binding(.set(\.chatIDs, "42, x"))))) { $0.editing?.chatIDs = "42, x" }
         #expect(!store.state.canSave)
-        form.chatIDs = "42"
-        form.token = "123:abc"
-        await store.send(.binding(.set(\.form, form))) { $0.form = form }
-        await store.send(.saveTapped) { $0.saving = true }
+        await store.send(.editing(.presented(.binding(.set(\.chatIDs, "42"))))) { $0.editing?.chatIDs = "42" }
+        await store.send(.editing(.presented(.binding(.set(\.token, "123:abc"))))) { $0.editing?.token = "123:abc" }
+        await store.send(.view(.saveTapped)) { $0.saving = true }
         await store.receive(\.saved) {
-            $0.form = nil
+            $0.editing = nil
             $0.saving = false
         }
         await store.receive(\.read) { $0.connections = [kids] }
 
-        await store.send(.changeTapped(kids)) { $0.form = SidebarFeature.SpaceConnections.Form(changing: kids) }
-        await store.send(.saveTapped) { $0.saving = true }
+        await store.send(.view(.changeTapped(kids))) {
+            $0.editing = SidebarFeature.ConnectionForm.State(changing: kids)
+        }
+        await store.send(.view(.saveTapped)) { $0.saving = true }
         await store.receive(\.saved) {
-            $0.form = nil
+            $0.editing = nil
             $0.saving = false
         }
         await store.receive(\.read)
@@ -474,17 +481,17 @@ struct SidebarFeatureTests {
         }
         let inviting = SidebarFeature.Inviting.State(session: session, space: family)
 
-        await store.send(.spaceMenuPicked(.invite)) { $0.destination = .inviting(inviting) }
+        await store.send(.view(.spaceMenuPicked(.invite))) { $0.destination = .inviting(inviting) }
         await store.receive(\.destination.presented.inviting.shown)
         await store.receive(\.destination.presented.inviting.made) {
             $0.destination = .inviting(.init(session: self.session, space: family, invite: .made(link: link)))
         }
-        await store.send(.destination(.presented(.inviting(.copyTapped))))
+        await store.send(.destination(.presented(.inviting(.view(.copyTapped)))))
         await store.finish()
         #expect(copied.value == [link])
         await store.send(.destination(.dismiss)) { $0.destination = nil }
 
-        await store.send(.spaceMenuPicked(.invite)) { $0.destination = .inviting(inviting) }
+        await store.send(.view(.spaceMenuPicked(.invite))) { $0.destination = .inviting(inviting) }
         await store.receive(\.destination.presented.inviting.shown)
         await store.receive(\.destination.presented.inviting.failed) {
             $0.destination = .inviting(.init(session: self.session, space: family, invite: .failed))
@@ -562,14 +569,14 @@ struct SidebarFeatureTests {
                 return lunch
             }
         }
-        await store.send(.spaceSwitched(familySpace))
-        await store.send(.spaceSwitched(turgaiSpace)) {
+        await store.send(.view(.spaceSwitched(familySpace)))
+        await store.send(.view(.spaceSwitched(turgaiSpace))) {
             $0.shownSpaceID = turgaiSpace
             $0.selected = self.trip.id
             $0.lists.conversations[id: self.trip.id]?.unread = false
         }
         await store.receive(\.delegate, .open(trip.id))
-        await store.send(.spaceSwitched(workSpace)) { $0.shownSpaceID = workSpace }
+        await store.send(.view(.spaceSwitched(workSpace))) { $0.shownSpaceID = workSpace }
         await store.receive(\.started) {
             $0.lists.conversations.insert(.init(id: lunch.id, spaceID: workSpace, people: 1), at: 0)
             $0.selected = lunch.id
@@ -607,7 +614,7 @@ struct SidebarFeatureTests {
             }
         }
 
-        await store.send(.spaceMenuPicked(.archive)) { $0.destination = .alert(.archive(family)) }
+        await store.send(.view(.spaceMenuPicked(.archive))) { $0.destination = .alert(.archive(family)) }
         await store.send(.destination(.presented(.alert(.archiveConfirmed(familySpace))))) { $0.destination = nil }
         await store.receive(\.spaceStatusChanged) {
             $0.lists.spaces = [ours, archived]
@@ -619,7 +626,7 @@ struct SidebarFeatureTests {
         #expect(store.state.spaceChoices.map(\.id) == [turgaiSpace])
         #expect(store.state.spaceSections.map(\.status) == [.active, .archived])
 
-        await store.send(.spaceSwitched(familySpace)) {
+        await store.send(.view(.spaceSwitched(familySpace))) {
             $0.shownSpaceID = familySpace
             $0.selected = self.dinner.id
         }
@@ -629,7 +636,7 @@ struct SidebarFeatureTests {
         #expect(store.state.shownSpaceMenu == [.unarchive])
         #expect(store.state.entries.map(\.menu) == [[.delete]])
 
-        await store.send(.conversationMenuPicked(dinner.id, .delete)) { $0.destination = .alert(.delete(row)) }
+        await store.send(.view(.conversationMenuPicked(dinner.id, .delete))) { $0.destination = .alert(.delete(row)) }
         await store.send(.destination(.presented(.alert(.deleteConfirmed(dinner.id))))) { $0.destination = nil }
         await store.receive(\.conversationLeft) {
             $0.lists.conversations.remove(id: self.dinner.id)
@@ -638,7 +645,7 @@ struct SidebarFeatureTests {
         await store.receive(\.delegate, .close(archived))
         #expect(store.state.openTitle == "")
 
-        await store.send(.spaceMenuPicked(.unarchive))
+        await store.send(.view(.spaceMenuPicked(.unarchive)))
         await store.receive(\.spaceStatusChanged) { $0.lists.spaces = [ours, family] }
         await store.receive(\.delegate, .spaceChanged(family))
         await store.finish()
@@ -678,10 +685,10 @@ struct SidebarFeatureTests {
             }
         }
 
-        await store.send(.conversationMenuPicked(lunch, .leave))
+        await store.send(.view(.conversationMenuPicked(lunch, .leave)))
         await store.receive(\.failed) { $0.problem = "Not now." }
         refused.setValue(false)
-        await store.send(.conversationMenuPicked(dinner.id, .delete)) { $0.destination = .alert(.delete(row)) }
+        await store.send(.view(.conversationMenuPicked(dinner.id, .delete))) { $0.destination = .alert(.delete(row)) }
         await store.send(.destination(.presented(.alert(.deleteConfirmed(dinner.id))))) { $0.destination = nil }
         await store.receive(\.conversationLeft) {
             $0.lists.conversations.remove(id: self.dinner.id)
@@ -709,7 +716,7 @@ struct SidebarFeatureTests {
         state.peopleCounts = [turgaiSpace: 1, workSpace: 1]
         let store = TestStore(initialState: state) { SidebarFeature() }
 
-        await store.send(.spacesTapped) { $0.destination = .choosingSpace(.init()) }
+        await store.send(.view(.spacesTapped)) { $0.destination = .choosingSpace(.init()) }
         #expect(store.state.spaceSections.map(\.status) == [.active, .archived])
         await store.send(.destination(.presented(.choosingSpace(.binding(.set(\.search, "wo")))))) {
             $0.destination = .choosingSpace(.init(search: "wo"))
@@ -719,11 +726,11 @@ struct SidebarFeatureTests {
             $0.destination = .choosingSpace(.init(search: "home"))
         }
         #expect(store.state.spaceSections.isEmpty)
-        await store.send(.spacesSubmitted)
+        await store.send(.view(.spacesSubmitted))
         await store.send(.destination(.presented(.choosingSpace(.binding(.set(\.search, "WO")))))) {
             $0.destination = .choosingSpace(.init(search: "WO"))
         }
-        await store.send(.spacesSubmitted) {
+        await store.send(.view(.spacesSubmitted)) {
             $0.destination = nil
             $0.shownSpaceID = workSpace
             $0.selected = self.trip.id
@@ -881,13 +888,13 @@ struct MentionTests {
             $0.date = .constant(Date(timeIntervalSince1970: 2))
             $0.server.participants = { _, _, _ in [bob, cat] }
         }
-        await store.send(.mentioned(cat)) {
+        await store.send(.view(.mentioned(cat))) {
             $0.draft = "@cat "
             $0.to = [cat]
         }
         let request = SendMessageRequest(
             id: MessageID(rawValue: UUID(0)), text: "@cat", to: [ParticipantRef(kind: .person, id: "account-cat")])
-        await store.send(.submitted) {
+        await store.send(.view(.submitted)) {
             $0.draft = ""
             $0.to = []
             $0.open?.pending = [request]
@@ -920,12 +927,12 @@ struct MentionTests {
         }
 
         await store.send(.binding(.set(\.draft, "@b"))) { $0.draft = "@b" }
-        await store.send(.mentioned(bob)) {
+        await store.send(.view(.mentioned(bob))) {
             $0.draft = "@bob "
             $0.to = [bob]
         }
         await store.send(.binding(.set(\.draft, "@bob @"))) { $0.draft = "@bob @" }
-        await store.send(.mentioned(cat)) {
+        await store.send(.view(.mentioned(cat))) {
             $0.draft = "@bob @cat "
             $0.to = [bob, cat]
         }
@@ -934,7 +941,7 @@ struct MentionTests {
         let request = SendMessageRequest(
             id: MessageID(rawValue: UUID(0)), text: "@bob pasta?",
             to: [ParticipantRef(kind: .person, id: "account-bob")])
-        await store.send(.sendTapped) {
+        await store.send(.view(.sendTapped)) {
             $0.draft = ""
             $0.to = []
             $0.open?.pending = [request]
@@ -962,10 +969,10 @@ struct MentionTests {
 
         await store.send(.binding(.set(\.draft, "@b"))) { $0.draft = "@b" }
         #expect(store.state.picked == bob)
-        await store.send(.markMoved(by: 1)) { $0.marked = bea }
-        await store.send(.markMoved(by: 1)) { $0.marked = bob }
-        await store.send(.markMoved(by: -1)) { $0.marked = bea }
-        await store.send(.submitted) {
+        await store.send(.view(.markMoved(by: 1))) { $0.marked = bea }
+        await store.send(.view(.markMoved(by: 1))) { $0.marked = bob }
+        await store.send(.view(.markMoved(by: -1))) { $0.marked = bea }
+        await store.send(.view(.submitted)) {
             $0.draft = "@bea "
             $0.to = [bea]
             $0.marked = nil
@@ -974,7 +981,7 @@ struct MentionTests {
 
         let request = SendMessageRequest(
             id: MessageID(rawValue: UUID(0)), text: "@bea", to: [ParticipantRef(kind: .person, id: "account-bea")])
-        await store.send(.submitted) {
+        await store.send(.view(.submitted)) {
             $0.draft = ""
             $0.to = []
             $0.open?.pending = [request]

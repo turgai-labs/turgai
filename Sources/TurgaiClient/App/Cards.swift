@@ -63,24 +63,26 @@ package struct CardView: View {
                 .transition(.blurReplace)
             }
         }
-        .padding(40)
-        .glassEffect(.regular, in: .rect(cornerRadius: 32))
+        .padding(Spacing.page)
+        .glassEffect(.regular, in: .rect(cornerRadius: Corner.card))
     }
 }
 
 /// Which server to talk to, written once: the card's content, for an app with no server of its own.
 private struct AddressView: View {
+    @ScaledMetric(relativeTo: .largeTitle) private var avatar = Size.avatar
+    @ScaledMetric(relativeTo: .body) private var width = Size.card
     @Binding var address: String
     /// Why what was written isn't an address.
     let notice: String?
     let connect: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: Spacing.large) {
             Image.skylark
                 .resizable()
                 .scaledToFit()
-                .frame(width: 56, height: 56)
+                .frame(width: avatar, height: avatar)
                 .foregroundStyle(Color.turgaiAccent)
             Text("Your Turgai")
                 .font(.largeTitle.weight(.heavy))
@@ -110,22 +112,24 @@ private struct AddressView: View {
                 .controlSize(.large)
                 .disabled(address.isEmpty)
         }
-        .frame(maxWidth: 420, alignment: .leading)
+        .frame(maxWidth: width, alignment: .leading)
     }
 }
 
 /// Signs in to the server, or creates a chat account there: the card's content.
 private struct LoginView: View {
+    @ScaledMetric(relativeTo: .largeTitle) private var avatar = Size.avatar
+    @ScaledMetric(relativeTo: .body) private var width = Size.card
     @Binding var form: AppFeature.LoginForm
     let submit: () -> Void
     let switchMode: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: Spacing.large) {
             Image.skylark
                 .resizable()
                 .scaledToFit()
-                .frame(width: 56, height: 56)
+                .frame(width: avatar, height: avatar)
                 .foregroundStyle(Color.turgaiAccent)
             Text(form.title)
                 .font(.largeTitle.weight(.heavy))
@@ -144,7 +148,7 @@ private struct LoginView: View {
                 title: form.title, switchPrompt: form.switchPrompt, isSubmitting: form.isSubmitting,
                 isFilled: form.isFilled, submit: submit, switchMode: switchMode)
         }
-        .frame(maxWidth: 360, alignment: .leading)
+        .frame(maxWidth: width, alignment: .leading)
         .animation(.smooth, value: form.mode)
     }
 }
@@ -152,16 +156,18 @@ private struct LoginView: View {
 /// Shown until the chat is ready: a bold statement, and the next step; another server can be chosen
 /// instead of one it was told the address of. The card's content.
 private struct WaitingView: View {
+    @ScaledMetric(relativeTo: .largeTitle) private var avatar = Size.avatar
+    @ScaledMetric(relativeTo: .body) private var width = Size.card
     let waiting: AppFeature.Waiting
     let openSetup: () -> Void
     let changeServer: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: Spacing.large) {
             Image.skylark
                 .resizable()
                 .scaledToFit()
-                .frame(width: 56, height: 56)
+                .frame(width: avatar, height: avatar)
                 .foregroundStyle(Color.turgaiAccent)
             Text(waiting.title)
                 .font(.largeTitle.weight(.heavy))
@@ -193,7 +199,7 @@ private struct WaitingView: View {
                     .foregroundStyle(Color.signalBlue)
             }
         }
-        .frame(maxWidth: 420, alignment: .leading)
+        .frame(maxWidth: width, alignment: .leading)
     }
 }
 
@@ -231,7 +237,7 @@ private struct LoginFields: View {
     let submit: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Spacing.medium) {
             TextField("Username", text: $username)
                 .textContentType(.username)
                 .typedVerbatim()
@@ -263,7 +269,7 @@ private struct LoginActions: View {
     let switchMode: () -> Void
 
     var body: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: Spacing.large) {
             Button(action: submit) {
                 if isSubmitting {
                     ProgressView().controlSize(.small)

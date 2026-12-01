@@ -33,10 +33,7 @@ package struct PageFeature {
         }
     }
 
-    package enum Action {
-        /// It's open: what it shows is followed until it's closed, as its state is let go of, or as
-        /// what follows it is cancelled.
-        case follow
+    package enum Action: ViewAction {
         case shown(PageShown)
         /// It can't show anything now, as it says, and why.
         case notShown(String)
@@ -44,11 +41,19 @@ package struct PageFeature {
         case failed(ScreenFailure)
         /// Its object was removed: it's followed no more, and closes.
         case removed
-        /// Something was done to the piece at this path: a button pressed, a field typed in, a
-        /// toggle switched, an option or a date chosen.
-        case acted(PiecePath, PieceEvent)
         /// The press wasn't taken, and why.
         case pressFailed(Failure)
+        case view(View)
+
+        @CasePathable
+        package enum View {
+            /// It's open: what it shows is followed until it's closed, as its state is let go of, or as
+            /// what follows it is cancelled.
+            case follow
+            /// Something was done to the piece at this path: a button pressed, a field typed in, a
+            /// toggle switched, an option or a date chosen.
+            case acted(PiecePath, PieceEvent)
+        }
     }
 
     @Dependency(\.chat) package var chat
@@ -58,7 +63,7 @@ package struct PageFeature {
     package var body: some ReducerOf<Self> {
         Reduce { state, action in
             switch action {
-            case .follow:
+            case .view(.follow):
                 let address = state.address
                 return .run { send in
                     do throws(ScreenFailure) {
@@ -85,7 +90,7 @@ package struct PageFeature {
                 state.isRemoved = true
                 return .cancel(id: CancelID.following)
 
-            case .acted(let path, let event):
+            case .view(.acted(let path, let event)):
                 guard case .loaded(.shown(let shown)) = state.content else { return .none }
                 let address = state.address
                 state.pressRefused = nil

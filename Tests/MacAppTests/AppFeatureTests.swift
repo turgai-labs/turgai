@@ -49,7 +49,7 @@ struct AppFeatureTests {
             $0.date.now = now
         }
 
-        await store.send(.submitTapped) {
+        await store.send(.view(.submitTapped)) {
             $0.login.progress = .submitting
         }
         await store.receive(\.submitFinished.success) {
@@ -107,7 +107,7 @@ struct AppFeatureTests {
             $0.date.now = now
         }
 
-        await store.send(.submitTapped) {
+        await store.send(.view(.submitTapped)) {
             $0.login.progress = .submitting
         }
         await store.receive(\.submitFinished.success) {
@@ -166,7 +166,7 @@ struct AppFeatureTests {
             $0.sidebar.lists = .loaded(SidebarFeature.Lists(spaces: [], conversations: []))
         }
         #expect(store.state.profile.initial == "A")
-        await store.send(.profile(.signOutTapped)) {
+        await store.send(.profile(.view(.signOutTapped))) {
             $0.account = .signedOut
             $0.profile = ProfileFeature.State()
             $0.sidebar = SidebarFeature.State()
@@ -224,10 +224,10 @@ struct AppFeatureTests {
         // Who's signed in, their lists and their connection are as the other tests show.
         store.exhaustivity = .off(showSkippedAssertions: false)
 
-        await store.send(.submitTapped)
+        await store.send(.view(.submitTapped))
         await store.receive(\.sessionNotKept) { $0.sessionNotKept = "the disk is full" }
-        await store.send(.sessionNotKeptDismissed) { $0.sessionNotKept = nil }
-        await store.send(.profile(.signOutTapped)) { $0.account = .signedOut }
+        await store.send(.view(.sessionNotKeptDismissed)) { $0.sessionNotKept = nil }
+        await store.send(.profile(.view(.signOutTapped))) { $0.account = .signedOut }
         await store.receive(\.keptSessionNotRemoved) {
             $0.login.notice = .keptSessionNotRemoved("the disk is full")
         }
@@ -241,7 +241,7 @@ struct AppFeatureTests {
             $0.continuousClock = TestClock()
         }
         unreadable.exhaustivity = .off(showSkippedAssertions: false)
-        await unreadable.send(.appeared)
+        await unreadable.send(.view(.appeared))
         await unreadable.receive(\.keptSessionUnreadable) {
             $0.account = .signedOut
             $0.login = AppFeature.LoginForm(notice: .keptSessionUnreadable)
@@ -262,7 +262,7 @@ struct AppFeatureTests {
             $0.server.signIn = { _, _, _ in throw AccountError.rejected }
         }
 
-        await store.send(.submitTapped) {
+        await store.send(.view(.submitTapped)) {
             $0.login.progress = .submitting
         }
         await store.receive(\.submitFinished.failure) {
@@ -304,7 +304,7 @@ struct RegistrationTests {
             $0.date.now = now
         }
 
-        await store.send(.submitTapped) {
+        await store.send(.view(.submitTapped)) {
             $0.login.progress = .submitting
         }
         await store.receive(\.submitFinished.success) {
@@ -342,13 +342,13 @@ struct RegistrationTests {
             AppFeature()
         }
 
-        await store.send(.submitTapped) {
+        await store.send(.view(.submitTapped)) {
             $0.login.notice = .weakPassword
         }
         await store.send(.binding(.set(\.login.username, "ada lovelace"))) {
             $0.login.username = "ada lovelace"
         }
-        await store.send(.submitTapped) {
+        await store.send(.view(.submitTapped)) {
             $0.login.notice = .invalidUsername
         }
     }
@@ -368,7 +368,7 @@ struct RegistrationTests {
             AppFeature()
         }
 
-        await store.send(.submitTapped) {
+        await store.send(.view(.submitTapped)) {
             $0.login.notice = .passwordsDiffer
         }
     }
@@ -389,7 +389,7 @@ struct RegistrationTests {
             $0.server.register = { _, _, _, _ in throw AccountError.rejected }
         }
 
-        await store.send(.submitTapped) {
+        await store.send(.view(.submitTapped)) {
             $0.login.progress = .submitting
         }
         await store.receive(\.submitFinished.failure) {
@@ -419,7 +419,7 @@ struct ChatFeatureTests {
             state.draftSelection = selection(draft)
             let store = TestStore(initialState: state) { ChatFeature() }
             store.exhaustivity = .off
-            await store.send(.newLineTyped)
+            await store.send(.view(.newLineTyped))
             return (store.state.draft, store.state.draftSelection)
         }
 
@@ -486,7 +486,7 @@ struct ChatFeatureTests {
         }
 
         let request = SendMessageRequest(id: MessageID(rawValue: UUID(0)), text: "hi")
-        await store.send(.sendTapped) {
+        await store.send(.view(.sendTapped)) {
             $0.draft = ""
             $0.open?.pending = [request]
         }
@@ -520,9 +520,11 @@ struct ChatFeatureTests {
             id: UUID(1), request: "GET https://api.open-meteo.com/v1/forecast?latitude=48",
             fromNowOn: "GET https://api.open-meteo.com/v1/forecast, with any query")
         let asked = LockIsolated<[LiveAsk]>([])
+        let brought = LockIsolated(0)
         let store = TestStore(initialState: RequestsFeature.State()) {
             RequestsFeature()
         } withDependencies: {
+            $0.appActivation.bringForward = { brought.withValue { $0 += 1 } }
             $0.chat.events = { AsyncStream { _ in } }
             $0.chat.ask = { ask in
                 asked.withValue { $0.append(ask) }
@@ -533,13 +535,22 @@ struct ChatFeatureTests {
             }
         }
 
+        let waiting = RequestsFeature.Waiting(space: family, request: forecast)
         await store.send(.spacesChanged([family])) { $0.spaces = [family] }
-        await store.receive(\.told) { $0.waiting[family.id] = [forecast] }
-        #expect(store.state.asked == RequestsFeature.Waiting(space: family, request: forecast))
-
-        await store.send(.answered(RequestsFeature.Waiting(space: family, request: forecast), .always)) {
-            $0.waiting[family.id] = []
+        // Asked as it's told, the app brought forward.
+        await store.receive(\.told) {
+            $0.waiting[family.id] = [forecast]
+            $0.dialog = .request(waiting, problem: nil)
+            $0.showing = forecast.id
         }
+        #expect(brought.value == 1)
+
+        await store.send(.dialog(.presented(.answer(waiting, .always)))) {
+            $0.waiting[family.id] = []
+            $0.dialog = nil
+            $0.showing = nil
+        }
+        await store.receive(\.ask)
         #expect(asked.value.contains(.answerRequest(space: family.id, id: forecast.id, answer: .always)))
         #expect(store.state.asked == nil)
 
@@ -622,7 +633,9 @@ struct ShownMessageTests {
         #expect(state.said.map(\.caption) == ["You · \(time)", "bob · \(time)", "Turgai · \(time)"])
         #expect(state.said.map(\.hasTurn) == [false, false, true])
         #expect(state.said.map(\.showsTurn) == [false, false, false])
-        state.open?.openTurn = OpenTurn(reply: reply, steps: .reading)
+        state.turnDetails = TurnDetails.State(
+            session: Session(server: .onThisMac, token: "token", expiresAt: Date(timeIntervalSince1970: 2_000_000)),
+            space: SpaceID(rawValue: "family"), conversation: ConversationID(rawValue: "dinner"), reply: reply)
         #expect(state.said.map(\.showsTurn) == [false, false, true])
 
         // Only you and the agent: no one's named.
@@ -631,8 +644,8 @@ struct ShownMessageTests {
         #expect(state.said.map(\.caption) == [time, time])
     }
 
-    /// ⓘ beside a reply opens its turn and reads its steps over HTTP, by the reply's own id; one that
-    /// can't be read says so; closing it closes it.
+    /// ⓘ beside a reply shows its turn, which reads its steps over HTTP, by the reply's own id; one
+    /// that can't be read says so; ✕ dismisses it.
     @Test
     func aRepliesTurnIsReadAsItsOpened() async {
         let session = Session(server: .onThisMac, token: "token", expiresAt: Date(timeIntervalSince1970: 2_000_000))
@@ -660,13 +673,21 @@ struct ShownMessageTests {
             }
         }
 
-        await store.send(.turnTapped(reply)) { $0.open?.openTurn = OpenTurn(reply: reply, steps: .reading) }
-        await store.receive(\.turnRead) { $0.open?.openTurn?.steps = .read(turn) }
-        await store.send(.turnDismissed) { $0.open?.openTurn = nil }
+        func shown(_ id: MessageID) -> TurnDetails.State {
+            TurnDetails.State(session: session, space: space.id, conversation: conversation, reply: id)
+        }
+        await store.send(.view(.turnTapped(reply))) { $0.turnDetails = shown(reply) }
+        await store.receive(\.turnDetails.presented.load)
+        await store.receive(\.turnDetails.presented.read) { $0.turnDetails?.steps = .read(turn) }
+        await store.send(.turnDetails(.presented(.view(.closeTapped))))
+        await store.receive(\.turnDetails.dismiss) { $0.turnDetails = nil }
 
         let other = MessageID(rawValue: UUID(3))
-        await store.send(.turnTapped(other)) { $0.open?.openTurn = OpenTurn(reply: other, steps: .reading) }
-        await store.receive(\.turnRead) { $0.open?.openTurn?.steps = .failed("Couldn't read what the agent did.") }
+        await store.send(.view(.turnTapped(other))) { $0.turnDetails = shown(other) }
+        await store.receive(\.turnDetails.presented.load)
+        await store.receive(\.turnDetails.presented.read) {
+            $0.turnDetails?.steps = .failed("Couldn't read what the agent did.")
+        }
         #expect(asked.value == [turn.id, TurnID(rawValue: other.rawValue)])
     }
 
@@ -814,13 +835,13 @@ struct ScreenTests {
         #expect(store.state.screen == .card(.address))
 
         await store.send(.binding(.set(\.address, "not an address"))) { $0.address = "not an address" }
-        await store.send(.addressSubmitted) {
+        await store.send(.view(.addressSubmitted)) {
             $0.addressNotice = "That isn't an address. Write it as a server answers at, like turgai.local:3333."
         }
 
         await store.send(.binding(.set(\.address, "turgai.local:3333"))) { $0.address = "turgai.local:3333" }
         let chosen = ServerAddress(url: URL(string: "http://turgai.local:3333")!)
-        await store.send(.addressSubmitted) {
+        await store.send(.view(.addressSubmitted)) {
             $0.server = .elsewhere(chosen)
             $0.addressNotice = nil
         }
@@ -836,13 +857,13 @@ struct ScreenTests {
         )
 
         // Asked again only as something happens: the app active again, not on a timer.
-        await store.send(.scenePhaseChanged(.inactive))
-        await store.send(.scenePhaseChanged(.active))
+        await store.send(.view(.scenePhaseChanged(.inactive)))
+        await store.send(.view(.scenePhaseChanged(.active)))
         await store.receive(\.checked)
         #expect(asked.value == [chosen, chosen])
 
         // Another server can be chosen instead, starting from the address written.
-        await store.send(.changeServerTapped) {
+        await store.send(.view(.changeServerTapped)) {
             $0.server = nil
             $0.connection = .checking
         }

@@ -5,6 +5,7 @@ import SwiftUI
 /// name; what's remembered about them, and Forget Everything…, which asks again; Sign Out. Whatever
 /// shows it closes it as they sign out, by `signedOut`. While it's open, what's remembered stays
 /// current.
+@ViewAction(for: ProfileFeature.self)
 package struct ProfileView: View {
     @Bindable package var store: StoreOf<ProfileFeature>
     /// They signed out: what shows it closes it.
@@ -16,17 +17,20 @@ package struct ProfileView: View {
     }
 
     package var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            ProfileHeading(initial: store.initial, name: store.name)
-            MemorySection(
-                shown: store.memoryShown, remembers: $store.remembers.sending(\.rememberingToggled),
-                canSwitch: store.canSwitchRemembering, problem: store.problem, canForget: store.canForget
-            ) { store.send(.forgetTapped) }
-            Spacer(minLength: 0)
-            Button("Sign Out") { store.send(.signOutTapped) }
+        // The whole profile scrolls as one, however much is remembered.
+        ScrollView {
+            VStack(alignment: .leading, spacing: Spacing.section) {
+                ProfileHeading(initial: store.initial, name: store.name)
+                MemorySection(
+                    shown: store.memoryShown, remembers: $store.remembers.sending(\.view.rememberingToggled),
+                    canSwitch: store.canSwitchRemembering, problem: store.problem, canForget: store.canForget
+                ) { send(.forgetTapped) }
+                Button("Sign Out") { send(.signOutTapped) }
+            }
+            .padding(Spacing.section)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(28)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .scrollBounceBehavior(.basedOnSize)
         .background(ProfileField())
         .alert($store.scope(\.$alert, action: \.alert))
         .onChange(of: store.isSignedIn) { _, isSignedIn in
@@ -37,15 +41,16 @@ package struct ProfileView: View {
 
 /// Who they are: their initial on a stamp, and their name as the window's headline.
 private struct ProfileHeading: View {
+    @ScaledMetric(relativeTo: .largeTitle) private var avatar = Size.avatar
     package let initial: String
     package let name: String
 
     package var body: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: Spacing.large) {
             Text(initial)
                 .font(.largeTitle.weight(.heavy))
                 .foregroundStyle(Color.inkOnSignal)
-                .frame(width: 56, height: 56)
+                .frame(width: avatar, height: avatar)
                 .background(StampBackground(color: .bubbleYours, lean: Lean(degrees: 4)))
             Text(name)
                 .font(.largeTitle.weight(.heavy).width(.condensed))
@@ -69,12 +74,12 @@ private struct MemorySection: View {
     package let forget: () -> Void
 
     package var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Spacing.medium) {
             Text("Remembered about you")
                 .font(.title3.weight(.bold))
                 .foregroundStyle(Color.turgaiInk)
             Toggle(isOn: $remembers) {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Spacing.tight) {
                     Text("Remember what I say")
                     Text("Off, nothing new is remembered. What is stays until you forget it.")
                         .font(.caption)
@@ -90,17 +95,14 @@ private struct MemorySection: View {
             case .reading:
                 ProgressView().controlSize(.small)
             case .lines(let lines):
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(lines) { (line: ProfileFeature.MemoryLine) in
-                            MemoryLineView(line: line).transition(.opacity)
-                        }
+                VStack(alignment: .leading, spacing: Spacing.small) {
+                    ForEach(lines) { (line: ProfileFeature.MemoryLine) in
+                        MemoryLineView(line: line).transition(.opacity)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    // What's remembered comes and goes as it changes.
-                    .animation(.smooth, value: lines.map(\.id))
                 }
-                .frame(maxHeight: 320)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // What's remembered comes and goes as it changes.
+                .animation(.smooth, value: lines.map(\.id))
             case .note(let note):
                 Text(note).foregroundStyle(Color.turgaiMuted)
             }
@@ -116,7 +118,7 @@ private struct MemoryLineView: View {
     package let line: ProfileFeature.MemoryLine
 
     package var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.small) {
             Text(line.name)
                 .font(.body.weight(.semibold))
                 .foregroundStyle(line.said == nil ? Color.turgaiInk : Color.turgaiMuted)
@@ -127,7 +129,7 @@ private struct MemoryLineView: View {
                     .textSelection(.enabled)
             }
         }
-        .padding(.leading, CGFloat(line.depth) * 16)
+        .padding(.leading, CGFloat(line.depth) * Spacing.large)
     }
 }
 
@@ -139,9 +141,9 @@ private struct ProfileField: View {
                 Color.turgaiCanvas
                 Rectangle()
                     .fill(Color.signalYellow)
-                    .frame(width: 220, height: 110)
+                    .frame(width: geometry.size.width * 0.55, height: geometry.size.width * 0.28)
                     .rotationEffect(.degrees(-9))
-                    .position(x: geometry.size.width - 30, y: 10)
+                    .position(x: geometry.size.width * 0.92, y: 0)
             }
         }
         .ignoresSafeArea()

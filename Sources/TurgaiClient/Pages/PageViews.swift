@@ -70,13 +70,13 @@ package struct PageTiles: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
         }
-        .padding(.top, 12)
+        .padding(.top, Spacing.medium)
         // Pages come, go and move into place, as they're listed.
         .animation(.smooth(duration: 0.25), value: store.rows)
     }
 
     /// How far apart tiles are, across and down.
-    nonisolated static let gap: CGFloat = 10
+    nonisolated static let gap = Spacing.small
 }
 
 /// One row of tiles.
@@ -116,7 +116,7 @@ private struct PageTile: View {
         Button {
             if let address { open(address) }
         } label: {
-            VStack(spacing: 4) {
+            VStack(spacing: Spacing.tight) {
                 TileCard(tile: tile)
                 Text(tile.page.title).font(.caption).foregroundStyle(Color.turgaiMuted).lineLimit(1)
             }
@@ -154,8 +154,8 @@ private struct TileCard: View {
         .contentTransition(.opacity)
         .animation(.smooth, value: tile.preview)
         .clipped()
-        .contentShape(.rect(cornerRadius: 16, style: .continuous))
-        .background(.background, in: .rect(cornerRadius: 16, style: .continuous))
+        .contentShape(.rect(cornerRadius: Corner.panel, style: .continuous))
+        .background(.background, in: .rect(cornerRadius: Corner.panel, style: .continuous))
     }
 }
 
@@ -165,7 +165,7 @@ private struct Drawn: View {
 
     var body: some View {
         WidgetView(widget) { _, _ in }
-            .padding(16)
+            .padding(Spacing.large)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .allowsHitTesting(false)
     }
@@ -181,7 +181,7 @@ private struct Plain: View {
                 .font(.caption)
                 .foregroundStyle(Color.turgaiMuted)
                 .lineLimit(6)
-                .padding(16)
+                .padding(Spacing.large)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
             Image(systemName: "doc.text")

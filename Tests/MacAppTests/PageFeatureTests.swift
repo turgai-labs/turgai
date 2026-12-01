@@ -38,11 +38,11 @@ struct PageFeatureTests {
             }
         }
 
-        let task = await store.send(.follow)
+        let task = await store.send(.view(.follow))
         heard.yield(LiveEvent(payload: .page(space: address.space, page: address.page, shown: first)))
         await store.receive(\.shown) { $0.content = .loaded(.shown(first)) }
         let order = try #require(PiecePath("page/order"))
-        await store.send(.acted(order, .pressed))
+        await store.send(.view(.acted(order, .pressed)))
         heard.yield(LiveEvent(payload: .page(space: address.space, page: address.page, shown: second)))
         await store.receive(\.shown) { $0.content = .loaded(.shown(second)) }
         // Another page's isn't taken.
@@ -77,7 +77,7 @@ struct PageFeatureTests {
             }
         }
 
-        await store.send(.follow)
+        await store.send(.view(.follow))
         heard.yield(LiveEvent(payload: .page(space: address.space, page: address.page, shown: first)))
         await store.receive(\.shown) { $0.content = .loaded(.shown(first)) }
         heard.yield(LiveEvent(payload: .pageRemoved(space: address.space, page: address.page)))
@@ -99,7 +99,7 @@ struct PageFeatureTests {
                 return .joined(LiveEvent(payload: .pageRemoved(space: address.space, page: address.page)))
             }
         }
-        await joining.send(.follow)
+        await joining.send(.view(.follow))
         await joining.receive(\.removed) { $0.isRemoved = true }
         await joining.finish()
     }
@@ -120,7 +120,7 @@ struct PageFeatureTests {
             }
         }
 
-        let task = await store.send(.follow)
+        let task = await store.send(.view(.follow))
         await store.receive(\.shown) { $0.content = .loaded(.shown(first)) }
         await task.cancel()
     }

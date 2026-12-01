@@ -45,7 +45,7 @@ struct OpenPageTests {
     @Test
     func aPageOpensInPlaceOfTheConversation() async {
         let store = store()
-        await store.send(.pageOpened(menu)) { $0.openPage = PageFeature.State(address: menu) }
+        await store.send(.view(.pageOpened(menu))) { $0.openPage = PageFeature.State(address: menu) }
     }
 
     /// A page opened is followed until it's closed, whatever draws it: opened, its page is joined
@@ -66,10 +66,10 @@ struct OpenPageTests {
             }
         }
 
-        await store.send(.pageOpened(menu)) { $0.openPage = PageFeature.State(address: menu) }
-        await store.receive(\.openPage.follow)
+        await store.send(.view(.pageOpened(menu))) { $0.openPage = PageFeature.State(address: menu) }
+        await store.receive(\.openPage.view.follow)
         await store.receive(\.openPage.shown) { $0.openPage?.content = .loaded(.shown(shown)) }
-        await store.send(.pageOpened(menu))
+        await store.send(.view(.pageOpened(menu)))
         await store.send(.pageClosed) { $0.openPage = nil }
         await store.finish()
         let page = LiveTopic.page(space: menu.space, page: menu.page)
@@ -91,7 +91,7 @@ struct OpenPageTests {
         open.content = .loaded(.notShown("broken"))
         state.openPage = open
         let store = TestStore(initialState: state) { AppFeature() }
-        await store.send(.pageOpened(menu))
+        await store.send(.view(.pageOpened(menu)))
     }
 
     /// A conversation opened closes the page that was open.

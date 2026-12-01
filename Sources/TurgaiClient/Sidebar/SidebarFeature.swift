@@ -127,6 +127,8 @@ package struct SidebarFeature {
         package let choices: [SpaceChoice]
 
         package var id: SpaceSummary.Status { status }
+        /// What its section is headed.
+        package var title: String { status == .active ? "Active" : "Archived" }
     }
 
     /// Their spaces and conversations, read together.
@@ -282,7 +284,7 @@ package struct SidebarFeature {
         package var headsConversations: Bool { !entries.isEmpty || canStartConversation }
     }
 
-    package enum Action {
+    package enum Action: ViewAction {
         /// Someone's signed in as `session`: their spaces and conversations are joined, then heard
         /// as they change, until they sign out.
         case signedIn(Session)
@@ -298,13 +300,8 @@ package struct SidebarFeature {
         case failed(String)
         /// Their spaces and conversations can't be read, and why.
         case listsFailed(Failure)
-        case selected(ConversationID)
         /// `count` people are in the space `spaceID`.
         case peopleCounted(SpaceID, Int)
-        /// A space picked on the rail: its latest conversation opens, or a new one starts there.
-        case spaceSwitched(SpaceID)
-        /// New conversation, in the shown space.
-        case newConversationTapped
         case started(Conversation)
         /// They're in `conversation` now.
         case conversationJoined(Conversation)
@@ -320,22 +317,8 @@ package struct SidebarFeature {
         case spaceListed(SpaceSummary)
         /// They're no longer in the space `id`.
         case spaceLeft(SpaceID)
-        /// Something picked from a conversation's menu.
-        case conversationMenuPicked(ConversationID, ConversationMenuItem)
-        /// Something picked from the shown space's menu.
-        case spaceMenuPicked(SpaceMenuItem)
         /// The space `id` is in use, or archived, now.
         case spaceStatusChanged(SpaceID, SpaceSummary.Status)
-        /// + on the rail: a space to make or join.
-        case addSpaceTapped
-        /// Spaces on the rail, or ⌘K: every space, to pick one.
-        case spacesTapped
-        /// A space picked in the Spaces list: it's shown.
-        case spacePicked(SpaceID)
-        /// Return in the Spaces list: the first space found is shown.
-        case spacesSubmitted
-        /// Rename in the renaming dialog.
-        case renameConfirmed
         case renamed(ConversationID, title: String)
         case spaceRenamed(SpaceSummary)
         case tasks(TasksFeature.Action)
@@ -349,6 +332,32 @@ package struct SidebarFeature {
             case close(SpaceSummary)
             /// A space is as `space` says now.
             case spaceChanged(SpaceSummary)
+        }
+        case view(View)
+
+        @CasePathable
+        package enum View {
+            /// Cancel or ✕ on one of its sheets.
+            case dialogClosed
+            case selected(ConversationID)
+            /// A space picked on the rail: its latest conversation opens, or a new one starts there.
+            case spaceSwitched(SpaceID)
+            /// New conversation, in the shown space.
+            case newConversationTapped
+            /// Something picked from a conversation's menu.
+            case conversationMenuPicked(ConversationID, ConversationMenuItem)
+            /// Something picked from the shown space's menu.
+            case spaceMenuPicked(SpaceMenuItem)
+            /// + on the rail: a space to make or join.
+            case addSpaceTapped
+            /// Spaces on the rail, or ⌘K: every space, to pick one.
+            case spacesTapped
+            /// A space picked in the Spaces list: it's shown.
+            case spacePicked(SpaceID)
+            /// Return in the Spaces list: the first space found is shown.
+            case spacesSubmitted
+            /// Rename in the renaming dialog.
+            case renameConfirmed
         }
     }
 
@@ -412,17 +421,17 @@ package struct SidebarFeature {
             // Joined again as the connection is back, which tells what they are then.
             return .none
 
-        case .selected(let id):
+        case .view(.selected(let id)):
             return select(id, &state)
 
         case .peopleCounted(let space, let count):
             state.peopleCounts[space] = count
             return .none
 
-        case .spaceSwitched(let id):
+        case .view(.spaceSwitched(let id)):
             return switchSpace(to: id, &state)
 
-        case .newConversationTapped:
+        case .view(.newConversationTapped):
             guard state.canStartConversation, let space = state.shownSpace else { return .none }
             return start(in: space.id, as: state.session)
 
@@ -474,10 +483,10 @@ package struct SidebarFeature {
             guard state.selected == id else { return .none }
             return openInsteadOf(row, &state)
 
-        case .conversationMenuPicked(let id, let item):
+        case .view(.conversationMenuPicked(let id, let item)):
             return conversationMenuPicked(id, item, &state)
 
-        case .spaceMenuPicked(let item):
+        case .view(.spaceMenuPicked(let item)):
             return spaceMenuPicked(item, &state)
 
         case .spaceStatusChanged(let id, let status):
@@ -492,25 +501,29 @@ package struct SidebarFeature {
             }
             return .merge(.send(.delegate(.spaceChanged(changed))), switchSpace(to: next.id, &state))
 
-        case .addSpaceTapped:
-            guard let session = state.session else { return .none }
-            state.destination = .addingSpace(AddingSpace.State(session: session))
+        case .view(.dialogClosed):
+            state.destination = nil
             return .none
 
-        case .spacesTapped:
+        case .view(.addSpaceTapped):
+            guard let session = state.session else { return .none }
+            state.destination = .addSpace(AddSpace.State(session: session))
+            return .none
+
+        case .view(.spacesTapped):
             state.destination = .choosingSpace(ChoosingSpace.State())
             return .none
 
-        case .spacePicked(let id):
+        case .view(.spacePicked(let id)):
             state.destination = nil
             return switchSpace(to: id, &state)
 
-        case .spacesSubmitted:
+        case .view(.spacesSubmitted):
             guard let first = state.spaceSections.first?.choices.first else { return .none }
             state.destination = nil
             return switchSpace(to: first.id, &state)
 
-        case .renameConfirmed:
+        case .view(.renameConfirmed):
             guard let renaming = state.destination?.renaming, let session = state.session else { return .none }
             state.destination = nil
             return rename(renaming, as: session)
@@ -528,7 +541,7 @@ package struct SidebarFeature {
             state.problem = why
             return .none
 
-        case .destination(.presented(.addingSpace(.delegate(.added(let space))))):
+        case .destination(.presented(.addSpace(.delegate(.added(let space))))):
             state.destination = nil
             if !state.spaces.contains(where: { $0.id == space.id }) { state.list(state.spaces + [space]) }
             return switchSpace(to: space.id, &state)

@@ -5,6 +5,7 @@ import TurgaiModels
 /// The sidebar's dialogs, over the whole window, so they show whatever's hidden: renaming a
 /// conversation or a space, adding a space, inviting people, or every space to pick one; and
 /// asking before a space is archived or a conversation deleted.
+@ViewAction(for: SidebarFeature.self)
 package struct SidebarDialogs: ViewModifier {
     @Bindable package var store: StoreOf<SidebarFeature>
 
@@ -17,9 +18,9 @@ package struct SidebarDialogs: ViewModifier {
         let asking = content.alert($store.scope(\.$destination, action: \.destination).asking)
         let renaming = asking.sheet(
             item: $store.scope(\.$destination, action: \.destination).renaming
-        ) { RenameSheet(store: $0, rename: { store.send(.renameConfirmed) }, cancel: dismiss) }
+        ) { RenameSheet(store: $0, rename: { send(.renameConfirmed) }, cancel: dismiss) }
         let adding = renaming.sheet(
-            item: $store.scope(\.$destination, action: \.destination).addingSpace
+            item: $store.scope(\.$destination, action: \.destination).addSpace
         ) { AddSpaceSheet(store: $0, cancel: dismiss) }
         let inviting = adding.sheet(
             item: $store.scope(\.$destination, action: \.destination).inviting
@@ -36,186 +37,141 @@ package struct SidebarDialogs: ViewModifier {
     }
 
     private func pick(_ space: SpaceID) {
-        store.send(.spacePicked(space))
+        send(.spacePicked(space))
     }
 
     private func submit() {
-        store.send(.spacesSubmitted)
+        send(.spacesSubmitted)
     }
 
     private func dismiss() {
-        store.send(.destination(.dismiss))
+        send(.dialogClosed)
     }
 }
 
 /// A new name for a conversation or a space.
 private struct RenameSheet: View {
-    @Bindable package var store: StoreOf<SidebarFeature.Renaming>
-    package let rename: () -> Void
-    package let cancel: () -> Void
-
-    package var body: some View {
-        SheetFrame(store.title, width: 340, close: cancel) {
-            TextField("Name", text: $store.name).onSubmit(rename)
-        } buttons: {
-            HStack {
-                Spacer()
-                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
-                Button("Rename", action: rename).keyboardShortcut(.defaultAction)
-            }
-        } actions: {
-            Button("Rename", action: rename)
-        }
-    }
-}
-
-/// A space to add: a new one, by its name and then its first bot, or one joined, by an invite's
-/// link; why it didn't work when it didn't.
-private struct AddSpaceSheet: View {
-    @Bindable package var store: StoreOf<SidebarFeature.AddingSpace>
-    package let cancel: () -> Void
-
-    package var body: some View {
-        let step = AddSpaceStep.Presentation(naming: store.bot == nil, canNext: store.canNext, canMake: store.canMake)
-        let actions = AddSpaceStep.Actions(
-            next: { store.send(.nextTapped) }, back: { store.send(.backTapped) }, make: { store.send(.makeTapped) })
-        #if os(iOS)
-            // The name, then the bot pushed over it: back comes back to the name.
-            SheetFrame(
-                "New space", width: 420, close: cancel,
-                content: {
-                    naming(next: actions.next)
-                    if store.bot == nil, let problem = store.problem {
-                        Text(problem).font(.callout).foregroundStyle(Color.turgaiAccent)
-                    }
-                },
-                buttons: { EmptyView() },
-                actions: { Button("Next", action: actions.next).disabled(!step.canNext) },
-                step: SheetStep(
-                    "Its bot", isShown: Binding(get: { store.bot != nil }, set: { if !$0 { actions.back() } })
-                ) {
-                    Form {
-                        if let bot = store.scope(\.bot, action: \.bot) { BotFields(store: bot) }
-                        if let problem = store.problem {
-                            Text(problem).font(.callout).foregroundStyle(Color.turgaiAccent)
-                        }
-                        Section { Button("Make Space", action: actions.make).disabled(!step.canMake) }
-                    }
-                })
-        #else
-            SheetFrame(store.title, width: 420, close: cancel) {
-                if let bot = store.scope(\.bot, action: \.bot) {
-                    BotFields(store: bot)
-                } else {
-                    naming(next: actions.next)
-                }
-                if let problem = store.problem {
-                    Text(problem).font(.callout).foregroundStyle(Color.turgaiAccent)
-                }
-            } buttons: {
-                AddSpaceStep.Buttons(presentation: step, actions: actions, cancel: cancel)
-            } actions: {
-                EmptyView()
-            }
-        #endif
-    }
-
-    private func naming(next: @escaping () -> Void) -> NamingStep {
-        NamingStep(
-            name: $store.name, link: $store.link, canJoin: store.canJoin, next: next,
-            join: { store.send(.joinTapped) })
-    }
-}
-
-/// A new space's name, or an invite's link to join one.
-private struct NamingStep: View {
-    @Binding var name: String
-    @Binding var link: String
-    let canJoin: Bool
-    let next: () -> Void
-    let join: () -> Void
+    @Bindable var store: StoreOf<SidebarFeature.Renaming>
+    let rename: () -> Void
+    let cancel: () -> Void
 
     var body: some View {
-        TextField("Name", text: $name).onSubmit(next)
-        Divider()
-        Text("Join a space").font(.headline)
-        HStack {
-            TextField("turgai://join/…", text: $link).typedVerbatim().onSubmit(join)
-            Button("Join", action: join).disabled(!canJoin)
+        NavigationStack {
+            Form {
+                TextField("Name", text: $store.name).onSubmit(rename)
+            }
+            .formStyle(.grouped)
+            .navigationTitle(store.title)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(role: .cancel, action: cancel) }
+                ToolbarItem(placement: .confirmationAction) { Button("Rename", action: rename) }
+            }
         }
+        .presentationSizing(.form)
     }
 }
 
-/// What adding a space's step can do: go on to the bot, back to the name, or make the space.
-private enum AddSpaceStep {
-    struct Presentation: Equatable {
-        /// Its name is being written: the bot comes next.
-        let naming: Bool
-        let canNext: Bool
-        let canMake: Bool
-    }
+/// A space to add, from one field: a name, and the space is made with its first bot, pushed over
+/// it; or an invite's link, and the space it's for is joined. The button says which.
+@ViewAction(for: SidebarFeature.AddSpace.self)
+private struct AddSpaceSheet: View {
+    @Bindable var store: StoreOf<SidebarFeature.AddSpace>
+    let cancel: () -> Void
 
-    struct Actions {
-        let next: () -> Void
-        let back: () -> Void
-        let make: () -> Void
-    }
-
-    /// Its buttons under it, on a Mac, with cancel.
-    struct Buttons: View {
-        let presentation: Presentation
-        let actions: Actions
-        let cancel: () -> Void
-
-        var body: some View {
-            HStack {
-                Spacer()
-                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
-                if presentation.naming {
-                    Button("Next", action: actions.next).keyboardShortcut(.defaultAction)
-                        .disabled(!presentation.canNext)
-                } else {
-                    Button("Back", action: actions.back)
-                    Button("Make Space", action: actions.make)
-                        .keyboardShortcut(.defaultAction).disabled(!presentation.canMake)
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Name or invite link", text: $store.text)
+                        .typedVerbatim()
+                        .onSubmit { send(.confirmTapped) }
+                } footer: {
+                    Text(store.footer)
+                }
+                if store.bot == nil, let error = store.error { ErrorMessage(error) }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Add Space")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(role: .cancel, action: cancel) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(store.confirmTitle) { send(.confirmTapped) }.disabled(!store.canConfirm)
                 }
             }
+            .navigationDestination(item: $store.scope(\.bot, action: \.bot)) { bot in
+                AddSpaceBotStep(bot: bot, error: store.error, canMake: store.canMake) { send(.makeTapped) }
+            }
+        }
+        .presentationSizing(.form)
+    }
+}
+
+/// A new space's first bot, and making the space with it.
+private struct AddSpaceBotStep: View {
+    let bot: StoreOf<BotForm>
+    let error: String?
+    let canMake: Bool
+    let make: () -> Void
+
+    var body: some View {
+        Form {
+            BotFields(store: bot)
+            if let error { ErrorMessage(error) }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Its Bot")
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Make Space", action: make).disabled(!canMake)
+            }
         }
     }
 }
 
-/// An invite to a space: its link, to copy and give someone, while it's made a moment, or why it
-/// couldn't be.
+/// An invite to a space: its link, to copy or share, while it's made a moment, or why it couldn't be.
+@ViewAction(for: SidebarFeature.Inviting.self)
 private struct InviteSheet: View {
-    package let store: StoreOf<SidebarFeature.Inviting>
-    package let done: () -> Void
+    let store: StoreOf<SidebarFeature.Inviting>
+    let done: () -> Void
 
-    package var body: some View {
-        SheetFrame("Invite people to \(store.space.name)", width: 400, close: done) {
-            Text("Whoever opens this link joins. It works once.")
-                .foregroundStyle(Color.turgaiMuted)
-            switch store.invite {
+    var body: some View {
+        NavigationStack {
+            Form {
+                InviteLinkSection(invite: store.invite, space: store.space.name)
+                if let link = store.link {
+                    Section {
+                        Button("Copy Link", systemImage: "doc.on.doc") { send(.copyTapped) }
+                        ShareLink(item: link) { Label("Share Link…", systemImage: "square.and.arrow.up") }
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Invite People")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(role: .close, action: done) }
+            }
+        }
+        .presentationSizing(.form)
+    }
+}
+
+/// An invite's link, as it's made, and what it does.
+private struct InviteLinkSection: View {
+    let invite: SidebarFeature.Inviting.Invite
+    let space: String
+
+    var body: some View {
+        Section {
+            switch invite {
             case .making:
-                ProgressView().controlSize(.small)
+                ProgressView()
             case .made(let link):
-                Text(link)
-                    .font(.system(.callout, design: .monospaced))
-                    .textSelection(.enabled)
-                    .lineLimit(2)
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.turgaiInk.opacity(0.05), in: .rect(cornerRadius: 8))
+                Text(verbatim: link).font(.callout.monospaced()).textSelection(.enabled)
             case .failed:
-                Text("Couldn't make an invite. Try again.").font(.callout).foregroundStyle(Color.turgaiAccent)
+                ErrorMessage("Couldn't make an invite. Try again.")
             }
-        } buttons: {
-            HStack {
-                Spacer()
-                Button("Copy Link") { store.send(.copyTapped) }.disabled(!store.canCopy)
-                Button("Done", action: done).keyboardShortcut(.defaultAction)
-            }
-        } actions: {
-            Button("Copy Link") { store.send(.copyTapped) }.disabled(!store.canCopy)
+        } footer: {
+            Text("Whoever opens this link joins \(space). It works once.")
         }
     }
 }
@@ -223,73 +179,55 @@ private struct InviteSheet: View {
 /// Every space the person is in, those in use, then those archived, to find one by its name and
 /// show it.
 private struct SpacesSheet: View {
-    @Bindable package var store: StoreOf<SidebarFeature.ChoosingSpace>
-    package let sections: [SidebarFeature.SpaceSection]
-    package let pick: (SpaceID) -> Void
+    @Bindable var store: StoreOf<SidebarFeature.ChoosingSpace>
+    let sections: [SidebarFeature.SpaceSection]
+    let pick: (SpaceID) -> Void
     /// Return in the search: the first found is shown.
-    package let submit: () -> Void
-    package let done: () -> Void
-
-    package var body: some View {
-        SheetFrame("Spaces", width: 360, close: done) {
-            TextField("Find a space", text: $store.search).typedVerbatim().onSubmit(submit)
-            SpaceListScroll {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(sections) { (section: SidebarFeature.SpaceSection) in
-                        Text(section.status == .active ? "Active" : "Archived")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.turgaiMuted)
-                            .padding(.top, 8)
-                            .padding(.bottom, 2)
-                        ForEach(section.choices) { (choice: SidebarFeature.SpaceChoice) in
-                            SpaceListRow(choice: choice) { pick(choice.id) }
-                        }
-                    }
-                    if sections.isEmpty {
-                        Text("No space is called “\(store.search)”.")
-                            .foregroundStyle(Color.turgaiMuted)
-                            .padding(.top, 8)
-                    }
-                }
-            }
-        } buttons: {
-            HStack {
-                Spacer()
-                Button("Done", action: done).keyboardShortcut(.cancelAction)
-            }
-        } actions: {
-            EmptyView()
-        }
-    }
-}
-
-/// The Spaces list's own scroll on a Mac, 300 points high; on a phone the sheet scrolls it.
-private struct SpaceListScroll<Content: View>: View {
-    @ViewBuilder let content: Content
+    let submit: () -> Void
+    let done: () -> Void
 
     var body: some View {
-        #if os(macOS)
-            ScrollView { content }.frame(height: 300)
-        #else
-            content
-        #endif
+        NavigationStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: Spacing.small, pinnedViews: .sectionHeaders) {
+                    ForEach(sections) { (section: SidebarFeature.SpaceSection) in
+                        Section {
+                            ForEach(section.choices) { (choice: SidebarFeature.SpaceChoice) in
+                                SpaceListRow(choice: choice) { pick(choice.id) }
+                            }
+                        } header: {
+                            Text(section.title).font(.headline).accessibilityAddTraits(.isHeader)
+                        }
+                    }
+                }
+                .padding(Spacing.large)
+            }
+            .overlay {
+                if sections.isEmpty { ContentUnavailableView.search(text: store.search) }
+            }
+            .searchable(text: $store.search, prompt: "Find a space")
+            .onSubmit(of: .search, submit)
+            .navigationTitle("Spaces")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(role: .close, action: done) }
+            }
+        }
+        .presentationSizing(.form)
     }
 }
 
 /// A space in the Spaces list: its mark and its name.
 private struct SpaceListRow: View {
-    package let choice: SidebarFeature.SpaceChoice
-    package let pick: () -> Void
+    let choice: SidebarFeature.SpaceChoice
+    let pick: () -> Void
 
-    package var body: some View {
+    var body: some View {
         Button(action: pick) {
-            HStack(spacing: 10) {
+            Label {
+                Text(choice.space.name).foregroundStyle(.primary)
+            } icon: {
                 SpaceMark(initial: choice.initial, hue: choice.hue, lean: choice.lean, fill: choice.fill)
-                Text(choice.space.name).lineLimit(1).foregroundStyle(Color.turgaiInk)
-                Spacer(minLength: 0)
             }
-            .padding(.vertical, 3)
-            .contentShape(.rect)
         }
         .buttonStyle(.plain)
     }

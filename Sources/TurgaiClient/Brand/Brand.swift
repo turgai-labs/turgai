@@ -51,6 +51,55 @@ extension Color {
     private static func blue(_ hex: UInt32) -> CGFloat { CGFloat(hex & 0xFF) / 255 }
 }
 
+/// Turgai's spacing, from the parts of one thing to a whole page: what views space and inset by,
+/// never numbers of their own.
+package enum Spacing {
+    /// Between the parts of one thing: an icon and its label, a title and what's under it.
+    package static let tight: CGFloat = 4
+    /// Between the things in a group: rows, chips; and a floating bar from the window's edge.
+    package static let small: CGFloat = 8
+    /// Between groups; and inside a control, above and below what it says.
+    package static let medium: CGFloat = 12
+    /// Inside a control or a card, beside what it says.
+    package static let large: CGFloat = 16
+    /// Between sections, and a screen's margins.
+    package static let section: CGFloat = 24
+    /// Around a whole page or form.
+    package static let page: CGFloat = 32
+}
+
+/// Turgai's corners: a stamp's, barely rounded; a panel's, which what's inset in it follows,
+/// concentric, its corner less its inset; a well of text inside a card; a card's.
+package enum Corner {
+    package static let stamp: CGFloat = 3
+    package static let panel: CGFloat = 16
+    package static let well: CGFloat = 8
+    package static let card: CGFloat = 32
+}
+
+/// Turgai's sizes at the default text size. Each sits beside text, so a view scales it with that
+/// text's style (`@ScaledMetric`): with larger text, it grows with it.
+package enum Size {
+    /// A glyph beside a name.
+    package static let glyph: CGFloat = 16
+    /// A dot saying something's new.
+    package static let dot: CGFloat = 8
+    /// A space's mark, a person's in a toolbar, and a glyph button beside them.
+    package static let mark: CGFloat = 30
+    /// What a finger presses: a control's height and the send button's side.
+    package static let control: CGFloat = 44
+    /// A stamp at the head of a card or a profile, and an empty screen's mark.
+    package static let avatar: CGFloat = 56
+    /// How wide a message runs before it wraps.
+    package static let readable: CGFloat = 520
+    /// How wide a card, or details beside what they're about, run.
+    package static let card: CGFloat = 420
+    /// How wide a short note beside what it's about runs.
+    package static let note: CGFloat = 280
+    /// How wide the conversations panel is.
+    package static let panel: CGFloat = 300
+}
+
 extension Image {
     /// The skylark, Turgai's mark: a template image, tinted by its foreground style.
     package static let skylark = Image("Skylark", bundle: .module)
@@ -101,7 +150,8 @@ package struct StampBackground: View {
 
     package var body: some View {
         GeometryReader { geometry in
-            RoundedRectangle(cornerRadius: 3).fill(color).rotationEffect(lean.angle(across: geometry.size.width))
+            RoundedRectangle(cornerRadius: Corner.stamp).fill(color).rotationEffect(
+                lean.angle(across: geometry.size.width))
         }
     }
 }
@@ -146,7 +196,7 @@ package struct StampOutline: View {
 
     package var body: some View {
         GeometryReader { geometry in
-            RoundedRectangle(cornerRadius: 3)
+            RoundedRectangle(cornerRadius: Corner.stamp)
                 .strokeBorder(color, lineWidth: 1.5)
                 .rotationEffect(lean.angle(across: geometry.size.width))
         }
@@ -166,45 +216,30 @@ package struct WorkingField: View {
     package var body: some View {
         GeometryReader { geometry in
             let size = geometry.size
+            // Each block in proportion to the screen's shorter side, so a small screen and a large
+            // one show the same picture.
+            let unit = min(size.width, size.height)
             ZStack {
                 Color.turgaiCanvas
                 Rectangle()
                     .fill(hue.color)
-                    .frame(width: 320, height: 150)
+                    .frame(width: unit * 0.44, height: unit * 0.21)
                     .rotationEffect(.degrees(-9))
-                    .position(x: size.width - 60, y: 24)
+                    .position(x: size.width - unit * 0.08, y: unit * 0.03)
                 Rectangle()
                     .fill(Color.signalYellow.opacity(0.55))
-                    .frame(width: 112, height: 112)
+                    .frame(width: unit * 0.16, height: unit * 0.16)
                     .rotationEffect(.degrees(14))
-                    .position(x: 56, y: 248)
+                    .position(x: unit * 0.08, y: unit * 0.34)
                 Rectangle()
                     .fill(Color.signalBlue.opacity(0.22))
-                    .frame(width: 280, height: 80)
+                    .frame(width: unit * 0.39, height: unit * 0.11)
                     .rotationEffect(.degrees(7))
-                    .position(x: 140, y: size.height - 152)
+                    .position(x: unit * 0.19, y: size.height - unit * 0.21)
             }
             .animation(.easeInOut(duration: 0.3), value: hue)
         }
         .ignoresSafeArea()
-    }
-}
-
-/// A sheet's fields: on a Mac, a form of their own, labels beside their fields; on a phone, rows of
-/// the form the sheet is, which a form inside it would draw as nothing.
-package struct SheetFields<Fields: View>: View {
-    @ViewBuilder let fields: Fields
-
-    package init(@ViewBuilder fields: () -> Fields) {
-        self.fields = fields()
-    }
-
-    package var body: some View {
-        #if os(macOS)
-            Form { fields }.formStyle(.columns)
-        #else
-            fields
-        #endif
     }
 }
 
@@ -218,4 +253,28 @@ extension View {
             autocorrectionDisabled()
         #endif
     }
+}
+
+/// A small control made a finger's worth to press: its tappable area at least `Size.control`
+/// square around what's drawn, `side` points across, without changing its size or layout.
+package struct TapArea: ViewModifier {
+    let side: CGFloat
+    @ScaledMetric(relativeTo: .body) private var control = Size.control
+
+    package func body(content: Content) -> some View {
+        content.contentShape(.rect.inset(by: min(0, (side - control) / 2)))
+    }
+}
+
+extension View {
+    /// Its tappable area at least a finger's worth around it, `side` points across as drawn.
+    package func tapArea(around side: CGFloat) -> some View {
+        modifier(TapArea(side: side))
+    }
+}
+
+extension EnvironmentValues {
+    /// Above and below a row's text: a pointer's worth by default; a finger's where people touch,
+    /// as a touch screen's app sets it.
+    @Entry package var rowInset: CGFloat = Spacing.tight
 }

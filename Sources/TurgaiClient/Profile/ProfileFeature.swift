@@ -92,7 +92,7 @@ package struct ProfileFeature {
         }
     }
 
-    package enum Action {
+    package enum Action: ViewAction {
         /// Someone's signed in as `session`: who they are is read.
         case signedIn(Session)
         case meLoaded(Me)
@@ -106,21 +106,26 @@ package struct ProfileFeature {
         case hidden
         case memoryLoaded(MemorySummary)
         case memoryFailed(Failure)
-        /// Forget Everything…: it's asked again.
-        case forgetTapped
         case alert(PresentationAction<Alert>)
         case forgotten
         /// Forgetting didn't work: it's as it was.
         case forgetFailed(Failure)
-        /// The remembering switch, turned on or off.
-        case rememberingToggled(Bool)
         /// Turning it on or off didn't work: it's as it was.
         case rememberingFailed(MemorySummary.Remembering, Failure)
-        /// Sign Out: the app signs them out.
-        case signOutTapped
 
         package enum Alert: Equatable {
             case forgetConfirmed
+        }
+        case view(View)
+
+        @CasePathable
+        package enum View {
+            /// Forget Everything…: it's asked again.
+            case forgetTapped
+            /// The remembering switch, turned on or off.
+            case rememberingToggled(Bool)
+            /// Sign Out: the app signs them out.
+            case signOutTapped
         }
     }
 
@@ -169,7 +174,7 @@ package struct ProfileFeature {
                 // Joined again as the connection is back, which tells what's remembered then.
                 return .none
 
-            case .forgetTapped:
+            case .view(.forgetTapped):
                 state.alert = .forgetEverything
                 return .none
 
@@ -196,7 +201,7 @@ package struct ProfileFeature {
                 state.problem = Self.notChanged(failure)
                 return .none
 
-            case .rememberingToggled(let on):
+            case .view(.rememberingToggled(let on)):
                 let remembering: MemorySummary.Remembering = on ? .on : .off
                 guard case .read(let summary) = state.memory, summary.remembering != remembering else { return .none }
                 state.memory = .read(MemorySummary(nodes: summary.nodes, remembering: remembering))
@@ -215,7 +220,7 @@ package struct ProfileFeature {
                 state.problem = Self.notChanged(failure)
                 return .none
 
-            case .signOutTapped:
+            case .view(.signOutTapped):
                 return .none
             }
         }

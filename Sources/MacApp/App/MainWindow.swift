@@ -8,14 +8,15 @@ import TurgaiModels
 /// in its corner and the button that hides it just after them, with the person's spaces on a rail
 /// and the shown space's conversations. Hidden, its glass shrinks into a button in the same place
 /// that brings it back, and grows out of it again. The objects open in a window of their own.
+@ViewAction(for: AppFeature.self)
 struct MainWindow: View {
     let session: Session
     @Bindable var store: StoreOf<AppFeature>
     @Environment(\.openWindow) private var openWindow
 
-    private static let sidebarWidth: CGFloat = 300
+    @ScaledMetric(relativeTo: .body) private var sidebarWidth = Size.panel
     /// Between the panel and the window's edges, and between the panel and the conversation.
-    private static let gap: CGFloat = 10
+    private static let gap = Spacing.small
 
     var body: some View {
         ZStack {
@@ -25,7 +26,7 @@ struct MainWindow: View {
             Group {
                 if let page = store.scope(\.openPage, action: \.openPage) {
                     PageContentView(content: page.content, pressRefused: page.pressRefused) {
-                        page.send(.acted($0, $1))
+                        page.send(.view(.acted($0, $1)))
                     }
                     .navigationTitle(page.address.page.rawValue)
                 } else {
@@ -34,20 +35,20 @@ struct MainWindow: View {
             }
             .safeAreaInset(edge: .top) {
                 if let reason = store.sessionNotKept {
-                    SessionNotKeptNote(reason: reason) { store.send(.sessionNotKeptDismissed) }
+                    SessionNotKeptNote(reason: reason) { send(.sessionNotKeptDismissed) }
                 }
             }
-            .safeAreaPadding(.leading, store.showsSidebar ? Self.sidebarWidth + Self.gap : 0)
+            .safeAreaPadding(.leading, store.showsSidebar ? sidebarWidth + Self.gap : 0)
             .toolbar { WindowToolbar(initial: store.profile.initial, name: store.profile.me.loaded?.name) }
             // The left panel's glass, as tall as the window and as wide as the panel when shown.
             GeometryReader { geometry in
                 SidebarGlass(
-                    isShown: store.showsSidebar, size: CGSize(width: Self.sidebarWidth, height: geometry.size.height),
-                    toggle: { withAnimation(.panelMorph) { _ = store.send(.sidebarToggled) } }
+                    isShown: store.showsSidebar, size: CGSize(width: sidebarWidth, height: geometry.size.height),
+                    toggle: { withAnimation(.panelMorph) { _ = send(.sidebarToggled) } }
                 ) {
                     SpacesPanel(
                         store: sidebar, pages: store.scope(\.pages, action: \.pages),
-                        openConversation: { sidebar.send(.selected($0)) }, openPage: { store.send(.pageOpened($0)) },
+                        openConversation: { sidebar.send(.view(.selected($0))) }, openPage: { send(.pageOpened($0)) },
                         openPageInWindow: { openWindow(id: WindowID.page, value: $0) })
                 }
             }
@@ -57,9 +58,7 @@ struct MainWindow: View {
         }
         .modifier(SidebarDialogs(store: sidebar))
         .modifier(
-            RequestAlert(asked: store.requests.asked, problem: store.requests.problem) {
-                store.send(.requests(.answered($0, $1)))
-            })
+            RequestDialog(store: store.scope(\.requests, action: \.requests)))
     }
 
     private var sidebar: StoreOf<SidebarFeature> {
@@ -89,9 +88,9 @@ struct PanelCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .sidebar) {
-            Button(store.sidebarCommand) { withAnimation(.panelMorph) { _ = store.send(.sidebarToggled) } }
+            Button(store.sidebarCommand) { withAnimation(.panelMorph) { _ = store.send(.view(.sidebarToggled)) } }
                 .keyboardShortcut("s", modifiers: [.control, .command])
-            Button("Spaces…") { store.send(.sidebar(.spacesTapped)) }
+            Button("Spaces…") { store.send(.sidebar(.view(.spacesTapped))) }
                 .keyboardShortcut("k", modifiers: .command)
             Button("Objects") { openWindow(id: WindowID.objects) }
                 .keyboardShortcut("o", modifiers: [.option, .command])
@@ -101,6 +100,7 @@ struct PanelCommands: Commands {
 
 /// Who's signed in, as their initial on a stamp of their messages' yellow: it opens their profile.
 private struct AccountButton: View {
+    @ScaledMetric(relativeTo: .headline) private var side = Size.mark
     let initial: String
     /// Their name, once it's read.
     let name: String?
@@ -113,12 +113,13 @@ private struct AccountButton: View {
             Text(initial)
                 .font(.headline.weight(.heavy))
                 .foregroundStyle(Color.inkOnSignal)
-                .frame(width: 28, height: 28)
+                .frame(width: side, height: side)
                 .background(StampBackground(color: .bubbleYours, lean: Lean(degrees: 4)))
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .help(name ?? "Profile")
+        .accessibilityLabel("Profile")
     }
 }
 

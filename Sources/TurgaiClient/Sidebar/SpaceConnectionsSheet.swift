@@ -3,63 +3,86 @@ import Foundation
 import SwiftUI
 import TurgaiModels
 
-/// A space's connections, each with whether it runs, or the form while one's written.
+/// The shown space's connections: each to change or remove; a Telegram bot added; the one being
+/// written pushed over the list, saved or left with Back.
+@ViewAction(for: SidebarFeature.SpaceConnections.self)
 package struct SpaceConnectionsSheet: View {
     @Bindable package var store: StoreOf<SidebarFeature.SpaceConnections>
     package let done: () -> Void
 
     package var body: some View {
-        let list = ListFormPresentation(
-            addTitle: "Add Telegram…", editing: store.form != nil, canSave: store.canSave)
-        let actions = ListFormActions(
-            add: { store.send(.addTapped) }, cancel: { store.send(.formCancelled) }, save: { store.send(.saveTapped) })
-        SheetFrame(store.title, width: 440, close: done) {
-            if let form = Binding($store.form) {
-                ConnectionFields(form: form)
-            } else {
-                if store.connections.isEmpty {
-                    Text("None yet: a Telegram bot added here lets its chats talk to this space's main bot.")
-                        .foregroundStyle(Color.turgaiMuted)
+        NavigationStack {
+            Form {
+                Section {
+                    ForEach(store.connections) { connection in
+                        ConnectionRow(
+                            connection: connection,
+                            actions: .init(
+                                change: { send(.changeTapped(connection)) },
+                                remove: { send(.removeTapped(connection)) }))
+                    }
+                } footer: {
+                    Text("A Telegram bot added here lets its chats talk to this space's main bot.")
                 }
-                ForEach(store.connections) { connection in
-                    ConnectionRow(
-                        connection: connection,
-                        actions: .init(
-                            change: { store.send(.changeTapped(connection)) },
-                            remove: { store.send(.removeTapped(connection)) })
-                    )
-                    .transition(.opacity)
+                Section {
+                    Button("Add Telegram…", systemImage: "plus") { send(.addTapped) }
                 }
+                if store.editing == nil, let error = store.error { ErrorMessage(error) }
             }
-            if let problem = store.problem {
-                Text(problem).font(.callout).foregroundStyle(Color.turgaiAccent)
+            .formStyle(.grouped)
+            .navigationTitle(store.title)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(role: .close, action: done) }
             }
-        } buttons: {
-            ListFormButtons(presentation: list, actions: actions, done: done)
-        } actions: {
-            ListFormBarActions(presentation: list, actions: actions)
+            .navigationDestination(item: $store.scope(\.editing, action: \.editing)) { form in
+                ConnectionStep(
+                    form: form, title: store.formTitle, error: store.error, canSave: store.canSave
+                ) { send(.saveTapped) }
+            }
+            // Connections come and go smoothly.
+            .animation(.smooth, value: store.connections.map(\.id))
         }
-        // Connections come and go, and the form takes the list's place, smoothly.
-        .animation(.smooth, value: store.connections.map(\.id))
-        .animation(.smooth, value: store.form == nil)
+        .presentationSizing(.form)
     }
 }
 
-/// A connection's fields: what it's called, whether it's on, who reaches it, and its token.
-private struct ConnectionFields: View {
-    @Binding var form: SidebarFeature.SpaceConnections.Form
+/// The connection being written: new or changed, and saving it.
+private struct ConnectionStep: View {
+    let form: StoreOf<SidebarFeature.ConnectionForm>
+    let title: String
+    let error: String?
+    let canSave: Bool
+    let save: () -> Void
 
     var body: some View {
-        SheetFields {
-            TextField("Label", text: $form.label).typedVerbatim()
-            Toggle("On", isOn: $form.enabled)
-            SecureField("Bot token", text: $form.token, prompt: Text(form.tokenPrompt))
-            TextField("Chats", text: $form.chatIDs, prompt: Text("Every chat")).typedVerbatim()
+        Form {
+            ConnectionFields(form: form)
+            if let error { ErrorMessage(error) }
+        }
+        .formStyle(.grouped)
+        .navigationTitle(title)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save", action: save).disabled(!canSave)
+            }
         }
     }
 }
 
-/// One of a space's connections: what it's called, whether it runs, and its menu.
+/// A connection's label, whether it's on, its bot's token and the chats it takes.
+private struct ConnectionFields: View {
+    @Bindable var form: StoreOf<SidebarFeature.ConnectionForm>
+
+    var body: some View {
+        TextField("Label", text: $form.label).typedVerbatim()
+        Toggle("On", isOn: $form.enabled)
+        SecureField("Bot token", text: $form.token, prompt: Text(form.tokenPrompt))
+        TextField("Chats", text: $form.chatIDs, prompt: Text("Every chat")).typedVerbatim()
+    }
+}
+
+/// A connection of the space: its label and how it is; pressed, it's changed; its menu, or a swipe,
+/// removes it.
 private struct ConnectionRow: View {
     struct Actions {
         let change: () -> Void
@@ -70,18 +93,22 @@ private struct ConnectionRow: View {
     let actions: Actions
 
     var body: some View {
-        HStack {
-            VStack(alignment: .leading) {
+        Button(action: actions.change) {
+            LabeledContent {
+                EmptyView()
+            } label: {
                 Text(connection.label)
-                Text(connection.status).font(.callout).foregroundStyle(Color.turgaiMuted)
+                Text(connection.status)
             }
-            Spacer()
-            Menu("Actions") {
-                Button("Change…", action: actions.change)
-                Button("Remove", role: .destructive, action: actions.remove)
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Change it")
+        .contextMenu {
+            Button("Remove", role: .destructive, action: actions.remove)
+        }
+        .swipeActions {
+            Button("Remove", role: .destructive, action: actions.remove)
         }
     }
 }

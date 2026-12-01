@@ -28,7 +28,7 @@ package struct SessionNotKeptNote: View {
     }
 
     package var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.small) {
             Text("Your sign-in couldn't be saved on this device (\(reason)). You'll sign in again next time.")
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
@@ -37,10 +37,10 @@ package struct SessionNotKeptNote: View {
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .glassEffect(in: .rect(cornerRadius: 14))
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
+        .padding(.horizontal, Spacing.medium)
+        .padding(.vertical, Spacing.small)
+        .glassEffect(in: .rect(cornerRadius: Corner.panel))
+        .padding(.horizontal, Spacing.large)
+        .padding(.top, Spacing.small)
     }
 }

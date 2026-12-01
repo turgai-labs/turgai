@@ -62,33 +62,44 @@ struct TasksFeatureTests {
 
         await store.send(.follow(turgai))
         await store.receive(\.current) {
-            $0.rows = [.init(news, in: turgai), .init(tea, in: turgai), .init(tick, in: turgai)]
+            $0.rows = [
+                .init(row: .init(news, in: turgai)), .init(row: .init(tea, in: turgai)),
+                .init(row: .init(tick, in: turgai)),
+            ]
         }
         #expect(
-            store.state.rows.map(\.commands) == [
+            store.state.rows.map(\.row.commands) == [
                 [.pause(schedule), .cancelSchedule(schedule)], [.cancelReminder(reminder)], [],
             ])
         // Their heading folds them away, and shows them again.
-        await store.send(.headingTapped) { $0.collapsed = true }
-        await store.send(.headingTapped) { $0.collapsed = false }
-        await store.send(.rowTapped(news.id)) { $0.shown = news.id }
-        await store.send(.infoDismissed) { $0.shown = nil }
+        await store.send(.view(.headingTapped)) { $0.collapsed = true }
+        await store.send(.view(.headingTapped)) { $0.collapsed = false }
+        // A task's info opens beside it, and closes.
+        await store.send(.rows(.element(id: news.id, action: .view(.tapped)))) { $0.rows[id: news.id]?.info = .init() }
+        await store.send(.rows(.element(id: news.id, action: .info(.dismiss)))) { $0.rows[id: news.id]?.info = nil }
 
         // A change in another space isn't heard; one in this space changes its row.
         tell(.taskKept(space: family, task: tick))
         tell(.taskKept(space: turgai, task: paused))
-        await store.receive(\.kept) { $0.rows[id: news.id] = .init(paused, in: turgai) }
-        #expect(store.state.rows.first?.commands == [.resume(schedule), .cancelSchedule(schedule)])
+        await store.receive(\.kept) { $0.rows[id: news.id]?.row = .init(paused, in: turgai) }
+        #expect(store.state.rows.first?.row.commands == [.resume(schedule), .cancelSchedule(schedule)])
 
-        await store.send(.picked(.resume(schedule)))
-        await store.send(.picked(.cancelReminder(reminder)))
-        await store.send(.rowTapped(tea.id)) { $0.shown = tea.id }
+        // Picked from its menu: done to it.
+        await store.send(.rows(.element(id: news.id, action: .view(.picked(.resume(schedule))))))
+        await store.receive(\.rows[id: news.id].delegate.picked)
+        // Picked from its info: done to it, and the info closes.
+        await store.send(.rows(.element(id: tea.id, action: .view(.tapped)))) { $0.rows[id: tea.id]?.info = .init() }
+        await store.send(
+            .rows(.element(id: tea.id, action: .info(.presented(.view(.picked(.cancelReminder(reminder))))))))
+        await store.receive(\.rows[id: tea.id].info.presented.delegate.picked)
+        await store.receive(\.rows[id: tea.id].delegate.picked)
+        await store.receive(\.rows[id: tea.id].info.dismiss) { $0.rows[id: tea.id]?.info = nil }
+        // Its info open, a task that ends goes, and its info with it.
+        await store.send(.rows(.element(id: tea.id, action: .view(.tapped)))) { $0.rows[id: tea.id]?.info = .init() }
         tell(.taskEnded(space: turgai, id: tea.id))
-        await store.receive(\.ended) {
-            $0.rows.remove(id: tea.id)
-            $0.shown = nil
-        }
-        await store.send(.picked(.cancelSchedule(schedule)))
+        await store.receive(\.ended) { $0.rows.remove(id: tea.id) }
+        await store.send(.rows(.element(id: news.id, action: .view(.picked(.cancelSchedule(schedule))))))
+        await store.receive(\.rows[id: news.id].delegate.picked)
         await store.receive(\.delegate, .failed("No."))
 
         let shown = await store.send(.follow(family)) { $0.rows = [] }

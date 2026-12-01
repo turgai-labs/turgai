@@ -6,8 +6,9 @@ import TurgaiClient
 import TurgaiModels
 
 /// One page, in a window of its own, drawn as its widget says.
+@ViewAction(for: PageFeature.self)
 struct PageWindow: View {
-    @State private var store: StoreOf<PageFeature>
+    @State var store: StoreOf<PageFeature>
     @Environment(\.dismiss) private var dismiss
 
     init(address: PageAddress) {
@@ -18,9 +19,9 @@ struct PageWindow: View {
     }
 
     var body: some View {
-        PageContentView(content: store.content, pressRefused: store.pressRefused) { store.send(.acted($0, $1)) }
+        PageContentView(content: store.content, pressRefused: store.pressRefused) { send(.acted($0, $1)) }
             .navigationTitle(store.address.page.rawValue)
-            .task { await store.send(.follow).finish() }
+            .task { await send(.follow).finish() }
             // Its object was removed: the window closes.
             .onChange(of: store.isRemoved) { _, removed in
                 if removed { dismiss() }

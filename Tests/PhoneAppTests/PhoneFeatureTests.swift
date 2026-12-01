@@ -1,5 +1,6 @@
 import ComposableArchitecture
 import Foundation
+import SwiftUI
 import Testing
 import TurgaiModels
 
@@ -34,9 +35,9 @@ struct PhoneFeatureTests {
     func aPageComesOverTheSpaces() async {
         let store = store()
         let page = PageAddress(space: space, page: MadeObjectID(rawValue: "menu"))
-        await store.send(.pageTapped(page)) { $0.showsOpen = true }
-        await store.receive(\.app.pageOpened) { $0.app.openPage = PageFeature.State(address: page) }
-        await store.send(.openClosed) { $0.showsOpen = false }
+        await store.send(.view(.pageTapped(page))) { $0.compactColumn = .detail }
+        await store.receive(\.app.view.pageOpened) { $0.app.openPage = PageFeature.State(address: page) }
+        await store.send(.view(.compactColumnChanged(.sidebar))) { $0.compactColumn = .sidebar }
         await store.receive(\.app.pageClosed) { $0.app.openPage = nil }
     }
 
@@ -45,10 +46,10 @@ struct PhoneFeatureTests {
     func aRemovedPageGoesBackToTheSpaces() async {
         let store = store()
         let page = PageAddress(space: space, page: MadeObjectID(rawValue: "menu"))
-        await store.send(.pageTapped(page)) { $0.showsOpen = true }
-        await store.receive(\.app.pageOpened) { $0.app.openPage = PageFeature.State(address: page) }
+        await store.send(.view(.pageTapped(page))) { $0.compactColumn = .detail }
+        await store.receive(\.app.view.pageOpened) { $0.app.openPage = PageFeature.State(address: page) }
         await store.send(.app(.openPage(.removed))) {
-            $0.showsOpen = false
+            $0.compactColumn = .sidebar
             $0.app.openPage = nil
         }
     }
@@ -57,9 +58,9 @@ struct PhoneFeatureTests {
     @Test
     func theAccountFollowsTheirMemoryWhileItsUp() async {
         let store = store()
-        await store.send(.accountTapped) { $0.accountShown = true }
+        await store.send(.view(.accountShown(true))) { $0.accountShown = true }
         await store.receive(\.app.profile.shown)
-        await store.send(.accountClosed) { $0.accountShown = false }
+        await store.send(.view(.accountShown(false))) { $0.accountShown = false }
         await store.receive(\.app.profile.hidden)
     }
 
@@ -67,28 +68,30 @@ struct PhoneFeatureTests {
     @Test
     func aConversationComesOverTheSpaces() async {
         let store = store()
-        await store.send(.conversationTapped(dinner)) { $0.showsOpen = true }
-        await store.receive(\.app.sidebar.selected)
+        await store.send(.view(.conversationTapped(dinner))) { $0.compactColumn = .detail }
+        await store.receive(\.app.sidebar.view.selected)
     }
 
     /// Another space shown: its spaces' side first.
     @Test
     func switchingSpacesGoesBackToTheSpaces() async {
         var state = PhoneFeature.State(app: AppFeature.State(server: nil))
-        state.showsOpen = true
+        state.compactColumn = .detail
         let store = store(state)
-        await store.send(.app(.sidebar(.spaceSwitched(SpaceID(rawValue: "work"))))) { $0.showsOpen = false }
+        await store.send(.app(.sidebar(.view(.spaceSwitched(SpaceID(rawValue: "work")))))) {
+            $0.compactColumn = .sidebar
+        }
     }
 
     /// Signed out, the phone's as it was.
     @Test
     func signingOutClosesEverything() async {
         var state = PhoneFeature.State(app: AppFeature.State(server: nil))
-        state.showsOpen = true
+        state.compactColumn = .detail
         state.accountShown = true
         let store = store(state)
-        await store.send(.app(.profile(.signOutTapped))) {
-            $0.showsOpen = false
+        await store.send(.app(.profile(.view(.signOutTapped)))) {
+            $0.compactColumn = .sidebar
             $0.accountShown = false
         }
     }

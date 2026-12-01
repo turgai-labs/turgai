@@ -53,9 +53,9 @@ struct ProfileFeatureTests {
         #expect(store.state.memoryShown.depths == [0, 1, 0])
         #expect(store.state.canForget)
 
-        await store.send(.forgetTapped) { $0.alert = .forgetEverything }
+        await store.send(.view(.forgetTapped)) { $0.alert = .forgetEverything }
         await store.send(.alert(.dismiss)) { $0.alert = nil }
-        await store.send(.forgetTapped) { $0.alert = .forgetEverything }
+        await store.send(.view(.forgetTapped)) { $0.alert = .forgetEverything }
         await store.send(.alert(.presented(.forgetConfirmed))) { $0.alert = nil }
         await store.receive(\.forgotten) { $0.memory = .read(MemorySummary(nodes: [], remembering: .on)) }
         #expect(store.state.memoryShown == .note("Nothing is remembered about you yet."))
@@ -108,12 +108,12 @@ struct ProfileFeatureTests {
         }
         #expect(store.state.remembers)
 
-        await store.send(.rememberingToggled(false)) {
+        await store.send(.view(.rememberingToggled(false))) {
             $0.memory = .read(MemorySummary(nodes: self.remembered.nodes, remembering: .off))
         }
         #expect(!store.state.remembers)
-        await store.send(.rememberingToggled(false))
-        await store.send(.rememberingToggled(true)) { $0.memory = .read(self.remembered) }
+        await store.send(.view(.rememberingToggled(false)))
+        await store.send(.view(.rememberingToggled(true))) { $0.memory = .read(self.remembered) }
         await store.receive(\.rememberingFailed) {
             $0.memory = .read(MemorySummary(nodes: self.remembered.nodes, remembering: .off))
             $0.problem = "It wasn't changed: No"

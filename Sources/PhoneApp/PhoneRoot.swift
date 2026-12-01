@@ -20,15 +20,17 @@
                             address: app.address, login: app.login,
                             presentation: .init(card: card, addressNotice: store.app.addressNotice),
                             actions: .init(
-                                connect: { store.send(.app(.addressSubmitted)) },
-                                openSetup: { store.send(.app(.openSetupTapped)) },
-                                changeServer: { store.send(.app(.changeServerTapped)) },
-                                submit: { store.send(.app(.submitTapped)) },
-                                switchMode: { store.send(.app(.modeChanged($0))) })
+                                connect: { store.send(.app(.view(.addressSubmitted))) },
+                                openSetup: { store.send(.app(.view(.openSetupTapped))) },
+                                changeServer: { store.send(.app(.view(.changeServerTapped))) },
+                                submit: { store.send(.app(.view(.submitTapped))) },
+                                switchMode: { store.send(.app(.view(.modeChanged($0)))) })
                         )
-                        .padding(20)
-                        .frame(maxWidth: .infinity, minHeight: 600)
+                        .padding(Spacing.large)
+                        .frame(maxWidth: .infinity)
                     }
+                    // Centred while it fits; scrolling once it doesn't, as with large text.
+                    .defaultScrollAnchor(.center, for: .alignment)
                     .scrollBounceBehavior(.basedOnSize)
                     .transition(.opacity)
                 case .chat(let session):
@@ -37,9 +39,9 @@
                 }
             }
             .animation(.smooth, value: store.app.screen)
-            .task { store.send(.app(.appeared)) }
+            .task { store.send(.app(.view(.appeared))) }
             // Whether it's active, as the system says: the app decides what that changes.
-            .onChange(of: scenePhase) { _, phase in store.send(.app(.scenePhaseChanged(phase))) }
+            .onChange(of: scenePhase) { _, phase in store.send(.app(.view(.scenePhaseChanged(phase)))) }
         }
     }
 #endif

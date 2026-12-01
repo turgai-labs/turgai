@@ -3,44 +3,72 @@ import Foundation
 import SwiftUI
 import TurgaiModels
 
-/// A space's bots, each with what can be done to it, or the bot form while one's written.
+/// The shown space's bots: each to change, make its main one or remove; a new one added; the one
+/// being written pushed over the list, saved or left with Back.
+@ViewAction(for: SidebarFeature.SpaceBots.self)
 package struct SpaceBotsSheet: View {
-    package let store: StoreOf<SidebarFeature.SpaceBots>
+    @Bindable package var store: StoreOf<SidebarFeature.SpaceBots>
     package let done: () -> Void
 
     package var body: some View {
-        let list = ListFormPresentation(addTitle: "Add Bot…", editing: store.form != nil, canSave: store.canSave)
-        let actions = ListFormActions(
-            add: { store.send(.addTapped) }, cancel: { store.send(.formCancelled) }, save: { store.send(.saveTapped) })
-        SheetFrame(store.title, width: 440, close: done) {
-            if let form = store.scope(\.form, action: \.form) {
-                BotFields(store: form)
-            } else {
-                ForEach(store.bots) { bot in
-                    SpaceBotRow(
-                        bot: bot,
-                        actions: .init(
-                            change: { store.send(.changeTapped(bot)) }, makeMain: { store.send(.mainTapped(bot)) },
-                            remove: { store.send(.removeTapped(bot)) })
-                    )
-                    .transition(.opacity)
+        NavigationStack {
+            Form {
+                Section {
+                    ForEach(store.bots) { bot in
+                        SpaceBotRow(
+                            bot: bot,
+                            actions: .init(
+                                change: { send(.changeTapped(bot)) }, makeMain: { send(.mainTapped(bot)) },
+                                remove: { send(.removeTapped(bot)) }))
+                    }
                 }
+                Section {
+                    Button("Add Bot…", systemImage: "plus") { send(.addTapped) }
+                }
+                if store.editing == nil, let error = store.error { ErrorMessage(error) }
             }
-            if let problem = store.problem {
-                Text(problem).font(.callout).foregroundStyle(Color.turgaiAccent)
+            .formStyle(.grouped)
+            .navigationTitle(store.title)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(role: .close, action: done) }
             }
-        } buttons: {
-            ListFormButtons(presentation: list, actions: actions, done: done)
-        } actions: {
-            ListFormBarActions(presentation: list, actions: actions)
+            .navigationDestination(item: $store.scope(\.editing, action: \.editing)) { form in
+                BotStep(
+                    form: form, title: store.formTitle, error: store.error, canSave: store.canSave
+                ) { send(.saveTapped) }
+            }
+            // Bots come and go smoothly.
+            .animation(.smooth, value: store.bots.map(\.id))
         }
-        // Bots come and go, and the form takes the list's place, smoothly.
-        .animation(.smooth, value: store.bots.map(\.id))
-        .animation(.smooth, value: store.form == nil)
+        .presentationSizing(.form)
     }
 }
 
-/// One of a space's bots: what it's called and runs on, and its menu.
+/// The bot being written: new or changed, and saving it.
+private struct BotStep: View {
+    let form: StoreOf<BotForm>
+    let title: String
+    let error: String?
+    let canSave: Bool
+    let save: () -> Void
+
+    var body: some View {
+        Form {
+            BotFields(store: form)
+            if let error { ErrorMessage(error) }
+        }
+        .formStyle(.grouped)
+        .navigationTitle(title)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save", action: save).disabled(!canSave)
+            }
+        }
+    }
+}
+
+/// A bot of the space: its name, where it runs and its model, and whether it's the main one; pressed,
+/// it's changed; its menu, or a swipe, makes it the main one or removes it.
 private struct SpaceBotRow: View {
     struct Actions {
         let change: () -> Void
@@ -52,19 +80,26 @@ private struct SpaceBotRow: View {
     let actions: Actions
 
     var body: some View {
-        HStack {
-            VStack(alignment: .leading) {
-                Text(bot.isMain ? "\(bot.name) · main" : bot.name)
-                Text("\(bot.provider.title) · \(bot.model)").font(.callout).foregroundStyle(Color.turgaiMuted)
+        Button(action: actions.change) {
+            LabeledContent {
+                if bot.isMain { Text("Main") }
+            } label: {
+                Text(bot.name)
+                Text("\(bot.provider.title) · \(bot.model)")
             }
-            Spacer()
-            Menu("Actions") {
-                Button("Change…", action: actions.change)
-                Button("Make Main", action: actions.makeMain).disabled(bot.isMain)
-                Button("Remove", role: .destructive, action: actions.remove).disabled(bot.isMain)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Change it")
+        .contextMenu {
+            Button("Make Main", action: actions.makeMain).disabled(bot.isMain)
+            Button("Remove", role: .destructive, action: actions.remove).disabled(bot.isMain)
+        }
+        .swipeActions {
+            if !bot.isMain {
+                Button("Remove", role: .destructive, action: actions.remove)
+                Button("Make Main", action: actions.makeMain)
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
         }
     }
 }

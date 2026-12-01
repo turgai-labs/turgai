@@ -18,14 +18,14 @@ struct SidebarGlass<Panel: View>: View {
 
     /// How much of the window's top left the traffic lights take, with room after them.
     private static var trafficLightsWidth: CGFloat { 86 }
-    private static var buttonSize: CGFloat { 32 }
-    private static var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 16) }
+    @ScaledMetric(relativeTo: .title3) private var buttonSize = Size.mark
+    private static var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Corner.panel) }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             if isShown {
                 VStack(alignment: .leading, spacing: 0) {
-                    Color.clear.frame(height: Self.buttonSize)
+                    Color.clear.frame(height: buttonSize)
                     panel
                 }
                 .frame(width: size.width, height: size.height, alignment: .topLeading)
@@ -34,7 +34,7 @@ struct SidebarGlass<Panel: View>: View {
             Button(action: toggle) {
                 Image(systemName: "sidebar.left")
                     .font(.panelGlyph)
-                    .frame(width: Self.buttonSize, height: Self.buttonSize)
+                    .frame(width: buttonSize, height: buttonSize)
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
@@ -44,7 +44,7 @@ struct SidebarGlass<Panel: View>: View {
             .padding(.leading, isShown ? Self.trafficLightsWidth : 0)
         }
         .frame(
-            width: isShown ? size.width : Self.buttonSize, height: isShown ? size.height : Self.buttonSize,
+            width: isShown ? size.width : buttonSize, height: isShown ? size.height : buttonSize,
             alignment: .topLeading
         )
         .clipShape(Self.shape)

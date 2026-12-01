@@ -64,8 +64,6 @@ package struct ChatFeature {
         package var turn: Turn?
         /// What went wrong in it last, as its banner says.
         package var error: ChatError?
-        /// The reply whose turn is open beside it, its steps as they're read: none while none is.
-        package var openTurn: OpenTurn?
 
         package init(id: ConversationID) {
             self.id = id
@@ -96,6 +94,8 @@ package struct ChatFeature {
         package var space: SpaceSummary?
         /// The conversation it shows: none until the window opens one.
         package var open: OpenConversation?
+        /// What the agent did for one of its replies, shown beside it: none while none is.
+        @Presents package var turnDetails: TurnDetails.State?
         /// What's typed to say in it.
         package var draft = ""
         /// Where the cursor is in the draft, or what's selected: none until the field says, or
@@ -127,8 +127,6 @@ package struct ChatFeature {
 
         /// What went wrong in the open conversation last.
         package var error: ChatError? { open?.error }
-        /// The reply whose turn is open beside it.
-        package var openTurn: OpenTurn? { open?.openTurn }
 
         // As seamless-llms' conversation keeps them: what was said, then the reply being typed on
         // its own, then what's still sending, each read by its own part of the list, so a word
@@ -193,7 +191,7 @@ package struct ChatFeature {
             return ShownMessage(
                 id: id, whose: whose, text: text, caption: caption, delivery: delivery,
                 hasTurn: hasTurn ?? (whose == .agent),
-                showsTurn: openTurn?.reply == id)
+                showsTurn: turnDetails?.reply == id)
         }
 
         /// When `at` was, as a caption says it on `today`: its time that day, its weekday and time in
@@ -292,7 +290,7 @@ package struct ChatFeature {
         }
     }
 
-    package enum Action: BindableAction {
+    package enum Action: BindableAction, ViewAction {
         case binding(BindingAction<State>)
         case connect(Session)
         /// Show `id`, a conversation of `space`, instead of the conversation shown before.
@@ -305,36 +303,40 @@ package struct ChatFeature {
         case participantsLoaded(ConversationID, [ParticipantSummary])
         /// The people in its space, as they were read for the conversation.
         case spacePeopleLoaded(ConversationID, [SpacePerson])
-        /// ⓘ beside a reply: its turn opens, and its steps are read.
-        case turnTapped(MessageID)
-        /// The steps of the turn that made the reply `id`, read, or why they couldn't be.
-        case turnRead(MessageID, Result<TurnRecord, any Error>)
-        case turnDismissed
-        /// `participant` was picked from `@`'s suggestions: the draft is said to them.
-        case mentioned(ParticipantSummary)
-        /// Return in the message field: picks the suggestion marked while `@` suggests someone,
-        /// sends the draft otherwise.
-        case submitted
-        /// Shift-Return in the message field: a new line where the cursor is, instead of what's
-        /// selected.
-        case newLineTyped
-        /// ↑ or ↓ while `@` suggests someone: the mark moves `step` suggestions, round the list.
-        case markMoved(by: Int)
+        /// What the agent did for a reply, shown beside it.
+        case turnDetails(PresentationAction<TurnDetails.Action>)
         case disconnect
         /// The server doesn't take `session`: it isn't connected again, and signing in again is
         /// the app's to ask.
         case sessionRefused(Session)
         case received(LiveEvent)
         case closed(why: String)
-        case sendTapped
         case sendFailed(SendMessageRequest)
-        /// Stop the reply being worked on; what's been said stays.
-        case stopTapped
         /// Stopping wasn't done, and why.
         case stopFailed(Failure)
+        case view(View)
+
+        @CasePathable
+        package enum View {
+            /// ⓘ beside a reply: its turn opens, and its steps are read.
+            case turnTapped(MessageID)
+            /// `participant` was picked from `@`'s suggestions: the draft is said to them.
+            case mentioned(ParticipantSummary)
+            /// Return in the message field: picks the suggestion marked while `@` suggests someone,
+            /// sends the draft otherwise.
+            case submitted
+            /// Shift-Return in the message field: a new line where the cursor is, instead of what's
+            /// selected.
+            case newLineTyped
+            /// ↑ or ↓ while `@` suggests someone: the mark moves `step` suggestions, round the list.
+            case markMoved(by: Int)
+            case sendTapped
+            /// Stop the reply being worked on; what's been said stays.
+            case stopTapped
+        }
     }
 
-    private enum CancelID { case socket, turn }
+    private enum CancelID { case socket }
 
     @Dependency(\.chat) package var chat
     @Dependency(\.server) package var server
@@ -426,43 +428,26 @@ package struct ChatFeature {
                 state.open?.spacePeople = people
                 return .none
 
-            case .turnTapped(let id):
+            case .view(.turnTapped(let id)):
                 guard let session = state.session, let space = state.space?.id, let conversation = state.open?.id
                 else { return .none }
-                state.open?.openTurn = OpenTurn(reply: id, steps: .reading)
-                // A reply's id is its turn's.
-                return .run { send in
-                    await send(
-                        .turnRead(
-                            id,
-                            Result {
-                                try await server.turn(session, space, conversation, TurnID(rawValue: id.rawValue))
-                            }))
-                }
-                .cancellable(id: CancelID.turn, cancelInFlight: true)
+                state.turnDetails = TurnDetails.State(
+                    session: session, space: space, conversation: conversation, reply: id)
+                return .send(.turnDetails(.presented(.load)))
 
-            case .turnRead(let id, let read):
-                guard state.open?.openTurn?.reply == id else { return .none }
-                switch read {
-                case .success(let turn): state.open?.openTurn?.steps = .read(turn)
-                case .failure: state.open?.openTurn?.steps = .failed("Couldn't read what the agent did.")
-                }
+            case .turnDetails:
                 return .none
 
-            case .turnDismissed:
-                state.open?.openTurn = nil
-                return .cancel(id: CancelID.turn)
-
-            case .mentioned(let participant):
+            case .view(.mentioned(let participant)):
                 mention(participant, in: &state)
                 return .none
 
-            case .submitted:
+            case .view(.submitted):
                 guard let picked = state.picked else { return send(&state) }
                 mention(picked, in: &state)
                 return .none
 
-            case .newLineTyped:
+            case .view(.newLineTyped):
                 let end = state.draft.endIndex
                 let range =
                     if case .selection(let range)? = state.draftSelection?.indices, range.upperBound <= end {
@@ -476,7 +461,7 @@ package struct ChatFeature {
                     insertionPoint: state.draft.index(state.draft.startIndex, offsetBy: before + 1))
                 return .none
 
-            case .markMoved(let step):
+            case .view(.markMoved(let step)):
                 let suggestions = state.suggestions
                 guard let picked = state.picked, let at = suggestions.firstIndex(of: picked) else { return .none }
                 state.marked = suggestions[(at + step + suggestions.count) % suggestions.count]
@@ -505,10 +490,10 @@ package struct ChatFeature {
                     return loadParticipants(of: id, in: space, as: state.session)
                 }
 
-            case .sendTapped:
+            case .view(.sendTapped):
                 return send(&state)
 
-            case .stopTapped:
+            case .view(.stopTapped):
                 guard state.composerButton == .stop, let id = state.open?.id, let space = state.space?.id else {
                     return .none
                 }
@@ -536,6 +521,7 @@ package struct ChatFeature {
                 return .none
             }
         }
+        .ifLet(\.$turnDetails, action: \.turnDetails) { TurnDetails() }
     }
 
     /// Why something asked of it wasn't done, as the window's banner says it.
@@ -684,19 +670,6 @@ package struct ShownMessage: Equatable, Identifiable {
     package let hasTurn: Bool
     /// Its turn is open beside it.
     package let showsTurn: Bool
-}
-
-/// A reply's turn, open beside it: its steps, as they're read over HTTP.
-package struct OpenTurn: Equatable {
-    package let reply: MessageID
-    package var steps: Steps
-
-    package enum Steps: Equatable {
-        case reading
-        case read(TurnRecord)
-        /// They couldn't be read, and why.
-        case failed(String)
-    }
 }
 
 /// Whether a message is said, or still on its way.

@@ -3,8 +3,9 @@ import SwiftUI
 
 /// An object's card in a window of its own: its parts as the card says them, each block of code in
 /// a monospaced box of its own.
+@ViewAction(for: ObjectCardFeature.self)
 package struct ObjectCardWindow: View {
-    @State private var store: StoreOf<ObjectCardFeature>
+    @State package var store: StoreOf<ObjectCardFeature>
 
     package init(address: ObjectCardAddress) {
         _store = State(
@@ -16,7 +17,7 @@ package struct ObjectCardWindow: View {
     package var body: some View {
         ObjectCardView(content: store.content)
             .navigationTitle(store.address.handle)
-            .task { store.send(.appeared) }
+            .task { send(.appeared) }
     }
 }
 
@@ -31,13 +32,13 @@ private struct ObjectCardView: View {
             ScreenFailureView(failure, what: "This object's card can't be shown")
         case .loaded(let blocks):
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: Spacing.medium) {
                     ForEach(blocks.indices, id: \.self) { index in
                         CardBlockView(block: blocks[index]).transition(.opacity)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(20)
+                .padding(Spacing.large)
                 // What it holds changes smoothly as it's told.
                 .contentTransition(.opacity)
                 .animation(.smooth, value: blocks)
@@ -58,16 +59,16 @@ private struct CardBlockView: View {
         case .text(let text):
             Text(LocalizedStringKey(text)).font(.body).foregroundStyle(Color.turgaiMuted).textSelection(.enabled)
         case .code(let language, let code):
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Spacing.tight) {
                 Text(language.uppercased()).font(.caption2.weight(.semibold)).foregroundStyle(Color.turgaiMuted)
                 ScrollView(.horizontal) {
                     Text(code)
                         .font(.callout.monospaced())
                         .foregroundStyle(Color.turgaiInk)
                         .textSelection(.enabled)
-                        .padding(10)
+                        .padding(Spacing.small)
                 }
-                .background(Color.turgaiInk.opacity(0.05), in: .rect(cornerRadius: 8))
+                .background(Color.turgaiInk.opacity(0.05), in: .rect(cornerRadius: Corner.well))
             }
         }
     }

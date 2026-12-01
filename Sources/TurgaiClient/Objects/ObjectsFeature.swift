@@ -83,9 +83,7 @@ package struct ObjectsFeature {
         package var space: SpaceID?
         package var listing: Screen<IdentifiedArrayOf<ObjectRow>> = .loading
         /// Why sharing an object was refused, while it's shown.
-        package var refusal: String?
-
-        package var isRefused: Bool { refusal != nil }
+        @Presents package var alert: AlertState<Never>?
 
         /// Where `row`'s card is: the window that shows it, for the space shown.
         package func card(of row: ObjectRow) -> ObjectCardAddress? {
@@ -93,19 +91,23 @@ package struct ObjectsFeature {
         }
     }
 
-    package enum Action {
+    package enum Action: ViewAction {
         /// The sidebar shows another space: its objects are followed instead; none while it shows
         /// none.
         case spaceChanged(SpaceID?)
         case changed([ObjectRow])
         /// They can't be listed, and why.
         case failed(ScreenFailure)
-        /// Share an object made here with everyone, as far as asked, or take that back.
-        case share(MadeObjectID, ObjectSharing)
         /// Sharing wasn't done, and why.
         case shareRefused(Failure)
-        /// The refusal's alert: `false` once it's closed.
-        case refusalPresented(Bool)
+        case alert(PresentationAction<Never>)
+        case view(View)
+
+        @CasePathable
+        package enum View {
+            /// Share an object made here with everyone, as far as asked, or take that back.
+            case share(MadeObjectID, ObjectSharing)
+        }
     }
 
     @Dependency(\.objects) package var objects
@@ -130,7 +132,7 @@ package struct ObjectsFeature {
                 state.listing = .failed(failure)
                 return .none
 
-            case .share(let made, let sharing):
+            case .view(.share(let made, let sharing)):
                 guard let space = state.space else { return .none }
                 return .run { send in
                     do {
@@ -141,18 +143,18 @@ package struct ObjectsFeature {
                 }
 
             case .shareRefused(.screen(let failure)):
-                state.refusal = failure.words
+                state.alert = .notShared(failure.words)
                 return .none
 
             case .shareRefused(.disconnected):
-                state.refusal = "It wasn't shared: the connection dropped. Try again once it's back."
+                state.alert = .notShared("The connection dropped. Try again once it's back.")
                 return .none
 
-            case .refusalPresented(let presented):
-                if !presented { state.refusal = nil }
+            case .alert:
                 return .none
             }
         }
+        .ifLet(\.$alert, action: \.alert)
     }
 }
 
@@ -175,5 +177,16 @@ extension ObjectsFeature {
             }
         }
         .cancellable(id: CancelID.live, cancelInFlight: true)
+    }
+}
+
+extension AlertState where Action == Never {
+    /// Sharing an object wasn't done, and why.
+    static func notShared(_ why: String) -> Self {
+        AlertState {
+            TextState("It Wasn't Shared")
+        } message: {
+            TextState(why)
+        }
     }
 }

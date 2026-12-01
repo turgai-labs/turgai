@@ -1,4 +1,5 @@
 import ComposableArchitecture
+import SwiftUI
 import TurgaiClient
 import TurgaiModels
 
@@ -10,20 +11,26 @@ struct PhoneFeature {
     @ObservableState
     struct State: Equatable {
         var app: AppFeature.State
-        /// Whether what's open is over the spaces, where the two don't fit side by side.
-        var showsOpen = false
+        /// The column on top where the two don't fit side by side: what's open, once something is.
+        var compactColumn = NavigationSplitViewColumn.sidebar
         /// Whether the account is shown, over everything.
         var accountShown = false
     }
 
-    enum Action {
+    enum Action: ViewAction {
         case app(AppFeature.Action)
-        case conversationTapped(ConversationID)
-        case pageTapped(PageAddress)
-        /// Back to the spaces from what's open over them.
-        case openClosed
-        case accountTapped
-        case accountClosed
+        case view(View)
+
+        @CasePathable
+        enum View {
+            case conversationTapped(ConversationID)
+            case pageTapped(PageAddress)
+            /// Which of the split view's columns is on top where only one fits: back to the sidebar
+            /// closes what's open.
+            case compactColumnChanged(NavigationSplitViewColumn)
+            /// The account sheet shown, or closed.
+            case accountShown(Bool)
+        }
     }
 
     var body: some ReducerOf<Self> {
@@ -32,45 +39,44 @@ struct PhoneFeature {
         }
         Reduce { state, action in
             switch action {
-            case .conversationTapped(let id):
-                state.showsOpen = true
-                return .send(.app(.sidebar(.selected(id))))
+            case .view(.conversationTapped(let id)):
+                state.compactColumn = .detail
+                return .send(.app(.sidebar(.view(.selected(id)))))
 
-            case .pageTapped(let address):
-                state.showsOpen = true
-                return .send(.app(.pageOpened(address)))
+            case .view(.pageTapped(let address)):
+                state.compactColumn = .detail
+                return .send(.app(.view(.pageOpened(address))))
 
-            case .openClosed:
+            case .view(.compactColumnChanged(.sidebar)):
                 // Back to the spaces: an open page is closed; the conversation stays the one open.
-                state.showsOpen = false
+                state.compactColumn = .sidebar
                 return state.app.openPage == nil ? .none : .send(.app(.pageClosed))
 
-            case .accountTapped:
-                state.accountShown = true
-                return .send(.app(.profile(.shown)))
-
-            case .accountClosed:
-                state.accountShown = false
-                return .send(.app(.profile(.hidden)))
+            case .view(.compactColumnChanged(let column)):
+                state.compactColumn = column
+                return .none
+            case .view(.accountShown(let shown)):
+                state.accountShown = shown
+                return .send(.app(.profile(shown ? .shown : .hidden)))
 
             // A conversation just started opens.
             case .app(.sidebar(.started)):
-                state.showsOpen = true
+                state.compactColumn = .detail
                 return .none
 
             // The open page's object was removed: back to the spaces.
             case .app(.openPage(.removed)):
-                state.showsOpen = false
+                state.compactColumn = .sidebar
                 return .none
 
             // Another space: its spaces' side first.
-            case .app(.sidebar(.spaceSwitched)):
-                state.showsOpen = false
+            case .app(.sidebar(.view(.spaceSwitched))):
+                state.compactColumn = .sidebar
                 return .none
 
             // Signed out: the phone's as it was.
-            case .app(.profile(.signOutTapped)), .app(.sessionExpired):
-                state.showsOpen = false
+            case .app(.profile(.view(.signOutTapped))), .app(.sessionExpired):
+                state.compactColumn = .sidebar
                 state.accountShown = false
                 return .none
 

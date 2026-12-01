@@ -8,25 +8,23 @@ package struct BotFields: View {
     @Bindable package var store: StoreOf<BotForm>
 
     package var body: some View {
-        SheetFields {
-            TextField("Name", text: $store.name)
-            TextField("Instructions", text: $store.instructions, axis: .vertical).lineLimit(3...6)
-            Picker("Runs on", selection: $store.provider) {
-                ForEach(ModelProvider.allCases, id: \.self) { provider in Text(provider.title).tag(provider) }
-            }
-            if store.asksAddress {
-                TextField("Address", text: $store.address, prompt: Text(store.addressPrompt)).typedVerbatim()
-            }
-            if store.asksKey {
-                SecureField("API key", text: $store.apiKey, prompt: Text(store.keyPrompt))
-            }
-            ModelField(model: $store.model, suggested: store.suggestedModels)
-            if let note = store.modelsNote {
-                Text(note).font(.callout).foregroundStyle(Color.turgaiMuted)
-            }
-            if store.asksWindow {
-                TextField("Window", text: $store.contextWindow, prompt: Text("The model's own")).typedVerbatim()
-            }
+        TextField("Name", text: $store.name)
+        TextField("Instructions", text: $store.instructions, axis: .vertical).lineLimit(3...6)
+        Picker("Runs on", selection: $store.provider) {
+            ForEach(ModelProvider.allCases, id: \.self) { provider in Text(provider.title).tag(provider) }
+        }
+        if store.asksAddress {
+            TextField("Address", text: $store.address, prompt: Text(store.addressPrompt)).typedVerbatim()
+        }
+        if store.asksKey {
+            SecureField("API key", text: $store.apiKey, prompt: Text(store.keyPrompt))
+        }
+        ModelField(model: $store.model, suggested: store.suggestedModels)
+        if let note = store.modelsNote {
+            Text(note).font(.callout).foregroundStyle(Color.turgaiMuted)
+        }
+        if store.asksWindow {
+            TextField("Window", text: $store.contextWindow, prompt: Text("The model's own")).typedVerbatim()
         }
     }
 }

@@ -246,14 +246,9 @@ package struct AppFeature {
         }
     }
 
-    package enum Action: BindableAction {
+    package enum Action: BindableAction, ViewAction {
         case binding(BindingAction<State>)
-        /// The window appeared: read the saved session and start watching the server.
-        case appeared
         case checked(Connection)
-        /// The app is active, or isn't: active again, its server is asked again, as someone may
-        /// have finished setting it up, or started it.
-        case scenePhaseChanged(ScenePhase)
         /// This Mac's own Turgai listens now: it's asked.
         case serverListening
         case sessionLoaded(Session?)
@@ -261,17 +256,8 @@ package struct AppFeature {
         case keptSessionUnreadable
         /// The session couldn't be kept for next time, and why.
         case sessionNotKept(String)
-        /// The note that it isn't kept, dismissed.
-        case sessionNotKeptDismissed
         /// The kept session couldn't be removed, and why.
         case keptSessionNotRemoved(String)
-        /// The written address submitted, to talk to the server there.
-        case addressSubmitted
-        /// Another server to be chosen, in place of the one it was told the address of.
-        case changeServerTapped
-        case openSetupTapped
-        case modeChanged(LoginForm.Mode)
-        case submitTapped
         case submitFinished(Result<Session, AccountError>)
         /// The session reached its expiry date.
         case sessionExpired(Session)
@@ -279,14 +265,33 @@ package struct AppFeature {
         case chat(ChatFeature.Action)
         case objects(ObjectsFeature.Action)
         case pages(PagesFeature.Action)
-        /// The page at `address` open beside the spaces, in place of the conversation.
-        case pageOpened(PageAddress)
         /// The open page closed: what it shows is no longer followed.
         case pageClosed
         case openPage(PageFeature.Action)
         case profile(ProfileFeature.Action)
         case requests(RequestsFeature.Action)
-        case sidebarToggled
+        case view(View)
+
+        @CasePathable
+        package enum View {
+            /// The window appeared: read the saved session and start watching the server.
+            case appeared
+            /// The app is active, or isn't: active again, its server is asked again, as someone may
+            /// have finished setting it up, or started it.
+            case scenePhaseChanged(ScenePhase)
+            /// The note that it isn't kept, dismissed.
+            case sessionNotKeptDismissed
+            /// The written address submitted, to talk to the server there.
+            case addressSubmitted
+            /// Another server to be chosen, in place of the one it was told the address of.
+            case changeServerTapped
+            case openSetupTapped
+            case modeChanged(LoginForm.Mode)
+            case submitTapped
+            /// The page at `address` open beside the spaces, in place of the conversation.
+            case pageOpened(PageAddress)
+            case sidebarToggled
+        }
     }
 
     private enum CancelID { case expiry, checking }
@@ -367,15 +372,15 @@ package struct AppFeature {
             state.openPage = nil
             return .send(.chat(.spaceChanged(space)))
 
-        case .pageOpened(let address):
+        case .view(.pageOpened(let address)):
             // The page that's open already stays as it is.
             guard state.openPage?.address != address else { return .none }
             state.openPage = PageFeature.State(address: address)
-            return .send(.openPage(.follow))
+            return .send(.openPage(.view(.follow)))
         case .pageClosed:
             state.openPage = nil
             return .none
-        case .profile(.signOutTapped):
+        case .profile(.view(.signOutTapped)):
             guard case .signedIn = state.account else { return .none }
             return signOut(&state, notice: nil)
 
@@ -391,11 +396,11 @@ package struct AppFeature {
         case .binding, .sidebar, .chat, .objects, .pages, .profile, .openPage, .requests:
             return .none
 
-        case .sidebarToggled:
+        case .view(.sidebarToggled):
             state.showsSidebar.toggle()
             return .none
 
-        case .appeared:
+        case .view(.appeared):
             return .merge(
                 .run { send in
                     do {
@@ -408,7 +413,7 @@ package struct AppFeature {
                 state.server.map { check($0.address) } ?? .none
             )
 
-        case .addressSubmitted:
+        case .view(.addressSubmitted):
             guard let address = ServerAddress(written: state.address) else {
                 state.addressNotice = "That isn't an address. Write it as a server answers at, like turgai.local:3333."
                 return .none
@@ -417,7 +422,7 @@ package struct AppFeature {
             state.addressNotice = nil
             return .merge(.run { _ in serverChoice.save(address) }, check(address))
 
-        case .changeServerTapped:
+        case .view(.changeServerTapped):
             // Before signing in: a server signed in to is left by signing out.
             guard case .elsewhere(let address) = state.server else { return .none }
             if case .signedIn = state.account { return .none }
@@ -430,7 +435,7 @@ package struct AppFeature {
             state.connection = connection
             return .none
 
-        case .scenePhaseChanged(let phase):
+        case .view(.scenePhaseChanged(let phase)):
             guard phase == .active, let server = state.server else { return .none }
             return check(server.address)
 
@@ -465,7 +470,7 @@ package struct AppFeature {
             state.sessionNotKept = reason
             return .none
 
-        case .sessionNotKeptDismissed:
+        case .view(.sessionNotKeptDismissed):
             state.sessionNotKept = nil
             return .none
 
@@ -474,16 +479,16 @@ package struct AppFeature {
             state.login.notice = .keptSessionNotRemoved(reason)
             return .none
 
-        case .openSetupTapped:
+        case .view(.openSetupTapped):
             guard let address = state.server?.address else { return .none }
             return .run { _ in await openURL(address.url) }
 
-        case .modeChanged(let mode):
+        case .view(.modeChanged(let mode)):
             state.login.mode = mode
             state.login.notice = nil
             return .none
 
-        case .submitTapped:
+        case .view(.submitTapped):
             guard let address = state.server?.address, state.account == .signedOut, state.login.progress == .editing,
                 state.login.isFilled
             else { return .none }

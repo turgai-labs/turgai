@@ -11,8 +11,8 @@ extension SidebarFeature {
         @ReducerCaseIgnored case alert(AlertState<Alert>)
         /// A conversation's or a space's new name.
         case renaming(Renaming)
-        /// A space to make, by its name, or to join, by an invite's link.
-        case addingSpace(AddingSpace)
+        /// A space added: made, by its name and its first bot, or joined, by an invite's link.
+        case addSpace(AddSpace)
         /// An invite to a space, its link to give someone.
         case inviting(Inviting)
         /// Every space, to pick one.
@@ -26,7 +26,7 @@ extension SidebarFeature {
         package enum Action {
             case alert(Alert)
             case renaming(Renaming.Action)
-            case addingSpace(AddingSpace.Action)
+            case addSpace(AddSpace.Action)
             case inviting(Inviting.Action)
             case choosingSpace(ChoosingSpace.Action)
             case bots(SpaceBots.Action)
@@ -59,8 +59,8 @@ extension SidebarFeature {
             /// What its sheet is called.
             package var title: String {
                 switch subject {
-                case .conversation: "Rename conversation"
-                case .space: "Rename space"
+                case .conversation: "Rename Conversation"
+                case .space: "Rename Space"
                 }
             }
         }
@@ -74,48 +74,75 @@ extension SidebarFeature {
         }
     }
 
-    /// A space being added: made, by the name written and then its first bot, or joined, by the
-    /// invite's link pasted.
+    /// A space added from one field: what's written is its name, and the space is made with its
+    /// first bot, pushed over it; or, when it's an invite's link, the space it invites to is joined.
     @Reducer
-    package struct AddingSpace {
+    package struct AddSpace {
         package init() {}
+
+        /// What what's written adds: a space made, by that name, or the space an invite is for.
+        package enum Intent: Equatable {
+            case make(name: String)
+            case join(SpaceInviteLink)
+        }
 
         @ObservableState
         package struct State: Equatable {
             /// Who adds it.
             package let session: Session
-            package var name = ""
-            package var link = ""
-            /// Its first bot, once its name is written: none while it's named.
-            package var bot: BotForm.State?
-            /// While the space is being made.
-            package var making = false
-            /// What went wrong making or joining one, when something did.
-            package var problem: String?
+            /// A new space's name, or an invite's link.
+            package var text = ""
+            /// A new space's first bot, once its name is confirmed.
+            @Presents package var bot: BotForm.State?
+            /// While the space is being made or joined.
+            package var adding = false
+            /// Why adding it failed, when it did.
+            package var error: String?
 
-            /// The invite the link is: none while it isn't one.
-            package var invite: SpaceInviteLink? { SpaceInviteLink(link) }
-            package var canNext: Bool { !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            package var canJoin: Bool { invite != nil }
-            package var canMake: Bool { !making && bot?.canSave == true }
-            /// What its sheet is called at its step: its name, then its bot.
-            package var title: String { bot == nil ? "New space" : "Its bot" }
+            package var intent: Intent? {
+                if let invite = SpaceInviteLink(written) { return .join(invite) }
+                return written.isEmpty || isLink ? nil : .make(name: written)
+            }
+            private var written: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            /// What's written is a link, though not an invite: it never names a space.
+            private var isLink: Bool { written.contains("://") }
+            /// What confirming does, as its button says.
+            package var confirmTitle: String {
+                if case .join = intent { "Join" } else { "Next" }
+            }
+            /// What the field is for, as it reads now.
+            package var footer: String {
+                switch intent {
+                case .join: "Joins the space this invite is for."
+                case .make,
+                    nil where !isLink:
+                    "A name for a new space, or the invite link someone sent you."
+                case nil: "This link isn't an invite to a space."
+                }
+            }
+            package var canConfirm: Bool { !adding && intent != nil }
+            package var canMake: Bool { !adding && bot?.canSave == true }
         }
 
-        package enum Action: BindableAction {
+        package enum Action: BindableAction, ViewAction {
             case binding(BindingAction<State>)
-            case bot(BotForm.Action)
-            case nextTapped
-            case backTapped
-            case makeTapped
-            case joinTapped
-            /// Making or joining it failed, and why.
+            case bot(PresentationAction<BotForm.Action>)
+            /// Adding it failed, and why.
             case failed(String)
             case delegate(Delegate)
 
             package enum Delegate: Equatable {
                 /// A space made or joined.
                 case added(SpaceSummary)
+            }
+            case view(View)
+
+            @CasePathable
+            package enum View {
+                /// Next or Join, as what's written says.
+                case confirmTapped
+                /// Make Space, on its bot's step.
+                case makeTapped
             }
         }
 
@@ -125,29 +152,33 @@ extension SidebarFeature {
             BindingReducer()
             Reduce { state, action in
                 switch action {
-                case .binding(\.link):
-                    state.problem = nil
+                case .binding(\.text), .bot(.dismiss):
+                    state.error = nil
                     return .none
-
                 case .binding, .bot, .delegate:
                     return .none
-
-                case .nextTapped:
-                    guard state.canNext else { return .none }
-                    state.bot = BotForm.State(
-                        session: state.session, name: state.name.trimmingCharacters(in: .whitespacesAndNewlines))
-                    return .send(.bot(.shown))
-
-                case .backTapped:
-                    state.bot = nil
-                    state.problem = nil
-                    return .none
-
-                case .makeTapped:
-                    guard state.canMake, let bot = state.bot?.configuration else { return .none }
-                    state.making = true
-                    state.problem = nil
-                    let name = state.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                case .view(.confirmTapped):
+                    guard state.canConfirm, let intent = state.intent else { return .none }
+                    switch intent {
+                    case .make(let name):
+                        state.bot = BotForm.State(session: state.session, name: name)
+                        return .send(.bot(.presented(.shown)))
+                    case .join(let invite):
+                        state.adding = true
+                        state.error = nil
+                        return .run { [session = state.session] send in
+                            do {
+                                await send(.delegate(.added(try await server.joinSpace(session, invite))))
+                            } catch {
+                                await send(.failed("That link didn't work: it may be used up or out of date."))
+                            }
+                        }
+                    }
+                case .view(.makeTapped):
+                    guard state.canMake, case .make(let name) = state.intent, let bot = state.bot?.configuration
+                    else { return .none }
+                    state.adding = true
+                    state.error = nil
                     return .run { [session = state.session] send in
                         do {
                             await send(.delegate(.added(try await server.makeSpace(session, name, bot))))
@@ -157,24 +188,13 @@ extension SidebarFeature {
                             await send(.failed("Couldn't make the space."))
                         }
                     }
-
-                case .joinTapped:
-                    guard let invite = state.invite else { return .none }
-                    return .run { [session = state.session] send in
-                        do {
-                            await send(.delegate(.added(try await server.joinSpace(session, invite))))
-                        } catch {
-                            await send(.failed("That link didn't work: it may be used up or out of date."))
-                        }
-                    }
-
                 case .failed(let why):
-                    state.problem = why
-                    state.making = false
+                    state.error = why
+                    state.adding = false
                     return .none
                 }
             }
-            .ifLet(\.bot, action: \.bot) { BotForm() }
+            .ifLet(\.$bot, action: \.bot) { BotForm() }
         }
     }
 
@@ -198,17 +218,24 @@ extension SidebarFeature {
             package var invite = Invite.making
 
             /// Whether there's a link to copy: once it's made.
-            package var canCopy: Bool {
-                if case .made = invite { true } else { false }
+            package var canCopy: Bool { link != nil }
+            /// The link, once it's made, to share.
+            package var link: URL? {
+                if case .made(let link) = invite { URL(string: link) } else { nil }
             }
         }
 
-        package enum Action {
+        package enum Action: ViewAction {
             /// The dialog is shown: the invite is made.
             case shown
             case made(SpaceInviteOffer)
             case failed
-            case copyTapped
+            case view(View)
+
+            @CasePathable
+            package enum View {
+                case copyTapped
+            }
         }
 
         @Dependency(\.server) package var server
@@ -234,7 +261,7 @@ extension SidebarFeature {
                     state.invite = .failed
                     return .none
 
-                case .copyTapped:
+                case .view(.copyTapped):
                     guard case .made(let link) = state.invite else { return .none }
                     return .run { _ in await pasteboard.copy(link) }
                 }

@@ -2,6 +2,7 @@ import ComposableArchitecture
 import SwiftUI
 import TurgaiClient
 
+@ViewAction(for: AppFeature.self)
 struct RootView: View {
     @Bindable var store: StoreOf<AppFeature>
     @Environment(\.scenePhase) private var scenePhase
@@ -20,17 +21,17 @@ struct RootView: View {
                     address: $store.address, login: $store.login,
                     presentation: .init(card: card, addressNotice: store.addressNotice),
                     actions: .init(
-                        connect: { store.send(.addressSubmitted) }, openSetup: { store.send(.openSetupTapped) },
-                        changeServer: { store.send(.changeServerTapped) }, submit: { store.send(.submitTapped) },
-                        switchMode: { store.send(.modeChanged($0)) })
+                        connect: { send(.addressSubmitted) }, openSetup: { send(.openSetupTapped) },
+                        changeServer: { send(.changeServerTapped) }, submit: { send(.submitTapped) },
+                        switchMode: { send(.modeChanged($0)) })
                 )
                 .transition(.opacity)
             }
         }
         .animation(.smooth, value: store.screen)
         .frame(minWidth: 640, minHeight: 480)
-        .task { store.send(.appeared) }
+        .task { send(.appeared) }
         // Whether it's active, as the system says: the app decides what that changes.
-        .onChange(of: scenePhase) { _, phase in store.send(.scenePhaseChanged(phase)) }
+        .onChange(of: scenePhase) { _, phase in send(.scenePhaseChanged(phase)) }
     }
 }

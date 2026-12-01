@@ -4,59 +4,63 @@ import TurgaiModels
 
 /// The shown space's tasks under its conversations, while it has some: their heading, which folds
 /// them away, and each task, its info opening beside it as it's clicked, its menu changing it.
+@ViewAction(for: TasksFeature.self)
 package struct TasksSection: View {
     package let store: StoreOf<TasksFeature>
 
     package var body: some View {
         Group {
-            rows
+            if !store.rows.isEmpty {
+                TasksHeading(collapsed: store.collapsed) {
+                    withAnimation(.smooth(duration: 0.25)) { _ = send(.headingTapped) }
+                }
+                .padding(.top, Spacing.page)
+                .transition(.opacity)
+                if !store.collapsed {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(store.scope(\.rows, action: \.rows)) { item in
+                            TaskItemView(store: item).transition(.opacity)
+                        }
+                    }
+                    .transition(.opacity)
+                }
+            }
         }
         // A task coming, going or moving up fades and moves into its place.
         .animation(.smooth(duration: 0.25), value: store.rows.ids)
     }
+}
 
-    @ViewBuilder private var rows: some View {
-        if !store.rows.isEmpty {
-            TasksHeading(collapsed: store.collapsed) {
-                withAnimation(.smooth(duration: 0.25)) { _ = store.send(.headingTapped) }
+/// A task: pressed, its info opens beside it, pointing at it, a popover on a phone too; its menu
+/// changes it.
+@ViewAction(for: TaskItem.self)
+private struct TaskItemView: View {
+    @Bindable var store: StoreOf<TaskItem>
+
+    var body: some View {
+        TaskLine(task: store.row) { send(.tapped) }
+            .popover(item: $store.scope(\.info, action: \.info), arrowEdge: .trailing) { info in
+                TaskInfoView(store: info, task: store.row).presentationCompactAdaptation(.popover)
             }
-            .padding(.top, 32)
-            .transition(.opacity)
-            if !store.collapsed {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(store.rows) { (row: TasksFeature.Row) in
-                        TaskLine(task: row) { store.send(.rowTapped(row.id)) }
-                            .popover(isPresented: showing(row.id), arrowEdge: .trailing) {
-                                TaskInfo(task: row) { store.send(.picked($0)) }
-                            }
-                            .contextMenu {
-                                ForEach(row.commands) { (command: TasksFeature.Command) in
-                                    TaskMenuButton(command: command) { store.send(.picked(command)) }
-                                }
-                            }
-                            .transition(.opacity)
-                    }
+            .contextMenu {
+                ForEach(store.row.commands) { (command: TasksFeature.Command) in
+                    TaskMenuButton(command: command) { send(.picked(command)) }
                 }
-                .transition(.opacity)
             }
-        }
-    }
-
-    /// Whether the info of the task `id` is open; closed, it says so.
-    private func showing(_ id: TaskListing.ID) -> Binding<Bool> {
-        Binding(get: { store.shown == id }, set: { if !$0 { store.send(.infoDismissed) } })
     }
 }
 
 /// What a task is, as its info shows it: its name over what it does; when it's due and where it's
 /// from; and what can be done to it.
-private struct TaskInfo: View {
-    package let task: TasksFeature.Row
-    package let pick: (TasksFeature.Command) -> Void
+@ViewAction(for: TaskInfo.self)
+private struct TaskInfoView: View {
+    @ScaledMetric(relativeTo: .body) private var width = Size.note
+    let store: StoreOf<TaskInfo>
+    let task: TasksFeature.Row
 
     package var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Spacing.medium) {
+            VStack(alignment: .leading, spacing: Spacing.tight) {
                 Text(task.title.replacingOccurrences(of: "-", with: " ")).font(.headline)
                 if let does = task.does {
                     Text(does).foregroundStyle(Color.turgaiMuted).fixedSize(horizontal: false, vertical: true)
@@ -77,13 +81,13 @@ private struct TaskInfo: View {
                 HStack {
                     Spacer(minLength: 0)
                     ForEach(task.commands) { (command: TasksFeature.Command) in
-                        TaskMenuButton(command: command) { pick(command) }
+                        TaskMenuButton(command: command) { send(.picked(command)) }
                     }
                 }
             }
         }
-        .padding(16)
-        .frame(width: 280, alignment: .leading)
+        .padding(Spacing.large)
+        .frame(width: width, alignment: .leading)
     }
 }
 
@@ -94,7 +98,7 @@ private struct TaskDue: View {
     package let paused: Bool
 
     package var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Spacing.tight) {
             switch when {
             case .once(let date):
                 Text(date, format: .dateTime.weekday(.wide).day().month(.wide).hour().minute())
@@ -140,25 +144,22 @@ private struct TaskMenuButton: View {
 private struct TasksHeading: View {
     package let collapsed: Bool
     package let toggle: () -> Void
-    @State private var pointedAt = false
 
     package var body: some View {
         Button(action: toggle) {
-            HStack(spacing: 5) {
+            HStack(spacing: Spacing.tight) {
                 SectionLabel(title: "Tasks")
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(Color.turgaiMuted)
                     .rotationEffect(.degrees(collapsed ? 0 : 90))
-                    .opacity(pointedAt || collapsed ? 1 : 0)
             }
-            .padding(.horizontal, 10)
-            .padding(.bottom, 8)
+            .padding(.horizontal, Spacing.small)
+            .padding(.bottom, Spacing.small)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(.rect)
         }
-        .onHover { pointedAt = $0 }
         .buttonStyle(.plain)
         .help(collapsed ? "Show tasks" : "Hide tasks")
         .accessibilityLabel(collapsed ? "Show tasks" : "Hide tasks")
@@ -168,15 +169,16 @@ private struct TasksHeading: View {
 /// A task, one item: what it's for, its handle as words, over when it's due; clicked, its info
 /// opens.
 private struct TaskLine: View {
+    @Environment(\.rowInset) private var rowInset
     package let task: TasksFeature.Row
     let open: () -> Void
 
     package var body: some View {
         Button(action: open) {
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: Spacing.tight) {
                 Text(task.title.replacingOccurrences(of: "-", with: " ")).font(.body).lineLimit(1)
                     .foregroundStyle(Color.turgaiInk)
-                HStack(spacing: 4) {
+                HStack(spacing: Spacing.tight) {
                     if task.paused { Text("Paused ·") }
                     TaskWhen(when: task.when)
                 }
@@ -184,8 +186,8 @@ private struct TaskLine: View {
                 .lineLimit(1)
                 .foregroundStyle(Color.turgaiMuted)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
+            .padding(.horizontal, Spacing.small)
+            .padding(.vertical, rowInset)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(.rect)
         }

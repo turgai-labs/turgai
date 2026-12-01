@@ -20,33 +20,35 @@ struct SpaceRail: View {
     let choices: [SidebarFeature.SpaceChoice]
     let actions: Actions
     let axis: Axis
+    /// A tile's side, which the rail's breadth leaves room around.
+    @ScaledMetric(relativeTo: .title3) private var mark = Size.mark
 
     var body: some View {
         switch axis {
         case .vertical:
             ScrollView {
-                VStack(spacing: 12) {
+                VStack(spacing: Spacing.medium) {
                     SpaceTiles(choices: choices, axis: axis, switchTo: actions.switchTo)
                     // What acts on the spaces, right after them: one made or joined, and every space.
-                    VStack(spacing: 4) { RailButtons(add: actions.add, all: actions.all) }
+                    VStack(spacing: Spacing.tight) { RailButtons(add: actions.add, all: actions.all) }
                 }
                 // The rail's breadth, so what's drawn just outside a tile isn't cut off.
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
+                .padding(.vertical, Spacing.medium)
             }
             .scrollIndicators(.never)
-            .frame(width: 50)
+            .frame(width: mark + Spacing.section)
         case .horizontal:
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.small) {
                 ScrollView(.horizontal) {
                     // As tall as the system's own floating tab bar: 62 points, its 30-point tiles in the
                     // middle, and what's drawn just outside one isn't cut off.
                     SpaceTiles(choices: choices, axis: axis, switchTo: actions.switchTo)
-                        .padding(.horizontal, 14).padding(.vertical, 16)
+                        .padding(.horizontal, Spacing.medium).padding(.vertical, Spacing.large)
                 }
                 .scrollIndicators(.never)
                 // What acts on the spaces stays in reach, however many there are.
-                HStack(spacing: 4) { RailButtons(add: actions.add, all: actions.all) }
+                HStack(spacing: Spacing.tight) { RailButtons(add: actions.add, all: actions.all) }
             }
         }
     }
@@ -59,7 +61,9 @@ private struct SpaceTiles: View {
     let switchTo: (SpaceID) -> Void
 
     var body: some View {
-        let along = axis == .vertical ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+        let along =
+            axis == .vertical
+            ? AnyLayout(VStackLayout(spacing: Spacing.small)) : AnyLayout(HStackLayout(spacing: Spacing.small))
         along {
             ForEach(choices) { (choice: SidebarFeature.SpaceChoice) in
                 SpaceTile(choice: choice) { switchTo(choice.id) }
@@ -74,14 +78,16 @@ private struct RailButtons: View {
     let all: () -> Void
 
     var body: some View {
-        RailButton(symbol: "plus", help: "Make or join a space", action: add)
-        RailButton(symbol: "square.grid.2x2", help: "All spaces (⌘K)", action: all)
+        RailButton(symbol: "plus", label: "Add Space", help: "Make or join a space", action: add)
+        RailButton(symbol: "square.grid.2x2", label: "All Spaces", help: "All spaces (⌘K)", action: all)
     }
 }
 
 /// A button under the rail's tiles: its symbol, quiet.
 private struct RailButton: View {
+    @ScaledMetric(relativeTo: .title3) private var side = Size.mark
     let symbol: String
+    let label: String
     let help: String
     let action: () -> Void
 
@@ -90,29 +96,35 @@ private struct RailButton: View {
             Image(systemName: symbol)
                 .font(.panelGlyph)
                 .foregroundStyle(Color.turgaiMuted)
-                .frame(width: 30, height: 30)
-                .contentShape(.rect)
+                .frame(width: side, height: side)
+                .tapArea(around: side)
         }
         .buttonStyle(.plain)
         .help(help)
+        .accessibilityLabel(label)
     }
 }
 
 /// A space's tile on the rail: its stamp.
 private struct SpaceTile: View {
+    @ScaledMetric(relativeTo: .body) private var dot = Size.dot
+    @ScaledMetric(relativeTo: .title3) private var side = Size.mark
     let choice: SidebarFeature.SpaceChoice
     let pick: () -> Void
 
     var body: some View {
         Button(action: pick) {
             SpaceMark(initial: choice.initial, hue: choice.hue, lean: choice.lean, fill: choice.fill)
+                .tapArea(around: side)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(choice.space.name)
+        .accessibilityAddTraits(choice.isShown ? .isSelected : [])
         .overlay(alignment: .topTrailing) {
             if choice.unread {
-                Circle().fill(Color.turgaiAccent).frame(width: 8, height: 8)
+                Circle().fill(Color.turgaiAccent).frame(width: dot, height: dot)
                     .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
-                    .offset(x: 3, y: -3)
+                    .offset(x: dot / 2, y: -dot / 2)
                     .accessibilityLabel("New messages")
             }
         }
@@ -143,7 +155,7 @@ struct ConversationList<Above: View, Below: View>: View {
                     ConversationsHeading(
                         space: presentation.spaceName, canStart: presentation.canStart, start: actions.start
                     )
-                    .padding(.top, 16)
+                    .padding(.top, Spacing.large)
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(presentation.entries) { (entry: SidebarFeature.Entry) in
                             ConversationLine(entry: entry, hue: presentation.hue) { actions.open(entry.id) }
@@ -158,8 +170,8 @@ struct ConversationList<Above: View, Below: View>: View {
                 }
                 below
             }
-            .padding(.horizontal, 8)
-            .padding(.bottom, 16)
+            .padding(.horizontal, Spacing.small)
+            .padding(.bottom, Spacing.large)
             // A conversation coming, going or moving up fades and moves into its place.
             .animation(.smooth(duration: 0.25), value: presentation.entries.map(\.id))
         }
@@ -195,10 +207,9 @@ package struct SectionLabel: View {
 
     package var body: some View {
         Text(title)
-            .font(.subheadline.weight(.semibold))
-            .textCase(.uppercase)
-            .tracking(0.8)
+            .font(.headline)
             .foregroundStyle(Color.turgaiMuted)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -210,27 +221,28 @@ private struct ConversationsHeading: View {
     let space: String?
     let canStart: Bool
     let start: () -> Void
-    @State private var pointedAt = false
+    @ScaledMetric(relativeTo: .subheadline) private var glyph = Size.glyph
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: Spacing.tight) {
             SectionLabel(title: "Conversations")
             Spacer(minLength: 0)
             if canStart {
                 Button(action: start) {
                     Image(systemName: "square.and.pencil")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(pointedAt ? Color.turgaiInk : Color.turgaiMuted)
+                        .foregroundStyle(Color.turgaiMuted)
+                        .frame(width: glyph, height: glyph)
                         // Easier to hit than it is to see, without making the heading taller.
-                        .contentShape(.rect.inset(by: -6))
+                        .tapArea(around: glyph)
                 }
                 .buttonStyle(.plain)
-                .onHover { pointedAt = $0 }
                 .help(space.map { "New conversation in \($0)" } ?? "New conversation")
+                .accessibilityLabel("New Conversation")
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.bottom, 8)
+        .padding(.horizontal, Spacing.small)
+        .padding(.bottom, Spacing.small)
     }
 }
 
@@ -267,14 +279,14 @@ struct SpaceHeading: View {
     private var menu: [SidebarFeature.SpaceMenuItem] { presentation.menu }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: Spacing.tight) {
             if !menu.isEmpty {
                 Menu {
                     ForEach(menu) { (item: SidebarFeature.SpaceMenuItem) in
                         SpaceMenuButton(item: item, space: name) { pick(item) }
                     }
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: Spacing.tight) {
                         SpaceName(name: name)
                         Image(systemName: "chevron.down")
                             .font(.caption.weight(.bold))
@@ -349,8 +361,9 @@ extension Font {
 /// The spaces on a rail, and with them `railFoot`, ruled off from the shown space's column: the
 /// left section. Down its left side where there's room, as on a Mac or an iPad; along its foot,
 /// in reach of a thumb, where there isn't, as on a phone.
+@ViewAction(for: SidebarFeature.self)
 package struct SpacesPanel<RailFoot: View>: View {
-    let store: StoreOf<SidebarFeature>
+    package let store: StoreOf<SidebarFeature>
     /// Which way the rail runs: down the panel's side, or across its foot.
     let rail: Axis
     let pages: StoreOf<PagesFeature>
@@ -378,37 +391,37 @@ package struct SpacesPanel<RailFoot: View>: View {
         let column = SpaceColumn(
             presentation: store.column,
             actions: .init(
-                menuPicked: { store.send(.spaceMenuPicked($0)) },
+                menuPicked: { send(.spaceMenuPicked($0)) },
                 conversations: .init(
-                    open: openConversation, start: { store.send(.newConversationTapped) },
-                    menuPicked: { store.send(.conversationMenuPicked($0, $1)) })),
+                    open: openConversation, start: { send(.newConversationTapped) },
+                    menuPicked: { send(.conversationMenuPicked($0, $1)) })),
             pages: { PageTiles(store: pages, open: openPage, openInWindow: openPageInWindow) },
             tasks: { TasksSection(store: store.scope(\.tasks, action: \.tasks)) })
         let railActions = SpaceRail.Actions(
-            switchTo: { store.send(.spaceSwitched($0)) }, add: { store.send(.addSpaceTapped) },
-            all: { store.send(.spacesTapped) })
+            switchTo: { send(.spaceSwitched($0)) }, add: { send(.addSpaceTapped) },
+            all: { send(.spacesTapped) })
         switch rail {
         case .vertical:
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     SpaceRail(choices: store.spaceChoices, actions: railActions, axis: .vertical)
-                    railFoot.padding(.bottom, 12)
+                    railFoot.padding(.bottom, Spacing.medium)
                 }
-                Rectangle().fill(Color.turgaiInk.opacity(0.15)).frame(width: 1).padding(.vertical, 8)
+                Rectangle().fill(Color.turgaiInk.opacity(0.15)).frame(width: 1).padding(.vertical, Spacing.small)
                 column
             }
         case .horizontal:
             // What's listed scrolls under the rail, which floats over it on glass, as the system's
             // own tab bars do.
             column.safeAreaInset(edge: .bottom, spacing: 0) {
-                HStack(spacing: 8) {
+                HStack(spacing: Spacing.small) {
                     SpaceRail(choices: store.spaceChoices, actions: railActions, axis: .horizontal)
-                    railFoot.padding(.trailing, 12)
+                    railFoot.padding(.trailing, Spacing.medium)
                 }
                 .clipShape(.capsule)
                 .glassEffect(.regular.interactive(), in: .capsule)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
+                .padding(.horizontal, Spacing.large)
+                .padding(.bottom, Spacing.small)
             }
         }
     }
@@ -446,9 +459,9 @@ private struct SpaceColumn<Pages: View, Tasks: View>: View {
             SpaceHeading(presentation: presentation.heading, pick: actions.menuPicked)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // On the conversations' names' edge: the list's 8 and a line's 10.
-                .padding(.leading, 18)
-                .padding(.trailing, 10)
-                .padding(.vertical, 12)
+                .padding(.leading, Spacing.large)
+                .padding(.trailing, Spacing.small)
+                .padding(.vertical, Spacing.medium)
             // The column's head, ruled as the rail is: what's listed scrolls under it here.
             Rectangle().fill(Color.turgaiInk.opacity(0.15)).frame(height: 1)
             if let failure = presentation.failure {
@@ -459,7 +472,7 @@ private struct SpaceColumn<Pages: View, Tasks: View>: View {
                     above: { pages }, below: { tasks })
             }
             if let problem = presentation.problem {
-                Text(problem).font(.callout).foregroundStyle(Color.turgaiAccent).padding(12)
+                Text(problem).font(.callout).foregroundStyle(Color.turgaiAccent).padding(Spacing.medium)
             }
         }
     }

@@ -30,13 +30,18 @@ package struct ObjectCardFeature {
         case code(language: String, String)
     }
 
-    package enum Action {
-        /// The window appeared: its card is asked for.
-        case appeared
+    package enum Action: ViewAction {
         case loaded(ObjectCard)
         /// It can't be had, and why: none when the connection dropped, as it's asked again when the
         /// window appears again.
         case failed(Failure)
+        case view(View)
+
+        @CasePathable
+        package enum View {
+            /// The window appeared: its card is asked for.
+            case appeared
+        }
     }
 
     @Dependency(\.objects) package var objects
@@ -44,7 +49,7 @@ package struct ObjectCardFeature {
     package var body: some ReducerOf<Self> {
         Reduce { state, action in
             switch action {
-            case .appeared:
+            case .view(.appeared):
                 let address = state.address
                 return .run { send in
                     do {

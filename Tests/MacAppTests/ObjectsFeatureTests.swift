@@ -94,9 +94,9 @@ struct ObjectsFeatureTests {
             $0.objects.share = { _, _, _ in throw ServerRefusal(error: refused) }
         }
 
-        await store.send(.share(MadeObjectID(rawValue: "tally"), .read))
-        await store.receive(\.shareRefused) { $0.refusal = "Only someone who may change it can share it." }
-        await store.send(.refusalPresented(false)) { $0.refusal = nil }
+        await store.send(.view(.share(MadeObjectID(rawValue: "tally"), .read)))
+        await store.receive(\.shareRefused) { $0.alert = .notShared("Only someone who may change it can share it.") }
+        await store.send(.alert(.dismiss)) { $0.alert = nil }
     }
 
     /// An object's card window asks the server for the card by the handle it's listed by, and
@@ -115,7 +115,7 @@ struct ObjectsFeatureTests {
             }
         }
 
-        await store.send(.appeared)
+        await store.send(.view(.appeared))
         await store.receive(\.loaded) {
             $0.content = .loaded([
                 .heading("Mac"), .text("This computer."), .code(language: "yaml", "takes:\n- status()"),
