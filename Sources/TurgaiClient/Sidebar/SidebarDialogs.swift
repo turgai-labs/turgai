@@ -98,31 +98,28 @@ private struct AddSpaceSheet: View {
                     Button(store.confirmTitle) { send(.confirmTapped) }.disabled(!store.canConfirm)
                 }
             }
-            .navigationDestination(item: $store.scope(\.bot, action: \.bot)) { bot in
-                AddSpaceBotStep(bot: bot, error: store.error, canMake: store.canMake) { send(.makeTapped) }
-            }
+            .navigationDestination(item: $store.scope(\.bot, action: \.bot)) { _ in AddSpaceBotStep(store: store) }
         }
         .presentationSizing(.form)
     }
 }
 
-/// A new space's first bot, and making the space with it.
+/// A new space's first bot, and making the space with it: a page of its own, reading the space
+/// being added, so Make Space follows the bot as it's written.
+@ViewAction(for: SidebarFeature.AddSpace.self)
 private struct AddSpaceBotStep: View {
-    let bot: StoreOf<BotForm>
-    let error: String?
-    let canMake: Bool
-    let make: () -> Void
+    let store: StoreOf<SidebarFeature.AddSpace>
 
     var body: some View {
         Form {
-            BotFields(store: bot)
-            if let error { ErrorMessage(error) }
+            if let bot = store.scope(\.bot, action: \.bot.presented) { BotFields(store: bot) }
+            if let error = store.error { ErrorMessage(error) }
         }
         .formStyle(.grouped)
         .navigationTitle("Its Bot")
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("Make Space", action: make).disabled(!canMake)
+                Button("Make Space") { send(.makeTapped) }.disabled(!store.canMake)
             }
         }
     }

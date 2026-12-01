@@ -63,16 +63,16 @@ private struct TaskInfoView: View {
             VStack(alignment: .leading, spacing: Spacing.tight) {
                 Text(task.title.replacingOccurrences(of: "-", with: " ")).font(.headline)
                 if let does = task.does {
-                    Text(does).foregroundStyle(Color.turgaiMuted).fixedSize(horizontal: false, vertical: true)
+                    Text(does).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 6) {
                 GridRow {
-                    Text("Due").foregroundStyle(Color.turgaiMuted)
+                    Text("Due").foregroundStyle(.secondary)
                     TaskDue(when: task.when, paused: task.paused)
                 }
                 GridRow {
-                    Text("From").foregroundStyle(Color.turgaiMuted)
+                    Text("From").foregroundStyle(.secondary)
                     TaskOwner(owner: task.owner)
                 }
             }
@@ -106,7 +106,7 @@ private struct TaskDue: View {
                 Text(schedule)
             }
             if paused {
-                Text("Paused").foregroundStyle(Color.turgaiMuted)
+                Text("Paused").foregroundStyle(.secondary)
             }
         }
     }
@@ -152,7 +152,7 @@ private struct TasksHeading: View {
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.bold))
-                    .foregroundStyle(Color.turgaiMuted)
+                    .foregroundStyle(.secondary)
                     .rotationEffect(.degrees(collapsed ? 0 : 90))
             }
             .padding(.horizontal, Spacing.small)
@@ -177,14 +177,14 @@ private struct TaskLine: View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: Spacing.tight) {
                 Text(task.title.replacingOccurrences(of: "-", with: " ")).font(.body).lineLimit(1)
-                    .foregroundStyle(Color.turgaiInk)
+                    .foregroundStyle(.primary)
                 HStack(spacing: Spacing.tight) {
                     if task.paused { Text("Paused ·") }
                     TaskWhen(when: task.when)
                 }
                 .font(.subheadline.monospacedDigit())
                 .lineLimit(1)
-                .foregroundStyle(Color.turgaiMuted)
+                .foregroundStyle(.secondary)
             }
             .padding(.horizontal, Spacing.small)
             .padding(.vertical, rowInset)

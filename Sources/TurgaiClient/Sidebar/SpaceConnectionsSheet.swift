@@ -34,10 +34,7 @@ package struct SpaceConnectionsSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(role: .close, action: done) }
             }
-            .navigationDestination(item: $store.scope(\.editing, action: \.editing)) { form in
-                ConnectionStep(
-                    form: form, title: store.formTitle, error: store.error, canSave: store.canSave
-                ) { send(.saveTapped) }
+            .navigationDestination(item: $store.scope(\.editing, action: \.editing)) { _ in ConnectionStep(store: store)
             }
             // Connections come and go smoothly.
             .animation(.smooth, value: store.connections.map(\.id))
@@ -46,24 +43,22 @@ package struct SpaceConnectionsSheet: View {
     }
 }
 
-/// The connection being written: new or changed, and saving it.
+/// The connection being written: new or changed, and saving it; a page of its own, reading the list
+/// it's saved to, so Save follows the connection as it's written.
+@ViewAction(for: SidebarFeature.SpaceConnections.self)
 private struct ConnectionStep: View {
-    let form: StoreOf<SidebarFeature.ConnectionForm>
-    let title: String
-    let error: String?
-    let canSave: Bool
-    let save: () -> Void
+    let store: StoreOf<SidebarFeature.SpaceConnections>
 
     var body: some View {
         Form {
-            ConnectionFields(form: form)
-            if let error { ErrorMessage(error) }
+            if let form = store.scope(\.editing, action: \.editing.presented) { ConnectionFields(form: form) }
+            if let error = store.error { ErrorMessage(error) }
         }
         .formStyle(.grouped)
-        .navigationTitle(title)
+        .navigationTitle(store.formTitle)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("Save", action: save).disabled(!canSave)
+                Button("Save") { send(.saveTapped) }.disabled(!store.canSave)
             }
         }
     }
@@ -74,10 +69,18 @@ private struct ConnectionFields: View {
     @Bindable var form: StoreOf<SidebarFeature.ConnectionForm>
 
     var body: some View {
-        TextField("Label", text: $form.label).typedVerbatim()
-        Toggle("On", isOn: $form.enabled)
-        SecureField("Bot token", text: $form.token, prompt: Text(form.tokenPrompt))
-        TextField("Chats", text: $form.chatIDs, prompt: Text("Every chat")).typedVerbatim()
+        Section {
+            LabeledTextField("Label", text: $form.label, prompt: "Family chat")
+            Toggle("Connected", isOn: $form.enabled)
+        }
+        Section {
+            LabeledTextField("Bot Token", text: $form.token, prompt: form.tokenPrompt, isSecure: true)
+            LabeledTextField("Chats", text: $form.chatIDs, prompt: "Every chat")
+        } header: {
+            Text("Telegram")
+        } footer: {
+            Text("The token BotFather gave its bot. Chats are their ids, comma-separated.")
+        }
     }
 }
 

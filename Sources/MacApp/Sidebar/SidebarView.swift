@@ -38,7 +38,7 @@ struct SidebarGlass<Panel: View>: View {
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .foregroundStyle(isShown ? Color.turgaiMuted : Color.primary)
+            .foregroundStyle(isShown ? Color.secondary : Color.primary)
             .help(isShown ? "Hide conversations" : "Show conversations")
             // Where the traffic lights end, inside the panel or as the glass itself: the same place.
             .padding(.leading, isShown ? Self.trafficLightsWidth : 0)

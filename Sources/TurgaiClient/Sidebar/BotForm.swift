@@ -40,6 +40,14 @@ package struct BotForm {
         /// The window typed: empty is the model's own.
         package var contextWindow = ""
         package var models = Models.notAsked
+        /// Other… picked: the model's name is typed, not picked from the provider's.
+        package var typesModel = false
+
+        /// What the model's menu picks: one the provider offers, or Other…, to type one.
+        package enum ModelPick: Hashable {
+            case listed(String)
+            case other
+        }
 
         /// A new bot.
         package init(session: Session, name: String = "") {
@@ -66,19 +74,38 @@ package struct BotForm {
         /// A server's address, for a provider whose models run on one.
         package var asksAddress: Bool { provider.kind == .server }
         /// What an empty address means.
-        package var addressPrompt: String { provider == .ollama ? "Ollama on this Mac" : "http://…" }
+        package var addressPrompt: String { provider == .ollama ? "localhost:11434" : "https://…" }
         /// A key, for a provider that may ask for one.
         package var asksKey: Bool { provider.kind != .local }
         /// What an empty key means.
-        package var keyPrompt: String { saved?.hasKey == true ? "Keep the saved key" : "" }
+        package var keyPrompt: String {
+            if saved?.hasKey == true { "Saved" } else if provider == .ollama { "Optional" } else { "Required" }
+        }
         /// A window, which is yours to choose on a server of your own.
         package var asksWindow: Bool { provider.kind == .server }
         /// The models the provider was found to offer, to pick from.
         package var suggestedModels: [String] { if case .found(let models) = models { models } else { [] } }
+        /// The model as its menu picks it: one the provider offers, or Other…, when it's typed.
+        package var modelPick: ModelPick {
+            get { !typesModel && suggestedModels.contains(model) ? .listed(model) : .other }
+            set {
+                switch newValue {
+                case .listed(let picked):
+                    model = picked
+                    typesModel = false
+                case .other:
+                    typesModel = true
+                }
+            }
+        }
+        /// The model's name is typed: the provider offers none to pick, or Other… is picked.
+        package var typesModelName: Bool { suggestedModels.isEmpty || modelPick == .other }
+        /// The provider is being asked for its models.
+        package var isAskingModels: Bool { models == .asking }
         /// What asking the provider says, while it's asked or when it couldn't be.
         package var modelsNote: String? {
             switch models {
-            case .asking: "Asking the provider for its models…"
+            case .asking: "Asking \(provider.title) for its models…"
             case .unavailable(let why): why
             case .notAsked, .found: nil
             }
@@ -133,7 +160,10 @@ package struct BotForm {
 
             case .modelsAnswered(let answer):
                 switch answer {
-                case .found(let models): state.models = .found(models)
+                case .found(let models):
+                    state.models = .found(models)
+                    // None picked yet: the provider's first.
+                    if state.model.isEmpty, let first = models.first { state.model = first }
                 case .unavailable(let why): state.models = .unavailable(why)
                 }
                 return .none

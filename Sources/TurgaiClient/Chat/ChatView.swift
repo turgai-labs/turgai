@@ -60,12 +60,8 @@ package struct ChatView: View {
                 }
             }
         }
-        // What the agent did for a reply, beside the conversation; over it where there's no room.
-        .inspector(isPresented: Binding($store.scope(\.turnDetails, action: \.turnDetails))) {
-            if let details = store.scope(\.turnDetails, action: \.turnDetails.presented) {
-                TurnDetailsView(store: details)
-            }
-        }
+        // What the agent did for a reply: beside the conversation, or over it where there's no room.
+        .modifier(TurnDetailsPresentation(store: store))
         .toolbar {
             ToolbarItem(placement: .principal) {
                 ConversationHeader(title: title, participants: store.participantsLine, notice: store.connectionNotice)
@@ -89,14 +85,14 @@ private struct ConversationHeader: View {
                     .font(.headline)
                     .tracking(-0.3)
                     .lineLimit(1)
-                    .foregroundStyle(Color.turgaiInk)
+                    .foregroundStyle(.primary)
                 if let notice {
                     Text(notice).font(.caption).foregroundStyle(Color.turgaiAccent)
                 }
             }
             Text(participants)
                 .font(.caption)
-                .foregroundStyle(Color.turgaiMuted)
+                .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
         .padding(.horizontal, Spacing.medium)
@@ -122,7 +118,7 @@ private struct Bubble<Beside: View>: View {
             HStack(spacing: Spacing.small) {
                 Text(caption)
                     .font(.caption)
-                    .foregroundStyle(Color.turgaiMuted)
+                    .foregroundStyle(.secondary)
                 #if os(iOS)
                     beside
                 #endif
@@ -187,11 +183,12 @@ private struct Working: View {
             ProgressView().controlSize(.small)
             Text(activity)
                 .font(.callout)
-                .foregroundStyle(Color.turgaiMuted)
+                .foregroundStyle(.secondary)
         }
         .padding(.horizontal, Spacing.large)
         .padding(.vertical, Spacing.small)
-        .glassEffect(.regular, in: .capsule)
+        // In the conversation, as its messages are: no glass, which is for what floats over it.
+        .background(.fill.secondary, in: .capsule)
     }
 }
 
@@ -291,11 +288,11 @@ private struct SendStampStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(isEnabled ? Color.white : Color.turgaiMuted)
+            .foregroundStyle(isEnabled ? Color.white : Color.secondary)
             .frame(width: size, height: size)
             .background(
                 StampBackground(
-                    color: isEnabled ? .turgaiAccent : Color.turgaiInk.opacity(0.1), lean: Lean(degrees: -3))
+                    color: isEnabled ? .turgaiAccent : Color.primary.opacity(0.1), lean: Lean(degrees: -3))
             )
             .scaleEffect(configuration.isPressed ? 0.92 : 1)
             .contentShape(.rect)
@@ -316,9 +313,9 @@ private struct Suggestions: View {
                 } label: {
                     HStack(spacing: Spacing.small) {
                         ParticipantIcon(kind: suggestion.participant.kind)
-                        Text(suggestion.participant.name).foregroundStyle(Color.turgaiInk)
+                        Text(suggestion.participant.name).foregroundStyle(.primary)
                         if suggestion.joins {
-                            Text("joins").font(.caption).foregroundStyle(Color.turgaiMuted)
+                            Text("joins").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -415,7 +412,7 @@ private struct BottomBar<Composer: View>: View {
             case .closed(let why):
                 Text(why)
                     .font(.callout)
-                    .foregroundStyle(Color.turgaiMuted)
+                    .foregroundStyle(.secondary)
                     .padding(.horizontal, Spacing.large)
                     .padding(.vertical, Spacing.medium)
                     .frame(maxWidth: .infinity)
@@ -449,7 +446,7 @@ private struct MessageRow: View {
                         .tapArea(around: glyph)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(Color.turgaiMuted)
+                .foregroundStyle(.secondary)
                 .help("What the agent did for this")
                 .accessibilityLabel("What the agent did")
             }

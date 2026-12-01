@@ -68,13 +68,10 @@ public struct TurgaiWindows: Scene {
         }
         .defaultSize(width: 760, height: 820)
 
-        Window("Profile", id: WindowID.profile) {
+        // The profile is the app's settings: ⌘, or the person's stamp opens it.
+        Settings {
             ProfileWindow(store: app.scope(\.profile, action: \.profile))
-                .frame(minWidth: 360, minHeight: 420)
         }
-        .defaultSize(width: 420, height: 560)
-        // Someone else may be signed in by the next launch.
-        .restorationBehavior(.disabled)
     }
 }
 
@@ -90,7 +87,6 @@ public struct MenuBarSkylark: View {
 enum WindowID {
     static let chat = "chat"
     static let objects = "objects"
-    static let profile = "profile"
     static let card = "card"
     static let page = "page"
 }
@@ -165,13 +161,13 @@ extension NSImage {
     }()
 }
 
-/// The profile, in a window of its own, which closes as they sign out.
+/// The profile, as the app's settings, which close as they sign out.
 private struct ProfileWindow: View {
     let store: StoreOf<ProfileFeature>
-    @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        ProfileView(store: store) { dismissWindow(id: WindowID.profile) }
+        ProfileView(store: store) { dismiss() }
             // Their memory followed while the window's open: its task ends as the window closes.
             .task { await store.send(.shown).finish() }
     }

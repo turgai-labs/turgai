@@ -95,7 +95,7 @@ private struct RailButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.panelGlyph)
-                .foregroundStyle(Color.turgaiMuted)
+                .foregroundStyle(.secondary)
                 .frame(width: side, height: side)
                 .tapArea(around: side)
         }
@@ -208,7 +208,7 @@ package struct SectionLabel: View {
     package var body: some View {
         Text(title)
             .font(.headline)
-            .foregroundStyle(Color.turgaiMuted)
+            .foregroundStyle(.secondary)
             .accessibilityAddTraits(.isHeader)
     }
 }
@@ -231,7 +231,7 @@ private struct ConversationsHeading: View {
                 Button(action: start) {
                     Image(systemName: "square.and.pencil")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.turgaiMuted)
+                        .foregroundStyle(.secondary)
                         .frame(width: glyph, height: glyph)
                         // Easier to hit than it is to see, without making the heading taller.
                         .tapArea(around: glyph)
@@ -290,7 +290,7 @@ struct SpaceHeading: View {
                         SpaceName(name: name)
                         Image(systemName: "chevron.down")
                             .font(.caption.weight(.bold))
-                            .foregroundStyle(Color.turgaiMuted)
+                            .foregroundStyle(.secondary)
                     }
                     .contentShape(.rect)
                 }
@@ -314,10 +314,10 @@ private struct SpaceDetail: View {
     var body: some View {
         switch (archived, people) {
         case (false, nil): EmptyView()
-        case (true, nil): Text("Archived").font(.callout).foregroundStyle(Color.turgaiMuted)
-        case (false, let people?): Text("\(people) people").font(.callout).foregroundStyle(Color.turgaiMuted)
+        case (true, nil): Text("Archived").font(.callout).foregroundStyle(.secondary)
+        case (false, let people?): Text("\(people) people").font(.callout).foregroundStyle(.secondary)
         case (true, let people?):
-            Text("Archived · \(people) people").font(.callout).foregroundStyle(Color.turgaiMuted)
+            Text("Archived · \(people) people").font(.callout).foregroundStyle(.secondary)
         }
     }
 }
@@ -348,7 +348,7 @@ private struct SpaceName: View {
         Text(name)
             .font(.largeTitle.weight(.heavy).width(.condensed))
             .lineLimit(1)
-            .foregroundStyle(Color.turgaiInk)
+            .foregroundStyle(.primary)
     }
 }
 
@@ -407,7 +407,7 @@ package struct SpacesPanel<RailFoot: View>: View {
                     SpaceRail(choices: store.spaceChoices, actions: railActions, axis: .vertical)
                     railFoot.padding(.bottom, Spacing.medium)
                 }
-                Rectangle().fill(Color.turgaiInk.opacity(0.15)).frame(width: 1).padding(.vertical, Spacing.small)
+                Divider().padding(.vertical, Spacing.small)
                 column
             }
         case .horizontal:
@@ -463,7 +463,7 @@ private struct SpaceColumn<Pages: View, Tasks: View>: View {
                 .padding(.trailing, Spacing.small)
                 .padding(.vertical, Spacing.medium)
             // The column's head, ruled as the rail is: what's listed scrolls under it here.
-            Rectangle().fill(Color.turgaiInk.opacity(0.15)).frame(height: 1)
+            Divider()
             if let failure = presentation.failure {
                 ScreenFailureView(failure, what: "Your conversations can't be read")
             } else {

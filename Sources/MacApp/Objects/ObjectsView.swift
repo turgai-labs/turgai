@@ -87,16 +87,16 @@ private struct ObjectRowView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(row.title)
                     .font(.headline)
-                    .foregroundStyle(Color.turgaiInk)
+                    .foregroundStyle(.primary)
                 Spacer()
                 Text(row.node)
                     .font(.caption.monospaced())
-                    .foregroundStyle(Color.turgaiMuted)
+                    .foregroundStyle(.secondary)
             }
             if let summary = row.summary {
                 Text(summary)
                     .font(.callout)
-                    .foregroundStyle(Color.turgaiMuted)
+                    .foregroundStyle(.secondary)
             }
             if !row.actions.isEmpty {
                 Text(row.actions.joined(separator: " · "))

@@ -9,8 +9,6 @@ import SwiftUI
 /// Turgai's colors, from the web app's `turgai.css`, in light and dark pairs.
 extension Color {
     package static let turgaiAccent = Color(light: 0xB83B30, dark: 0xC4473C)
-    package static let turgaiInk = Color(light: 0x20313D, dark: 0xEEF4F3)
-    package static let turgaiMuted = Color(light: 0x536671, dark: 0xA0B7BF)
     package static let turgaiCanvas = Color(light: 0xFFFFFF, dark: 0x09151E)
     package static let signalCoral = Color(light: 0xEF5B4D, dark: 0xFF8175)
     package static let signalYellow = Color(light: 0xF4C542, dark: 0xF7D66B)

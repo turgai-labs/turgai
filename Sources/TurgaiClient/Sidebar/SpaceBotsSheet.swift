@@ -32,11 +32,7 @@ package struct SpaceBotsSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(role: .close, action: done) }
             }
-            .navigationDestination(item: $store.scope(\.editing, action: \.editing)) { form in
-                BotStep(
-                    form: form, title: store.formTitle, error: store.error, canSave: store.canSave
-                ) { send(.saveTapped) }
-            }
+            .navigationDestination(item: $store.scope(\.editing, action: \.editing)) { _ in BotStep(store: store) }
             // Bots come and go smoothly.
             .animation(.smooth, value: store.bots.map(\.id))
         }
@@ -44,24 +40,22 @@ package struct SpaceBotsSheet: View {
     }
 }
 
-/// The bot being written: new or changed, and saving it.
+/// The bot being written: new or changed, and saving it; a page of its own, reading the list
+/// it's saved to, so Save follows the bot as it's written.
+@ViewAction(for: SidebarFeature.SpaceBots.self)
 private struct BotStep: View {
-    let form: StoreOf<BotForm>
-    let title: String
-    let error: String?
-    let canSave: Bool
-    let save: () -> Void
+    let store: StoreOf<SidebarFeature.SpaceBots>
 
     var body: some View {
         Form {
-            BotFields(store: form)
-            if let error { ErrorMessage(error) }
+            if let form = store.scope(\.editing, action: \.editing.presented) { BotFields(store: form) }
+            if let error = store.error { ErrorMessage(error) }
         }
         .formStyle(.grouped)
-        .navigationTitle(title)
+        .navigationTitle(store.formTitle)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("Save", action: save).disabled(!canSave)
+                Button("Save") { send(.saveTapped) }.disabled(!store.canSave)
             }
         }
     }

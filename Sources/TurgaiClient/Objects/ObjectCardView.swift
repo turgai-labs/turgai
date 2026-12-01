@@ -55,20 +55,20 @@ private struct CardBlockView: View {
     package var body: some View {
         switch block {
         case .heading(let text):
-            Text(text).font(.title2.weight(.semibold)).foregroundStyle(Color.turgaiInk)
+            Text(text).font(.title2.weight(.semibold)).foregroundStyle(.primary)
         case .text(let text):
-            Text(LocalizedStringKey(text)).font(.body).foregroundStyle(Color.turgaiMuted).textSelection(.enabled)
+            Text(LocalizedStringKey(text)).font(.body).foregroundStyle(.secondary).textSelection(.enabled)
         case .code(let language, let code):
             VStack(alignment: .leading, spacing: Spacing.tight) {
-                Text(language.uppercased()).font(.caption2.weight(.semibold)).foregroundStyle(Color.turgaiMuted)
+                Text(language.uppercased()).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                 ScrollView(.horizontal) {
                     Text(code)
                         .font(.callout.monospaced())
-                        .foregroundStyle(Color.turgaiInk)
+                        .foregroundStyle(.primary)
                         .textSelection(.enabled)
                         .padding(Spacing.small)
                 }
-                .background(Color.turgaiInk.opacity(0.05), in: .rect(cornerRadius: Corner.well))
+                .background(.fill.tertiary, in: .rect(cornerRadius: Corner.well))
             }
         }
     }

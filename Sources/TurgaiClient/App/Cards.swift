@@ -86,10 +86,10 @@ private struct AddressView: View {
                 .foregroundStyle(Color.turgaiAccent)
             Text("Your Turgai")
                 .font(.largeTitle.weight(.heavy))
-                .foregroundStyle(Color.turgaiInk)
+                .foregroundStyle(.primary)
             Text("Where it answers: a Mac, a Pi, or a server of yours.")
                 .font(.title3)
-                .foregroundStyle(Color.turgaiMuted)
+                .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let notice {
                 Text(notice)
@@ -133,7 +133,7 @@ private struct LoginView: View {
                 .foregroundStyle(Color.turgaiAccent)
             Text(form.title)
                 .font(.largeTitle.weight(.heavy))
-                .foregroundStyle(Color.turgaiInk)
+                .foregroundStyle(.primary)
                 .contentTransition(.opacity)
             if let notice = form.notice {
                 Text(notice.text)
@@ -171,11 +171,11 @@ private struct WaitingView: View {
                 .foregroundStyle(Color.turgaiAccent)
             Text(waiting.title)
                 .font(.largeTitle.weight(.heavy))
-                .foregroundStyle(Color.turgaiInk)
+                .foregroundStyle(.primary)
                 .contentTransition(.opacity)
             Text(waiting.message)
                 .font(.title3)
-                .foregroundStyle(Color.turgaiMuted)
+                .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .contentTransition(.opacity)
             Group {
@@ -248,7 +248,7 @@ private struct LoginFields: View {
                     .textContentType(.newPassword)
                 Text("Letters, numbers, dots, dashes, or underscores. A password of at least 12 characters.")
                     .font(.caption)
-                    .foregroundStyle(Color.turgaiMuted)
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

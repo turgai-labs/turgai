@@ -2,21 +2,55 @@ import ComposableArchitecture
 import SwiftUI
 import TurgaiModels
 
-/// A reply's turn, beside the conversation, or over it where there's no room: what the agent did,
-/// a moment while it's read, or why it couldn't be; ✕ closes it.
+/// How a reply's turn is shown: beside the conversation, where there's room for it; or as a sheet
+/// over it, where there isn't, as an app with a narrow window says.
+package enum DetailsPresentation: Sendable {
+    case inspector
+    case sheet
+}
+
+extension EnvironmentValues {
+    @Entry package var detailsPresentation = DetailsPresentation.inspector
+}
+
+/// What the agent did for a reply, presented as the environment says: an inspector beside the
+/// conversation, or a sheet over it, which keeps showing it until it's gone.
+struct TurnDetailsPresentation: ViewModifier {
+    @Bindable var store: StoreOf<ChatFeature>
+    @Environment(\.detailsPresentation) private var presentation
+
+    func body(content: Content) -> some View {
+        switch presentation {
+        case .inspector:
+            content.inspector(isPresented: Binding($store.scope(\.turnDetails, action: \.turnDetails))) {
+                if let details = store.scope(\.turnDetails, action: \.turnDetails.presented) {
+                    TurnDetailsView(store: details)
+                }
+            }
+        case .sheet:
+            content.sheet(item: $store.scope(\.turnDetails, action: \.turnDetails)) { details in
+                NavigationStack {
+                    TurnDetailsView(store: details)
+                        .navigationTitle("What the Agent Did")
+                        .toolbarTitleDisplayMode(.inline)
+                }
+                .presentationDetents([.medium, .large])
+            }
+        }
+    }
+}
+
+/// A reply's turn: what the agent did, a moment while it's read, or why it couldn't be; ✕ closes
+/// it, in the inspector's bar or the sheet's.
 @ViewAction(for: TurnDetails.self)
 struct TurnDetailsView: View {
     let store: StoreOf<TurnDetails>
 
     var body: some View {
-        NavigationStack {
-            TurnDetailsContent(steps: store.steps)
-                .navigationTitle("What the Agent Did")
-                .toolbarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button(role: .close) { send(.closeTapped) } }
-                }
-        }
+        TurnDetailsContent(steps: store.steps)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(role: .close) { send(.closeTapped) } }
+            }
     }
 }
 
@@ -42,30 +76,25 @@ struct TurnStepsView: View {
     let turn: TurnRecord
 
     var body: some View {
-        // Its heading and its steps scroll as one.
+        // Its heading and its steps scroll as one; only the steps in view are built, however many
+        // the turn took.
         ScrollView {
-            VStack(alignment: .leading, spacing: Spacing.medium) {
+            LazyVStack(alignment: .leading, spacing: Spacing.medium) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(turn.heading)
                         .font(.headline)
                     Spacer()
                     Text(turn.summary).font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
-                VStack(alignment: .leading, spacing: Spacing.medium) {
-                    if turn.steps.isEmpty {
-                        Text("No tool calls").font(.callout).foregroundStyle(.secondary)
-                    }
-                    ForEach(Array(turn.steps.enumerated()), id: \.offset) { _, step in
-                        StepRow(step: step, startedAt: turn.startedAt).transition(.opacity)
-                    }
-                    if let failure = turn.failure {
-                        Text(failure).font(.callout).foregroundStyle(Color.turgaiAccent).textSelection(.enabled)
-                            .transition(.opacity)
-                    }
+                if turn.steps.isEmpty {
+                    Text("No tool calls").font(.callout).foregroundStyle(.secondary)
                 }
-                // Each step fades in as the turn takes it.
-                .animation(.smooth, value: turn.steps.count)
-                .animation(.smooth, value: turn.failure)
+                ForEach(Array(turn.steps.enumerated()), id: \.offset) { _, step in
+                    StepRow(step: step, startedAt: turn.startedAt)
+                }
+                if let failure = turn.failure {
+                    Text(failure).font(.callout).foregroundStyle(Color.turgaiAccent).textSelection(.enabled)
+                }
             }
             .padding(Spacing.large)
         }

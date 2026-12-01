@@ -118,7 +118,7 @@ private struct PageTile: View {
         } label: {
             VStack(spacing: Spacing.tight) {
                 TileCard(tile: tile)
-                Text(tile.page.title).font(.caption).foregroundStyle(Color.turgaiMuted).lineLimit(1)
+                Text(tile.page.title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
         }
         .buttonStyle(.plain)
@@ -179,14 +179,14 @@ private struct Plain: View {
         if let summary {
             Text(verbatim: summary)
                 .font(.caption)
-                .foregroundStyle(Color.turgaiMuted)
+                .foregroundStyle(.secondary)
                 .lineLimit(6)
                 .padding(Spacing.large)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
             Image(systemName: "doc.text")
                 .font(.title2)
-                .foregroundStyle(Color.turgaiMuted)
+                .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }

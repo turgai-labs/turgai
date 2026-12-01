@@ -17,21 +17,26 @@ package struct ProfileView: View {
     }
 
     package var body: some View {
-        // The whole profile scrolls as one, however much is remembered.
-        ScrollView {
-            VStack(alignment: .leading, spacing: Spacing.section) {
+        Form {
+            Section {
                 ProfileHeading(initial: store.initial, name: store.name)
-                MemorySection(
-                    shown: store.memoryShown, remembers: $store.remembers.sending(\.view.rememberingToggled),
-                    canSwitch: store.canSwitchRemembering, problem: store.problem, canForget: store.canForget
-                ) { send(.forgetTapped) }
                 Button("Sign Out") { send(.signOutTapped) }
             }
-            .padding(Spacing.section)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Section {
+                Toggle("Remember what I say", isOn: $store.remembers.sending(\.view.rememberingToggled))
+                    .disabled(!store.canSwitchRemembering)
+                if let problem = store.problem { ErrorMessage(problem) }
+                MemoryContent(shown: store.memoryShown)
+                Button("Forget Everything…", role: .destructive) { send(.forgetTapped) }
+                    .disabled(!store.canForget)
+            } header: {
+                Text("Remembered About You")
+            } footer: {
+                Text("Off, nothing new is remembered. What is stays until you forget it.")
+            }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .background(ProfileField())
+        .formStyle(.grouped)
+        .navigationTitle("Profile")
         .alert($store.scope(\.$alert, action: \.alert))
         .onChange(of: store.isSignedIn) { _, isSignedIn in
             if !isSignedIn { signedOut() }
@@ -53,61 +58,31 @@ private struct ProfileHeading: View {
                 .frame(width: avatar, height: avatar)
                 .background(StampBackground(color: .bubbleYours, lean: Lean(degrees: 4)))
             Text(name)
-                .font(.largeTitle.weight(.heavy).width(.condensed))
+                .font(.title2.weight(.heavy).width(.condensed))
                 .tracking(-0.3)
                 .lineLimit(1)
-                .foregroundStyle(Color.turgaiInk)
+                .foregroundStyle(.primary)
         }
     }
 }
 
 /// What's remembered about them, a line for each name, under the names it's under; or why there's
 /// nothing to show. Above it, the switch that has what they say remembered or not; Forget
-/// Everything… under it, while there's something to forget.
-private struct MemorySection: View {
-    package let shown: ProfileFeature.MemoryShown
-    @Binding package var remembers: Bool
-    package let canSwitch: Bool
-    /// Why the last change didn't work, when it didn't.
-    package let problem: String?
-    package let canForget: Bool
-    package let forget: () -> Void
+/// What's remembered about them, a row for each name, under the names it's under; or why there's
+/// nothing to show.
+private struct MemoryContent: View {
+    let shown: ProfileFeature.MemoryShown
 
-    package var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.medium) {
-            Text("Remembered about you")
-                .font(.title3.weight(.bold))
-                .foregroundStyle(Color.turgaiInk)
-            Toggle(isOn: $remembers) {
-                VStack(alignment: .leading, spacing: Spacing.tight) {
-                    Text("Remember what I say")
-                    Text("Off, nothing new is remembered. What is stays until you forget it.")
-                        .font(.caption)
-                        .foregroundStyle(Color.turgaiMuted)
-                }
+    var body: some View {
+        switch shown {
+        case .reading:
+            ProgressView()
+        case .lines(let lines):
+            ForEach(lines) { (line: ProfileFeature.MemoryLine) in
+                MemoryLineView(line: line).transition(.opacity)
             }
-            .toggleStyle(.switch)
-            .disabled(!canSwitch)
-            if let problem {
-                Text(problem).font(.caption).foregroundStyle(Color.turgaiAccent)
-            }
-            switch shown {
-            case .reading:
-                ProgressView().controlSize(.small)
-            case .lines(let lines):
-                VStack(alignment: .leading, spacing: Spacing.small) {
-                    ForEach(lines) { (line: ProfileFeature.MemoryLine) in
-                        MemoryLineView(line: line).transition(.opacity)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                // What's remembered comes and goes as it changes.
-                .animation(.smooth, value: lines.map(\.id))
-            case .note(let note):
-                Text(note).foregroundStyle(Color.turgaiMuted)
-            }
-            Button("Forget Everything…", role: .destructive, action: forget)
-                .disabled(!canForget)
+        case .note(let note):
+            Text(note).foregroundStyle(.secondary)
         }
     }
 }
@@ -121,31 +96,14 @@ private struct MemoryLineView: View {
         HStack(alignment: .firstTextBaseline, spacing: Spacing.small) {
             Text(line.name)
                 .font(.body.weight(.semibold))
-                .foregroundStyle(line.said == nil ? Color.turgaiInk : Color.turgaiMuted)
+                .foregroundStyle(line.said == nil ? Color.primary : Color.secondary)
             if let said = line.said {
                 Text(said)
                     .font(.body)
-                    .foregroundStyle(Color.turgaiInk)
+                    .foregroundStyle(.primary)
                     .textSelection(.enabled)
             }
         }
         .padding(.leading, CGFloat(line.depth) * Spacing.large)
-    }
-}
-
-/// The profile's ground: the canvas, and a yellow block, theirs, cut off by the top right corner.
-private struct ProfileField: View {
-    package var body: some View {
-        GeometryReader { geometry in
-            ZStack {
-                Color.turgaiCanvas
-                Rectangle()
-                    .fill(Color.signalYellow)
-                    .frame(width: geometry.size.width * 0.55, height: geometry.size.width * 0.28)
-                    .rotationEffect(.degrees(-9))
-                    .position(x: geometry.size.width * 0.92, y: 0)
-            }
-        }
-        .ignoresSafeArea()
     }
 }

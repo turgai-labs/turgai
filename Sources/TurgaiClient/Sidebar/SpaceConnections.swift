@@ -39,7 +39,7 @@ extension SidebarFeature {
             }
             package var canSave: Bool { !label.trimmingCharacters(in: .whitespaces).isEmpty && chats != nil }
             /// What an empty token means.
-            package var tokenPrompt: String { saved?.hasToken == true ? "Keep the saved token" : "Its bot's token" }
+            package var tokenPrompt: String { saved?.hasToken == true ? "Saved" : "Required" }
 
             /// The connection, as it's written.
             package var settings: ConnectionSettings {

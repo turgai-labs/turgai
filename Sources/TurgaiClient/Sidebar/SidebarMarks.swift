@@ -54,7 +54,7 @@ package struct ConversationLine: View {
                 Text(entry.title)
                     .font(.body.weight(entry.standsOut ? .semibold : .regular))
                     .lineLimit(1)
-                    .foregroundStyle(entry.isOpen ? hue.ink : Color.turgaiInk)
+                    .foregroundStyle(entry.isOpen ? hue.ink : Color.primary)
                 Spacer(minLength: 0)
                 if entry.unread {
                     Circle().fill(Color.turgaiAccent).frame(width: dot, height: dot)

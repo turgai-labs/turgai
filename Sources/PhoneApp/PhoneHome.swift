@@ -53,6 +53,8 @@
                     }
                 }
                 .navigationBarTitleDisplayMode(.inline)
+                // A reply's turn over the conversation where the window is narrow; beside it where it isn't.
+                .environment(\.detailsPresentation, width == .compact ? .sheet : .inspector)
                 .containerBackground(.clear, for: .navigation)
                 // The space's field, as the split view's own ground: it runs behind both sides, as
                 // behind a Mac's whole window.

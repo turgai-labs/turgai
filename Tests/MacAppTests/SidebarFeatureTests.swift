@@ -273,12 +273,10 @@ struct SidebarFeatureTests {
         }
         named.bot?.models = .asking
         await store.receive(\.destination.presented.addSpace.bot.presented.shown) { $0.destination = .addSpace(named) }
+        // The provider's first model, picked.
         named.bot?.models = .found(["llama3"])
-        await store.receive(\.destination.presented.addSpace.bot.presented.modelsAnswered) {
-            $0.destination = .addSpace(named)
-        }
         named.bot?.model = "llama3"
-        await store.send(.destination(.presented(.addSpace(.bot(.presented(.binding(.set(\.model, "llama3")))))))) {
+        await store.receive(\.destination.presented.addSpace.bot.presented.modelsAnswered) {
             $0.destination = .addSpace(named)
         }
         named.adding = true
@@ -376,9 +374,11 @@ struct SidebarFeatureTests {
         await store.receive(\.read) { $0.bots = [helper] }
         await store.send(.view(.addTapped)) { $0.editing = BotForm.State(session: self.session) }
         await store.receive(\.editing.presented.shown) { $0.editing?.models = .asking }
-        await store.receive(\.editing.presented.modelsAnswered) { $0.editing?.models = .found(["gpt-5"]) }
+        await store.receive(\.editing.presented.modelsAnswered) {
+            $0.editing?.models = .found(["gpt-5"])
+            $0.editing?.model = "gpt-5"
+        }
         await store.send(.editing(.presented(.binding(.set(\.name, "Chef"))))) { $0.editing?.name = "Chef" }
-        await store.send(.editing(.presented(.binding(.set(\.model, "gpt-5"))))) { $0.editing?.model = "gpt-5" }
         await store.send(.view(.saveTapped)) { $0.saving = true }
         await store.receive(\.saved) {
             $0.editing = nil

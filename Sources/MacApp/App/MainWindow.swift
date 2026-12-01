@@ -104,11 +104,11 @@ private struct AccountButton: View {
     let initial: String
     /// Their name, once it's read.
     let name: String?
-    @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         Button {
-            openWindow(id: WindowID.profile)
+            openSettings()
         } label: {
             Text(initial)
                 .font(.headline.weight(.heavy))

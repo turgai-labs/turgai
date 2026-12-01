@@ -27,13 +27,19 @@ for name in $private_packages; do
 done
 
 mkdir -p dist
-# The build's own scratch volume keeps what's built between runs. The sources go in on its input,
+# A Swift release build needs room: every core of this Mac, and half its memory. An engine's own
+# default, such as Apple's container's 1 GB, leaves the compiler swapping.
+cpus=$(sysctl -n hw.ncpu)
+memory="$(( $(sysctl -n hw.memsize) / 2 / 1073741824 ))g"
+# The build's own scratch volume keeps what's built between runs; TURGAI_BUILD_VOLUME names another,
+# for a build from nothing. The sources go in on its input,
 # as this Mac has them: read through a mount, a file changed moments ago can come in cut short.
 # shellcheck disable=SC2086
 (cd "$root" && tar cf - --exclude=./.build --exclude=./.build-llama --exclude=./Clients --exclude=./.git \
     --exclude=./dist .) | docker run --rm -i \
+    --cpus "$cpus" --memory "$memory" \
     $mounts \
-    -v turgai-linux-release:/build \
+    -v "${TURGAI_BUILD_VOLUME:-turgai-linux-release}":/build \
     -v "$root/dist":/dist \
     swift:6.4-trixie bash -c "
         set -e
