@@ -121,12 +121,13 @@ public struct Conversation: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// Someone in a conversation, as the API names them: a person, by their id, or an agent, by its
-/// bot id; with what they're called.
+/// Someone in a conversation, as the API names them: a person, by their id, an agent, by its bot
+/// id, or one of the space's objects, which posts in it, by its id; with what they're called.
 public struct ParticipantSummary: Codable, Hashable, Sendable {
     public enum Kind: String, Codable, Hashable, Sendable {
         case person
         case agent
+        case object
     }
 
     public let kind: Kind
@@ -258,10 +259,14 @@ public struct AccessRequest: Codable, Equatable, Sendable, Identifiable {
     public let id: UUID
     /// Exactly what was asked for, as people read it, such as `GET https://example.com`.
     public let request: String
+    /// What answering it Always or Everyone allows from then on, as people read it: for an HTTP
+    /// request, its endpoint with any query.
+    public let fromNowOn: String
 
-    public init(id: UUID, request: String) {
+    public init(id: UUID, request: String, fromNowOn: String) {
         self.id = id
         self.request = request
+        self.fromNowOn = fromNowOn
     }
 }
 

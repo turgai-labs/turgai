@@ -1,7 +1,8 @@
 import DistributedCluster
 import TurgaiCalls
-import TurgaiDomain
+import TurgaiConversations
 import TurgaiObjects
+import TurgaiPeople
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials
@@ -33,50 +34,62 @@ public enum InChatCommand: Codable, Sendable, Equatable {
 }
 
 extension Space {
-    /// `command`, given by `person` in its conversation `conversation`: done as they may do it,
-    /// with its answer shown there. Refused unless they're one of the conversation's people.
+    /// `command`, given by `person` in its conversation `conversation`: done as they may do it, and
+    /// its answer, for them alone, to show where they gave it. Refused unless they're one of the
+    /// conversation's people.
     public distributed func command(_ command: InChatCommand, in conversation: ConversationID, for person: UserID)
-        async throws
+        async throws -> CommandAnswer
     {
         let commands = ChatCommands(space: self, conversation: conversation, person: person, system: actorSystem)
         switch command {
-        case .reminders: try await commands.reminders()
-        case .tasks: try await commands.tasks()
-        case .changeTask(let change, let name): try await commands.change(change, named: name)
-        case .cancelReminder(let name): try await commands.cancelReminder(named: name)
-        case .objects: try await commands.objects()
-        case .object(let handle): try await commands.object(handle)
+        case .reminders: return try await commands.reminders()
+        case .tasks: return try await commands.tasks()
+        case .changeTask(let change, let name): return try await commands.change(change, named: name)
+        case .cancelReminder(let name): return try await commands.cancelReminder(named: name)
+        case .objects: return try await commands.objects()
+        case .object(let handle): return try await commands.object(handle)
         }
     }
 }
 
+/// A chat command's answer: what's said, and the buttons under it.
+public struct CommandAnswer: Codable, Hashable, Sendable {
+    public let text: String
+    public let actions: [OutboundAction]
+
+    init(_ text: String, actions: [OutboundAction] = []) {
+        self.text = text
+        self.actions = actions
+    }
+}
+
 /// How a space does a chat's command: asked of its scheduler, its timers and its objects for the
-/// person, and shown in the chat.
+/// person, and answered to them.
 struct ChatCommands {
     let space: Space
     let conversation: ConversationID
-    let person: TurgaiDomain.UserID
+    let person: TurgaiPeople.UserID
     let system: ClusterSystem
 
     typealias TaskChange = InChatCommand.TaskChange
 
     /// The chat's timers and its objects', as the timers object lists them for `person`.
-    func reminders() async throws {
+    func reminders() async throws -> CommandAnswer {
         let (text, actions) = DuePresentation.reminders(
             try await asking { system, space in try await Timers.of(space, on: system).list() })
-        try await show(text, actions: actions)
+        return CommandAnswer(text, actions: actions)
     }
 
     /// The chat's schedules and its objects', as the scheduler lists them for `person`.
-    func tasks() async throws {
+    func tasks() async throws -> CommandAnswer {
         let (text, actions) = DuePresentation.tasks(
             try await asking { system, space in try await Scheduler.of(space, on: system).list() })
-        try await show(text, actions: actions)
+        return CommandAnswer(text, actions: actions)
     }
 
     /// `change` to the chat's schedule `name`, as the scheduler makes it for `person`: refused,
     /// with why, when it isn't theirs to make.
-    func change(_ change: TaskChange, named name: String) async throws {
+    func change(_ change: TaskChange, named name: String) async throws -> CommandAnswer {
         do {
             let changed = try await asking { system, space in
                 let scheduler = try await Scheduler.of(space, on: system)
@@ -92,38 +105,38 @@ struct ChatCommands {
                 case .resume: "resumed"
                 case .cancel: "cancelled"
                 }
-            try await show(DuePresentation.action(verb, id: changed.name))
+            return CommandAnswer(DuePresentation.action(verb, id: changed.name))
         } catch {
-            try await show("\(error)")
+            return CommandAnswer("\(error)")
         }
     }
 
     /// The chat's timer `name` cancelled, as the timers object does for `person`: refused, with
     /// why, when it isn't theirs to cancel.
-    func cancelReminder(named name: String) async throws {
+    func cancelReminder(named name: String) async throws -> CommandAnswer {
         do {
             let cancelled = try await asking { system, space in
                 try await Timers.of(space, on: system).cancel(name: name)
             }
-            try await show(DuePresentation.reminderAction("cancelled", id: cancelled.name))
+            return CommandAnswer(DuePresentation.reminderAction("cancelled", id: cancelled.name))
         } catch {
-            try await show("\(error)")
+            return CommandAnswer("\(error)")
         }
     }
 
     /// The objects `person` may read here, made by name, each a button that shows its card.
-    func objects() async throws {
+    func objects() async throws -> CommandAnswer {
         let objects = try await asking { system, space in
             try await ObjectSession(in: space, actorSystem: system, agents: [], builtIns: []).yourObjects()
         }
-        try await show(
+        return CommandAnswer(
             objects.isEmpty ? "No objects." : "Objects:",
             actions: objects.map { OutboundAction(label: $0.description, command: "/object \($0)") })
     }
 
     /// The card of `person`'s object `written`, as they may read it here: refused, with why, when
     /// it isn't one of theirs.
-    func object(_ written: String) async throws {
+    func object(_ written: String) async throws -> CommandAnswer {
         do {
             let card = try await asking { system, space in
                 let session = try await ObjectSession(in: space, actorSystem: system, agents: [], builtIns: [])
@@ -134,10 +147,10 @@ struct ChatCommands {
                 return try await session.card(object)
             }
             switch card {
-            case .markdown(let text): try await show(text)
+            case .markdown(let text): return CommandAnswer(text)
             }
         } catch {
-            try await show("\(error)")
+            return CommandAnswer("\(error)")
         }
     }
 
@@ -150,13 +163,9 @@ struct ChatCommands {
         _ = try await space.reading(conversation, by: person)
         let scope = try await space.scope(of: person)
         let system = self.system
-        return try await CallChain.$current.withValue(.start(scope, in: conversation)) {
-            try await ask(system, scope.space)
+        return try await CallChain.$current.withValue(.start(scope, in: conversation.address(in: scope.space))) {
+            try await ask(system, try SpaceID(scope.space))
         }
-    }
-
-    private func show(_ text: String, actions: [OutboundAction] = []) async throws {
-        try await space.showNotice(text, actions: actions, in: conversation)
     }
 }
 

@@ -1,8 +1,7 @@
 import AnyLanguageModel
 import Hail
 import TurgaiAgents
-import TurgaiApplication
-import TurgaiDomain
+import TurgaiSpaces
 
 /// The chosen provider's models, asked for as the form has the provider: with the key typed, or
 /// else the one saved for the same cloud or server, never another's.
@@ -29,7 +28,7 @@ enum ModelSearch {
         }
         let key = ModelSubmission.Key(typed: draft.settings.apiKey, at: location, saved: saved)
         do {
-            return .found(try await location.availableModels(key: await key.value(in: credentials)))
+            return .found(try await location.availableModels(key: try await key.value(in: credentials)))
         } catch let unavailable as ModelUnavailability {
             return .unavailable(unavailable)
         } catch {
@@ -60,7 +59,7 @@ enum ModelWindow {
         guard !draft.modelID.isEmpty, let location = try? OnboardingInput.location(from: draft) else { return .none }
         let model = AgentModelID(rawValue: draft.modelID)
         let key = ModelSubmission.Key(typed: draft.settings.apiKey, at: location, saved: saved)
-        let availability = try? await location.checkAvailability(of: model, key: await key.value(in: credentials))
+        let availability = try? await location.checkAvailability(of: model, key: try await key.value(in: credentials))
         let details: ModelDetails?
         if case .available(let checked)? = availability { details = checked } else { details = nil }
         let takes = details?.contextSize
@@ -69,6 +68,6 @@ enum ModelWindow {
             return .providers(model, ProviderWindow(modelTakes: takes))
         }
         let empty = (try? location.configuration(key: nil, model: model, typed: nil, details: details))?.contextWindow
-        return .chosen(model, takes: takes, empty: empty.flatMap { try? ContextWindow(tokens: $0) })
+        return .chosen(model, takes: takes, empty: empty.flatMap(ContextWindow.init(said:)))
     }
 }

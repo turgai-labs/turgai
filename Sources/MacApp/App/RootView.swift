@@ -16,8 +16,15 @@ struct RootView: View {
                 MainWindow(session: session, store: store)
                     .transition(.opacity)
             case .card(let card):
-                CardView(card: card, store: store)
-                    .transition(.opacity)
+                CardView(
+                    address: $store.address, login: $store.login,
+                    presentation: .init(card: card, addressNotice: store.addressNotice),
+                    actions: .init(
+                        connect: { store.send(.addressSubmitted) }, openSetup: { store.send(.openSetupTapped) },
+                        changeServer: { store.send(.changeServerTapped) }, submit: { store.send(.submitTapped) },
+                        switchMode: { store.send(.modeChanged($0)) })
+                )
+                .transition(.opacity)
             }
         }
         .animation(.smooth, value: store.screen)

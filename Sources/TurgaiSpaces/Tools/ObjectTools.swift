@@ -3,8 +3,9 @@ import DiscoverableActors
 import DistributedCluster
 import Hail
 import TurgaiCalls
-import TurgaiDomain
+import TurgaiEssentials
 import TurgaiObjects
+import TurgaiPeople
 import Yams
 
 #if canImport(FoundationEssentials)
@@ -68,7 +69,8 @@ public actor ObjectSession {
         agents: [ObjectEntry]? = nil,
         builtIns: [ObjectEntry]? = nil
     ) async throws {
-        let objects = try await DynamicObjects.of(space, on: actorSystem)
+        let objects = try await DynamicObjects.of(
+            reachedBy: try await space.reference(on: actorSystem), on: actorSystem)
         let offered: [ObjectEntry]
         if let builtIns {
             offered = builtIns
@@ -79,17 +81,12 @@ public actor ObjectSession {
         if let agents {
             bots = agents
         } else if let person = CallChain.current?.scope.person {
-            bots = try await Space.identified(by: space, on: actorSystem).botObjects(for: person, besides: asking)
+            bots = try await Space.identified(by: space, on: actorSystem).botObjects(
+                for: try TurgaiPeople.UserID(person), besides: asking)
         } else {
             bots = []
         }
         self.init(in: space, objects: objects, actorSystem: actorSystem, agents: bots, builtIns: offered)
-    }
-
-    /// That the space's objects changed, from now on, as they're made, removed or shared: for
-    /// whoever shows them to list them again.
-    public nonisolated func changes() async throws -> Subscription<ObjectsChanged> {
-        try await spaceObjects.subscription()
     }
 
     init(
@@ -251,10 +248,10 @@ public actor ObjectSession {
     /// The objects here conforming to `name`, by id, in order: what an argument of `any` of it
     /// chooses from. Its requirements are those the type declaring it declares; an object conforms
     /// when its code says so and it takes them.
-    func conforming(to name: ObjectProtocolName) async -> [ObjectID] {
-        let yours = (try? await runtimeObjects()) ?? [:]
+    func conforming(to name: ObjectProtocolName) async throws -> [ObjectID] {
+        let yours = try await runtimeObjects()
         var handles = yours.keys.sorted()
-        for entry in (try? await entries()) ?? [] {
+        for entry in try await entries() {
             let handle = listed(entry)
             if !handles.contains(handle) { handles.append(handle) }
         }
@@ -271,12 +268,12 @@ public actor ObjectSession {
 
     /// For each protocol an action's arguments take an object conforming to, as code writes it,
     /// `any Shop.RefundManager`, the objects here that do.
-    func choices(for input: DiscoveryJSON?) async -> [String: [ObjectID]] {
+    func choices(for input: DiscoveryJSON?) async throws -> [String: [ObjectID]] {
         guard case .object(let properties)? = input?["properties"] else { return [:] }
         var choices: [String: [ObjectID]] = [:]
         for property in properties.values {
             guard let written = property.swiftType, written.hasPrefix("any "), choices[written] == nil else { continue }
-            choices[written] = await conforming(to: ObjectProtocolName(rawValue: String(written.dropFirst(4))))
+            choices[written] = try await conforming(to: ObjectProtocolName(rawValue: String(written.dropFirst(4))))
         }
         return choices
     }
@@ -380,21 +377,27 @@ public actor ObjectSession {
     /// The id of the object the model wrote `written` for: one it was shown, as it was written,
     /// or the same with other capitals. Text becomes an id here, once, as it comes in.
     func id(written: String) async throws -> ObjectID {
+        guard let id = try await known(written: written) else { throw ObjectToolError.unknownHandle(written) }
+        return id
+    }
+
+    /// The object `written` names, as it was met or is listed here: none when nothing is known by
+    /// it.
+    func known(written: String) async throws -> ObjectID? {
         func met() -> ObjectID? {
             objects.keys.first { $0.description == written }
                 ?? objects.keys.first { $0.description.lowercased() == written.lowercased() }
         }
         if let id = met() { return id }
         for entry in try await entries() { _ = self.listed(entry) }
-        guard let id = met() else { throw ObjectToolError.unknownHandle(written) }
-        return id
+        return met()
     }
 
     /// The object code named `name`: one met or listed here, or one code made under it, which the
     /// directory doesn't list.
     private func id(named name: String) async throws -> ObjectID {
         let written = ObjectNames.handle(for: name)
-        if let id = try? await id(written: written) { return id }
+        if let id = try await known(written: written) { return id }
         guard
             let made = try await spaceObjects.existing(ObjectIdentity(rawValue: written)),
             let virtual = made.id.virtualActorID
@@ -423,7 +426,7 @@ public actor ObjectSession {
                 DynamicObjectsError.exists(existing.handle.description, type: type).description)
         }
         let type = Self.typeName(of: name)
-        let others = await others(except: type)
+        let others = try await others(except: type)
         let handle = try await create(
             name, described: task, spec: .new(try Script(code: "actor \(type) {}", type: type, uses: others.uses)))
         return landing("Made \(handle): an empty `actor \(type)`, on its code page.", on: .code(handle: handle))
@@ -437,15 +440,23 @@ public actor ObjectSession {
         let object = try await dynamicObject(handle)
         let current = try await object.source
         let before = try? ObjectShape(current)
-        let others = await others(except: current.type)
+        let others = try await others(except: current.type)
         let wrong: String?
         do {
             let source = try Script(code: code, type: current.type, uses: others.uses)
             let problems = await ScriptInstance.problems(in: source)
             if problems.isEmpty {
                 try await replace(handle, with: source)
-                // A page that can't be shown isn't saved: its code goes back to what it was.
-                if let notShown = await pageNotShown(object) {
+                // A page that can't be shown isn't saved: its code goes back to what it was, and so
+                // it does when its page can't be read at all, which fails the save.
+                let notShown: String?
+                do {
+                    notShown = try await pageNotShown(object)
+                } catch {
+                    try await replace(handle, with: current)
+                    throw error
+                }
+                if let notShown {
                     try await replace(handle, with: current)
                     wrong = "its page can't be shown: \(notShown)"
                 } else {
@@ -474,10 +485,10 @@ public actor ObjectSession {
     func codePage(of handle: ObjectID) async throws -> ToolPage {
         let object = try await dynamicObject(handle)
         let current = try await object.source
-        let others = await others(except: current.type)
+        let others = try await others(except: current.type)
         let declared = others.declared
         var parts = [
-            "`actor \(current.type)`" + (Self.given(try? await described(handle).description).map { ": \($0)" } ?? "")
+            "`actor \(current.type)`" + (Self.given(try await described(handle).description).map { ": \($0)" } ?? "")
         ]
         if case .failing(let failure) = try await object.health { parts.append("It last failed: \(failure.written)") }
         parts.append("How the runtime runs it:\n" + ObjectWriter.runtime.map { "- \($0)" }.joined(separator: "\n"))
@@ -506,7 +517,7 @@ public actor ObjectSession {
 
     /// One thing `handle`'s code can use, in full, with the others it names, to show next.
     func declaration(_ name: String, for handle: ObjectID) async throws -> String {
-        let declared = await others(except: try await dynamicObject(handle).source.type).declared
+        let declared = try await others(except: try await dynamicObject(handle).source.type).declared
         guard let found = declared.first(where: { $0.name == name }) else {
             throw ObjectToolError.failed("Nothing called `\(name)` is there for its code to use.")
         }
@@ -557,14 +568,14 @@ extension ObjectSession {
         let object = try await dynamicObject(handle)
         guard let chain = CallChain.current else { throw CallOnBehalfOfNoOne(actor: handle.callActor) }
         do {
-            try await object.share(with: audience.audience(in: chain.scope.space), level.access)
+            try await object.share(with: audience.audience(in: try SpaceID(chain.scope.space)), level.access)
         } catch let refused as NotAllowed {
             throw ObjectToolError.failed(refused.description)
         }
         return switch level {
-        case .read: await page("\(handle) is shared with \(audience.rawValue): they may use it.")
-        case .write: await page("\(handle) is shared with \(audience.rawValue): they may use and change it.")
-        case .none: await page("\(handle) is no longer shared with \(audience.rawValue).")
+        case .read: try await page("\(handle) is shared with \(audience.rawValue): they may use it.")
+        case .write: try await page("\(handle) is shared with \(audience.rawValue): they may use and change it.")
+        case .none: try await page("\(handle) is no longer shared with \(audience.rawValue).")
         }
     }
 
@@ -601,11 +612,11 @@ extension ObjectSession {
         let words: String
     }
 
-    func others(except type: String) async -> Others {
+    func others(except type: String) async throws -> Others {
         // Those made here are described once, as they're listed.
-        let yours = (try? await runtimeObjects()) ?? [:]
+        let yours = try await runtimeObjects()
         var handles = Set(yours.keys)
-        for entry in (try? await entries()) ?? [] { handles.insert(listed(entry)) }
+        for entry in try await entries() { handles.insert(listed(entry)) }
         var objects: [Uses.Object] = []
         var existing: [ObjectIdentity: String] = [:]
         // The types whose objects are virtual actors: the same object, by the same id, after every
@@ -631,7 +642,7 @@ extension ObjectSession {
             descriptions[typeName] = description
         }
         // Types no object is of yet: what an object made with `Type()` will be, reached by no name.
-        for (unmade, description) in ((try? await making { try await $0.unmadeTypes() }) ?? [:]).sorted(by: {
+        for (unmade, description) in (try await making { try await $0.unmadeTypes() }).sorted(by: {
             $0.key < $1.key
         })
         where unmade != type && !objects.contains(where: { $0.type == unmade }) {
@@ -822,9 +833,10 @@ extension ObjectSession {
             let value = try await call(handle) { try await $0.read(property: name) }
             values[name] = try await translate(value, schema: description.properties[name]) { reference in
                 let minted = try await self.mintHandle(reference)
-                guard case .string(let written) = minted, let id = try? await self.id(written: written),
-                    let object = try? await self.object(id)
-                else { return minted }
+                guard case .string(let written) = minted, let id = try await self.known(written: written) else {
+                    return minted
+                }
+                let object = try await self.object(id)
                 return .string("`\(id)`, " + (try await Card.inside(object)))
             }
         }
@@ -863,6 +875,7 @@ extension ObjectSession {
         if case .failing(let failure)? = try await madeObject(handle)?.health {
             lines.append("Last failed: \(failure.written)")
         }
+        lines += try await notFollowing(handle)
         return landing(lines.joined(separator: "\n"), on: .object(handle: handle))
     }
 
@@ -878,6 +891,7 @@ extension ObjectSession {
         if case .failing(let failure)? = try await madeObject(handle)?.health {
             lines.append("Last failed: \(failure.written)")
         }
+        lines += try await notFollowing(handle)
 
         if !description.actions.isEmpty {
             var actions: [String] = []
@@ -893,11 +907,25 @@ extension ObjectSession {
         return lines.joined(separator: "\n\n")
     }
 
+    /// What a made object should follow and doesn't, as it may not read it, waiting or refused: a
+    /// line each.
+    private func notFollowing(_ handle: ObjectID) async throws -> [String] {
+        guard let made = try await madeObject(handle) else { return [] }
+        return try await made.notFollowing.map {
+            switch $0.why {
+            case .waiting:
+                "Not following `\($0.field)` yet: it waits for its owner to allow it to read the object it holds."
+            case .notAllowed:
+                "Not following `\($0.field)`: its owner didn't allow it to read the object it holds."
+            }
+        }
+    }
+
     /// The object made here that `name` is the handle of, written as its handle or as its name.
     /// A handle of an object made elsewhere can't be defined.
     private func madeObject(named name: String) async throws -> (handle: ObjectID, object: DynamicObject)? {
         for written in [ObjectNames.handle(for: name), name] {
-            guard let handle = try? await id(written: written), let made = try await madeObject(handle) else {
+            guard let handle = try await known(written: written), let made = try await madeObject(handle) else {
                 continue
             }
             return (handle, made)
@@ -918,15 +946,15 @@ extension ObjectSession {
     /// you first, then the rest.
     /// The tool list is the list of objects, all of them: a runtime too big for a model's context
     /// is one that model doesn't fit.
-    public func objectTools() async -> [any HailCore.Tool] {
-        var handles = (try? await yourObjects()) ?? []
-        for entry in (try? await entries()) ?? [] {
+    public func objectTools() async throws -> [any HailCore.Tool] {
+        var handles = try await yourObjects()
+        for entry in try await entries() {
             let handle = listed(entry)
             if !handles.contains(handle) { handles.append(handle) }
         }
         var tools: [any HailCore.Tool] = []
         for handle in handles {
-            tools.append(await pageLink(handle))
+            tools.append(try await pageLink(handle))
             tools += await actionTools(of: handle, naming: .asObject)
         }
         return tools
@@ -934,14 +962,11 @@ extension ObjectSession {
 
     /// The tool that reads an object: what it holds now, and what it takes, after which its actions
     /// are offered. One an action returned is read through its type's tool.
-    private func pageLink(_ handle: ObjectID) async -> any HailCore.Tool {
-        if let type = returnedType(of: handle),
-            let tool = try? TypedReadTool(session: self, type: type.rawValue, among: returned(type))
-        {
-            return tool
+    private func pageLink(_ handle: ObjectID) async throws -> any HailCore.Tool {
+        if let type = returnedType(of: handle) {
+            return try TypedReadTool(session: self, type: type.rawValue, among: returned(type))
         }
-        return ObjectReadTool(
-            session: self, handle: handle, type: (try? await described(handle).type) ?? handle.description)
+        return ObjectReadTool(session: self, handle: handle, type: try await described(handle).type)
     }
 
     /// Removes an object made with create, for good.
@@ -973,7 +998,7 @@ extension ObjectSession {
     /// object is ever called as one.
     private func dynamicObject(_ handle: ObjectID) async throws -> DynamicObject {
         // One code named by its id is reached by it too.
-        if (try? await madeObject(handle)) == nil, case .virtual = handle {
+        if try await madeObject(handle) == nil, case .virtual = handle {
             if let named = try await spaceObjects.existing(
                 ObjectIdentity(rawValue: handle.name))
             {
@@ -988,16 +1013,20 @@ extension ObjectSession {
     }
 
     /// The object behind `handle` as one made here, or `nil` for any other object.
-    /// Why `object`'s page can't be shown now: none while it can, or when it isn't a page.
-    func pageNotShown(_ object: DynamicObject) async -> String? {
-        guard case .failed(let reason)? = try? await object.page() else { return nil }
-        return reason
+    /// Why `object`'s page can't be shown now: none while it can, or when it isn't a page. Refused
+    /// when its page can't be read at all.
+    func pageNotShown(_ object: DynamicObject) async throws -> String? {
+        switch try await object.page() {
+        case .failed(let reason): reason
+        case .shown, .notAPage: nil
+        }
     }
 
     /// Why `handle`'s page can't be shown now: none while it can, or when it isn't a page made here.
-    func pageNotShown(_ handle: ObjectID) async -> String? {
-        guard let made = try? await madeObject(handle) else { return nil }
-        return await pageNotShown(made)
+    /// Refused when its page can't be read at all.
+    func pageNotShown(_ handle: ObjectID) async throws -> String? {
+        guard let made = try await madeObject(handle) else { return nil }
+        return try await pageNotShown(made)
     }
 
     func madeObject(_ handle: ObjectID) async throws -> DynamicObject? {
@@ -1027,24 +1056,24 @@ extension ObjectSession {
 
     /// An object as it is now, to use: what it holds, and its actions.
     func usingPage(of handle: ObjectID) async throws -> ToolPage {
-        await linked(try await open(handle))
+        try await linked(try await open(handle))
     }
 
     /// The current result, with the tools of what it named as its links. Taking it starts the
     /// next result's names.
-    func page(_ text: String) async -> CallReturn {
-        CallReturn(await linked(text))
+    func page(_ text: String) async throws -> CallReturn {
+        CallReturn(try await linked(text))
     }
 
     /// `text`, with the tools of what it named as its links. Taking them starts the next names.
-    private func linked(_ text: String) async -> ToolPage {
+    private func linked(_ text: String) async throws -> ToolPage {
         let named = self.named
         self.named = []
         var links: [any HailCore.Tool] = []
         for item in named {
             switch item {
             case .object(let handle):
-                links.append(await pageLink(handle))
+                links.append(try await pageLink(handle))
             case .objectContents(let handle):
                 links += await actionTools(of: handle)
             case .action(let handle, let action):
@@ -1065,7 +1094,7 @@ extension ObjectSession {
         let receivers = returnedType(of: handle).map(returned)
         for (name, action) in description.actions.sorted(by: { $0.key < $1.key }) {
             do {
-                let choices = await choices(for: action.input)
+                let choices = try await choices(for: action.input)
                 tools.append(
                     try ObjectActionTool(
                         session: self,
@@ -1128,7 +1157,7 @@ extension ObjectSession {
         let directoryHandles = try await entries().map { listed($0) }
         let handles = Set(directoryHandles + madeHandles).sorted()
         var objectLinks: [any HailCore.Tool] = []
-        for handle in handles { objectLinks.append(await pageLink(handle)) }
+        for handle in handles { objectLinks.append(try await pageLink(handle)) }
         named = []
         let tools = try await ObjectTools(session: self).offered()
         return ToolPage(.text(lines.joined(separator: "\n\n")), links: tools + objectLinks)
@@ -1464,7 +1493,7 @@ public struct FindObjectsEffect: ScopedEffect, Sendable {
     let query: String
     public static func run(in token: borrowing EffectToken<Self>) async throws -> CallReturn {
         let (session, query) = token.withConfiguration { ($0.session, $0.query) }
-        return await session.page(try ObjectSession.text(try await session.find(query)))
+        return try await session.page(try ObjectSession.text(try await session.find(query)))
     }
 }
 
@@ -1474,7 +1503,7 @@ public struct ListObjectsEffect: ScopedEffect, Sendable {
     let session: ObjectSession
     public static func run(in token: borrowing EffectToken<Self>) async throws -> CallReturn {
         let session = token.withConfiguration { $0.session }
-        return await session.page(try await session.listMade())
+        return try await session.page(try await session.listMade())
     }
 }
 
@@ -1497,7 +1526,7 @@ public struct RemoveObjectEffect: ScopedEffect, Sendable {
     let handle: ObjectID
     public static func run(in token: borrowing EffectToken<Self>) async throws -> CallReturn {
         let (session, handle) = token.withConfiguration { ($0.session, $0.handle) }
-        let removed = await session.page(try ObjectSession.text(try await session.remove(handle)))
+        let removed = try await session.page(try ObjectSession.text(try await session.remove(handle)))
         // There's one object fewer to choose from: the root's tools offer what there is now.
         return removed.offering(try await ObjectTools(session: session).offered())
     }
@@ -1573,8 +1602,8 @@ public enum SharingAudience: String, CaseIterable, Sendable, Equatable {
     /// Who it is for a call that came in through `space`.
     func audience(in space: SpaceID) -> Audience {
         switch self {
-        case .members: .group(space, .members)
-        case .admins: .deciders(of: space)
+        case .members: .group(space.address, .members)
+        case .admins: .deciders(of: space.address)
         case .everyone: .everyone
         }
     }
@@ -1620,10 +1649,14 @@ public struct InvokeObjectEffect: ScopedEffect, Sendable {
         let printed = await session.printed
         if !printed.isEmpty { lines.append("It printed: " + printed.joined(separator: " ")) }
         // What it holds now can break a page that was shown.
-        if let notShown = await session.pageNotShown(handle) {
-            lines.append("Its page can't be shown now: \(notShown)")
+        do {
+            if let notShown = try await session.pageNotShown(handle) {
+                lines.append("Its page can't be shown now: \(notShown)")
+            }
+        } catch {
+            lines.append("Its page can't be read now: \(error)")
         }
-        return await session.page(lines.joined(separator: "\n"))
+        return try await session.page(lines.joined(separator: "\n"))
     }
 }
 
@@ -1716,8 +1749,13 @@ public struct CreateObjectTool: HailCore.Tool {
 
     let session: ObjectSession
     public let name = "create_object"
+    /// What an object can be for people besides what it does: a page, with a preview, as its code
+    /// page's protocols say.
+    static let pages =
+        "An object conforming to `Page` is a page people can open; conforming to `Previewed` too, its page has a preview, like a widget, shown before it's opened."
     public let description =
-        "Make an empty object for what's described, and open its code page, where its Swift is written and saved."
+        "Make an empty object for what's described, and open its code page, where its Swift is written and saved. "
+        + Self.pages
 
     init(session: ObjectSession) throws {
         self.session = session
@@ -2098,7 +2136,8 @@ public struct EditObjectTool: HailCore.Tool {
     /// Your objects, to choose from: the only ones it can change.
     let objects: YourObject
     public let name = "edit_object"
-    public let description = "Open an object's code page, where its Swift is changed and saved."
+    public let description =
+        "Open an object's code page, where its Swift is changed and saved. " + CreateObjectTool.pages
     private let parameters: GenerationSchema
 
     init(session: ObjectSession, objects: [ObjectID]) throws {

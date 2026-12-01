@@ -1,7 +1,11 @@
 import ComposableArchitecture
 import Foundation
 import Mosaic
+import OSLog
 import TurgaiModels
+
+/// What the pages list does that no one sees, as Console shows it.
+private let log = Logger(subsystem: "Turgai", category: "pages")
 
 /// The pages of the space the sidebar shows, live, as the server tells them: listed again whenever
 /// its objects change, and each one's tile drawn again whenever that page changes.
@@ -11,21 +15,11 @@ package struct PagesFeature {
 
     @ObservableState
     package struct State: Equatable {
-        package enum Listing: Equatable {
-            case waiting
-            case live(IdentifiedArrayOf<PageListing>)
-        }
-
         package var space: SpaceID?
-        package var listing = Listing.waiting
+        package var listing: Screen<IdentifiedArrayOf<PageListing>> = .loading
 
-        /// The pages listed so far: none while they're read.
-        package var listed: IdentifiedArrayOf<PageListing> {
-            switch listing {
-            case .waiting: []
-            case .live(let pages): pages
-            }
-        }
+        /// The pages listed so far: none while they're read, or when they can't be.
+        package var listed: IdentifiedArrayOf<PageListing> { listing.loaded ?? [] }
         /// What each page shows now, as it was last told: for its tile.
         package var shown: [MadeObjectID: PageShown] = [:]
         /// The pages whose changes are followed: those listed.
@@ -69,6 +63,8 @@ package struct PagesFeature {
         /// The sidebar shows another space: its pages are listed instead; none while it shows none.
         case spaceChanged(SpaceID?)
         case listed([PageListing])
+        /// They can't be listed, and why.
+        case failed(ScreenFailure)
         /// What one of them shows now, for its tile.
         case shown(MadeObjectID, PageShown)
     }
@@ -84,13 +80,13 @@ package struct PagesFeature {
                 guard space != state.space else { return .none }
                 let left = state.space.map { old in state.followed.map { PageAddress(space: old, page: $0) } } ?? []
                 state.space = space
-                state.listing = .waiting
+                state.listing = .loading
                 state.shown = [:]
                 state.followed = []
                 return .merge(leave(left), follow(space))
 
             case .listed(let listed):
-                state.listing = .live(IdentifiedArray(uniqueElements: listed))
+                state.listing = .loaded(IdentifiedArray(uniqueElements: listed))
                 let ids = Set(listed.map(\.id))
                 state.shown = state.shown.filter { ids.contains($0.key) }
                 guard let space = state.space else { return .none }
@@ -98,6 +94,10 @@ package struct PagesFeature {
                 let left = state.followed.subtracting(ids).map { PageAddress(space: space, page: $0) }
                 state.followed = ids
                 return .merge(join(joined), leave(left))
+
+            case .failed(let failure):
+                state.listing = .failed(failure)
+                return .none
 
             case .shown(let page, let shown):
                 guard state.followed.contains(page) else { return .none }
@@ -113,14 +113,18 @@ package struct PagesFeature {
     private func follow(_ space: SpaceID?) -> Effect<Action> {
         guard let space else { return .cancel(id: CancelID.live) }
         return .run { send in
-            await chat.following(.pages(space: space)) { heard in
-                for await event in heard {
-                    switch event.payload {
-                    case .pages(space, let listed): await send(.listed(listed))
-                    case .page(space, let page, let shown): await send(.shown(page, shown))
-                    default: break
+            do throws(ScreenFailure) {
+                try await chat.following(.pages(space: space)) { heard in
+                    for await event in heard {
+                        switch event.payload {
+                        case .pages(space, let listed): await send(.listed(listed))
+                        case .page(space, let page, let shown): await send(.shown(page, shown))
+                        default: break
+                        }
                     }
                 }
+            } catch {
+                await send(.failed(error))
             }
         }
         .cancellable(id: CancelID.live, cancelInFlight: true)
@@ -132,11 +136,16 @@ package struct PagesFeature {
         pages.isEmpty
             ? .none
             : .run { send in
+                // A tile whose page isn't joined shows what the list says of it.
                 for page in pages {
-                    if let now = try? await chat.join(.page(space: page.space, page: page.page)),
-                        case .page(_, let id, let shown) = now.payload
-                    {
-                        await send(.shown(id, shown))
+                    do {
+                        if case .page(_, let id, let shown)? = try await chat.join(
+                            .page(space: page.space, page: page.page))?.payload
+                        {
+                            await send(.shown(id, shown))
+                        }
+                    } catch {
+                        log.info("A tile's page not joined: \(error, privacy: .public)")
                     }
                 }
             }
@@ -147,7 +156,13 @@ package struct PagesFeature {
         pages.isEmpty
             ? .none
             : .run { _ in
-                for page in pages { try? await chat.perform(.leave(.page(space: page.space, page: page.page))) }
+                for page in pages {
+                    do {
+                        try await chat.perform(.leave(.page(space: page.space, page: page.page)))
+                    } catch {
+                        log.info("A tile's page not left: \(error, privacy: .public)")
+                    }
+                }
             }
     }
 }

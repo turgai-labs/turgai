@@ -4,14 +4,19 @@ import MosaicSwiftUI
 import SwiftUI
 import TurgaiModels
 
-/// A page's content, as its widget says, pressed where it can be: or that it's loading, or can't be
-/// shown.
+/// A page's content, as its widget says, pressed where it can be, with why the last press wasn't
+/// taken when it wasn't: or that it's loading, can't show anything now, or can't be had.
 package struct PageContentView: View {
-    package let content: PageFeature.State.Content
+    package let content: Screen<PageFeature.State.Content>
+    package let pressRefused: String?
     package let press: @MainActor (PiecePath) -> Void
 
-    package init(content: PageFeature.State.Content, press: @escaping @MainActor (PiecePath) -> Void) {
+    package init(
+        content: Screen<PageFeature.State.Content>, pressRefused: String?,
+        press: @escaping @MainActor (PiecePath) -> Void
+    ) {
         self.content = content
+        self.pressRefused = pressRefused
         self.press = press
     }
 
@@ -19,12 +24,22 @@ package struct PageContentView: View {
         switch content {
         case .loading:
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .failed(let reason):
+        case .failed(let failure):
+            ScreenFailureView(failure, what: "This page can't be opened")
+        case .loaded(.notShown(let reason)):
             ContentUnavailableView(
                 "This page can't be shown", systemImage: "rectangle.slash", description: Text(verbatim: reason))
-        case .shown(let shown):
-            ScrollView {
-                WidgetView(shown.widget, press: press).padding().frame(maxWidth: .infinity, alignment: .top)
+        case .loaded(.shown(let shown)):
+            VStack(spacing: 0) {
+                if let pressRefused {
+                    Text(verbatim: pressRefused)
+                        .font(.callout)
+                        .foregroundStyle(Color.turgaiAccent)
+                        .padding(.top)
+                }
+                ScrollView {
+                    WidgetView(shown.widget, press: press).padding().frame(maxWidth: .infinity, alignment: .top)
+                }
             }
             .animation(.smooth, value: shown)
         }
@@ -52,9 +67,12 @@ package struct PageTiles: View {
         Grid(horizontalSpacing: Self.gap, verticalSpacing: Self.gap) {
             ForEach(store.rows) { row in
                 TileRowView(row: row, address: store.state.address(of:), open: open, openInWindow: openInWindow)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
         }
         .padding(.top, 12)
+        // Pages come, go and move into place, as they're listed.
+        .animation(.smooth(duration: 0.25), value: store.rows)
     }
 
     /// How far apart tiles are, across and down.
@@ -78,6 +96,7 @@ private struct TileRowView: View {
                 PageTile(tile: left, address: address(left.page), open: open, openInWindow: openInWindow)
                 if let right {
                     PageTile(tile: right, address: address(right.page), open: open, openInWindow: openInWindow)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 } else {
                     Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
                 }
@@ -103,6 +122,9 @@ private struct PageTile: View {
             }
         }
         .buttonStyle(.plain)
+        // One that can't be reached now shows, dimmed, and doesn't open.
+        .opacity(tile.page.available ? 1 : 0.45)
+        .disabled(!tile.page.available)
         .contextMenu {
             if let address, let openInWindow {
                 Button("Open in New Window") { openInWindow(address) }
@@ -121,13 +143,16 @@ private struct TileCard: View {
         Group {
             switch tile.preview {
             case .small(let widget):
-                Drawn(widget: widget).aspectRatio(1, contentMode: .fit)
+                Drawn(widget: widget).aspectRatio(1, contentMode: .fit).transition(.blurReplace)
             case .medium(let widget):
-                TwoTilesWide { Drawn(widget: widget) }
+                TwoTilesWide { Drawn(widget: widget) }.transition(.blurReplace)
             case nil:
-                Plain(summary: tile.page.summary).aspectRatio(1, contentMode: .fit)
+                Plain(summary: tile.page.summary).aspectRatio(1, contentMode: .fit).transition(.blurReplace)
             }
         }
+        // What it shows changes smoothly: words cross-fade, and what moves, moves.
+        .contentTransition(.opacity)
+        .animation(.smooth, value: tile.preview)
         .clipped()
         .contentShape(.rect(cornerRadius: 16, style: .continuous))
         .background(.background, in: .rect(cornerRadius: 16, style: .continuous))

@@ -1,6 +1,6 @@
 import NIOCore
 import SQLiteNIO
-import TurgaiDomain
+import TurgaiEssentials
 import TurgaiPersistence
 
 #if canImport(FoundationEssentials)

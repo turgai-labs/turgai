@@ -1,7 +1,10 @@
 import Logging
 import Testing
-import TurgaiDomain
+import TurgaiCalls
+import TurgaiConversations
+import TurgaiPeople
 
+@testable import TurgaiSpaces
 @testable import TurgaiTelegram
 
 #if canImport(FoundationEssentials)
@@ -50,14 +53,14 @@ struct TelegramTests {
         #expect(
             to("@TurgaiBot what's for dinner?", entities: [TelegramEntity(type: "mention", offset: 0, length: 10)])
                 == [])
-        #expect(to("pasta?", replyingTo: bob) == [.person(.telegram(bob.id))])
+        #expect(to("pasta?", replyingTo: bob) == [.person(Person(.telegram(bob.id)))])
         #expect(
             to("@bob pasta?", entities: [TelegramEntity(type: "mention", offset: 0, length: 4)]) == [
-                .person(.telegram(bob.id))
+                .person(Person(.telegram(bob.id)))
             ])
         #expect(
             to("Bob, pasta?", entities: [TelegramEntity(type: "text_mention", offset: 0, length: 3, user: bob)])
-                == [.person(.telegram(bob.id))])
+                == [.person(Person(.telegram(bob.id)))])
         #expect(to("@cat pasta?", entities: [TelegramEntity(type: "mention", offset: 0, length: 4)]) == [])
         #expect(
             to(
@@ -317,7 +320,7 @@ struct TelegramTests {
         if case .message(let message, _) = received[0] {
             #expect(message.text == "hello Turgai")
             #expect(message.participantID == participantID)
-            #expect(message.userID == userID)
+            #expect(message.person == Person(userID))
             #expect(
                 message.author
                     == MessageAuthor(

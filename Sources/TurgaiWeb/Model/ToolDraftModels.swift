@@ -1,6 +1,7 @@
 import AnyLanguageModel
-import TurgaiApplication
-import TurgaiDomain
+import TurgaiEssentials
+import TurgaiPeople
+import TurgaiSpaces
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials
@@ -267,7 +268,9 @@ struct TurgaiToolDraft: Sendable {
                 payload["url"] = .string(url)
                 let method = step.method.trimmed()
                 if !method.isEmpty { payload["method"] = .string(method.uppercased()) }
-                if let hosts = commaList(step.allowedHosts) { payload["allowedHosts"] = .array(hosts.map(JSONValue.string)) }
+                if let hosts = commaList(step.allowedHosts) {
+                    payload["allowedHosts"] = .array(hosts.map(JSONValue.string))
+                }
                 let headers = try pairs(step.headers, separator: ":")
                 if !headers.isEmpty { payload["headers"] = .object(headers.mapValues(JSONValue.string)) }
                 let body = step.body.trimmed()

@@ -1,5 +1,4 @@
 import DistributedCluster
-import TurgaiDomain
 import VirtualActors
 
 /// An actor a call reaches: a virtual one, by its id, the same wherever and whenever it runs; or
@@ -27,10 +26,10 @@ public struct CallChain: Codable, Sendable, Equatable {
     public let scope: CallScope
     /// The conversation it happens in, when it happens in one: a turn's, or, for what an actor
     /// does itself, the one it was made in.
-    public let place: ConversationID?
+    public let place: ConversationAddress?
 
     /// The start of a piece of work for `scope`, in `place`.
-    public static func start(_ scope: CallScope, in place: ConversationID?) -> CallChain {
+    public static func start(_ scope: CallScope, in place: ConversationAddress?) -> CallChain {
         CallChain(scope: scope, place: place)
     }
 

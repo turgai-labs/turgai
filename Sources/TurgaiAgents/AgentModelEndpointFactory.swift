@@ -1,6 +1,5 @@
 import AnyLanguageModel
 import Hail
-import TurgaiDomain
 
 public actor AgentModelEndpointFactory {
     private let credentials: AgentCredentialStore

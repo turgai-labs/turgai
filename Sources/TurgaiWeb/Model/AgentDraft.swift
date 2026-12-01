@@ -1,9 +1,9 @@
 import Hail
 import TurgaiAgents
-import TurgaiApplication
-import TurgaiDomain
-import TurgaiHail
+import TurgaiEssentials
 import TurgaiModels
+import TurgaiPeople
+import TurgaiSpaces
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials
@@ -52,7 +52,7 @@ extension AgentDraft {
     }
 
     /// The saved `bot`, whose provider account takes `requestLimit` requests at once.
-    init(_ bot: TurgaiDomain.Bot, requestLimit: Int?) {
+    init(_ bot: TurgaiAgents.Bot, requestLimit: Int?) {
         let configuration = bot.model.location
         var settings = ProviderSettingsDraft(
             address: "", compatibleAPI: OpenAICompatibleAPI.chatCompletions.rawValue, modelFile: "", gpuLayers: "-1",
@@ -118,8 +118,8 @@ extension AgentDraft {
     ///
     /// - Throws: ``FormValidationError`` for a name that isn't one, ``ModelRefusal`` when the model
     ///   can't be used there.
-    func bot(over saved: TurgaiDomain.Bot?, credentials: AgentCredentialStore) async throws -> (
-        bot: TurgaiDomain.Bot, newKey: (reference: AgentCredentialReference, value: String)?
+    func bot(over saved: TurgaiAgents.Bot?, credentials: AgentCredentialStore) async throws -> (
+        bot: TurgaiAgents.Bot, newKey: (reference: AgentCredentialReference, value: String)?
     ) {
         guard let botName = BotName(name) else { throw FormValidationError.invalidValue("name") }
         let checked = try await OnboardingInput.submission(from: self, saved: saved?.model.location)
@@ -129,8 +129,8 @@ extension AgentDraft {
         }
         let model = BotModel(location: checked.configuration, name: modelName)
         let bot =
-            saved.map { TurgaiDomain.Bot(id: $0.id, name: botName, instructions: instructions, model: model) }
-            ?? TurgaiDomain.Bot(name: botName, instructions: instructions, model: model)
+            saved.map { TurgaiAgents.Bot(id: $0.id, name: botName, instructions: instructions, model: model) }
+            ?? TurgaiAgents.Bot(name: botName, instructions: instructions, model: model)
         return (bot, checked.newKey)
     }
 }

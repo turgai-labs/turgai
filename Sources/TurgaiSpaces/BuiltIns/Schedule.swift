@@ -4,8 +4,10 @@ import DiscoverableActors
 import DistributedCluster
 import DurableWorkflows
 import Hail
-import TurgaiDomain
+import TurgaiCalls
+import TurgaiConversations
 import TurgaiObjects
+import TurgaiPeople
 import TurgaiTimers
 
 #if canImport(FoundationEssentials)
@@ -59,14 +61,15 @@ public struct ChatReminder: Codable, Sendable, Equatable {
             try await space.notify(conversationID, text)
         case .ask(let instruction):
             // What's asked of the bot is a message, which only a person writes for now.
-            guard let person = askedBy.person else { throw DueInChatError.noPersonAsked }
-            let message = InboundMessage(
-                id: MessageID(rawValue: turgaiDeterministicUUID("message:\(run.rawValue)")),
-                conversationID: conversationID,
-                participantID: ParticipantID(channel: conversationID.channel, rawValue: person.key), userID: person,
-                author: nil, text: instruction, receivedAt: Date())
-            try await space.say(
-                message, turnID: TurgaiDomain.TurnID(rawValue: turgaiDeterministicUUID("turn:\(run.rawValue)")))
+            guard let asker = askedBy.person else { throw DueInChatError.noPersonAsked }
+            let person = try TurgaiPeople.UserID(asker)
+            // Said by whoever asked for it, as they'd say it: once, however often its run is tried.
+            let conversation = try await space.conversation(conversationID, for: person)
+            try await User.identified(by: person, on: system).send(
+                .message(
+                    Said(id: MessageID(rawValue: turgaiDeterministicUUID("message:\(run.rawValue)")), text: instruction)
+                ),
+                to: conversation)
         }
     }
 }
@@ -87,12 +90,16 @@ extension KeptTask {
     public init?(_ now: Kept, in space: SpaceID) {
         let firing = now.firing
         if let object = firing.about(as: ObjectTimerAbout.self) {
-            guard object.space == space else { return nil }
-            self.init(id: firing.id, of: .object(object.object, field: firing.name), due: firing.due, paused: now.paused)
+            guard object.space == space.address else { return nil }
+            self.init(
+                id: firing.id, of: .object(object.object, field: firing.name), due: firing.due, paused: now.paused)
         } else if let reminder = firing.about(as: ChatReminder.self) {
             guard reminder.space == space else { return nil }
             self.init(
-                id: firing.id, of: .chat(reminder.conversationID, name: reminder.name, does: reminder.then.described),
+                id: firing.id,
+                of: .chat(
+                    reminder.conversationID.address(in: space.address), name: reminder.name,
+                    does: reminder.then.described),
                 due: firing.due, paused: now.paused)
         } else {
             return nil

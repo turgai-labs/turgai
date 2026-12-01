@@ -1,7 +1,6 @@
 import Hail
 import TurgaiAgents
-import TurgaiApplication
-import TurgaiDomain
+import TurgaiSpaces
 
 #if canImport(FoundationModels)
     import FoundationModels

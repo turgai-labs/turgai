@@ -34,8 +34,3 @@ journals the events, and applies them.
 - ``SpaceListing``
 - ``SpaceRefusal``
 
-### Who's in which spaces
-
-- ``SpaceDirectory``
-- ``SpaceNotice``
-- ``SpaceDirectoryChange``

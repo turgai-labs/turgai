@@ -1,5 +1,7 @@
-import TurgaiDomain
+import TurgaiAgents
+import TurgaiPeople
 import TurgaiPersistence
+import TurgaiSpaces
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials
@@ -35,7 +37,11 @@ public actor TurgaiSetupStore {
         let completion = AsyncStream<Void>.makeStream()
         completionStream = completion.stream
         completionContinuation = completion.continuation
-        state = try (try? Data(contentsOf: stateURL)).map { try JSONDecoder().decode(State.self, from: $0) } ?? State()
+        // No file is a setup not started; one that's there and doesn't read is said, so a save never
+        // overwrites a setup it couldn't read.
+        state =
+            FileManager.default.fileExists(atPath: stateURL.path)
+            ? try JSONDecoder().decode(State.self, from: Data(contentsOf: stateURL)) : State()
         if state.complete {
             completionContinuation.yield(())
             completionContinuation.finish()

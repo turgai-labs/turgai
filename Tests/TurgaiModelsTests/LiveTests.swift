@@ -171,6 +171,7 @@ struct LiveTests {
                 "page"
             ),
             (.pageFailed(space: family, page: menu, reason: "two pieces are called order"), "page.failed"),
+            (.pageRemoved(space: family, page: menu), "page.removed"),
         ] {
             let event = LiveEvent(payload: payload)
             #expect(try JSONDecoder().decode(LiveEvent.self, from: JSONEncoder().encode(event)) == event)

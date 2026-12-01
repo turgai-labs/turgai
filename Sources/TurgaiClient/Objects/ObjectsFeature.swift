@@ -14,6 +14,8 @@ package struct ObjectRow: Equatable, Identifiable, Sendable {
     package let events: [String]
     /// The node the object lives on, such as `127.0.0.1:52034`.
     package let node: String
+    /// Whether it can be reached now: not while the node it was on is gone, until it starts again.
+    package var available = true
 }
 
 /// A space's objects the signed-in account may read, as the server lists them on its behalf.
@@ -30,32 +32,37 @@ extension ObjectsClient: DependencyKey {
 
     package static let liveValue = ObjectsClient(
         share: { space, made, sharing in
-            guard let session = SessionStore.liveValue.load() else { return }
+            guard let session = try SessionStore.liveValue.load() else { throw NotSignedIn() }
             var request = session.request("api/v1/spaces/\(space.rawValue)/objects/\(made.rawValue)/share")
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONEncoder().encode(ObjectSharingRequest(everyone: sharing))
-            let (_, response) = try await URLSession.shared.data(for: request)
-            guard (response as? HTTPURLResponse)?.statusCode == 204 else { throw ObjectSharingRefused() }
+            let (data, response) = try await URLSession.shared.data(for: request)
+            try answered(data, response, with: 204)
         },
         card: { space, handle in
-            guard let session = SessionStore.liveValue.load() else { throw ObjectCardMissing() }
+            guard let session = try SessionStore.liveValue.load() else { throw NotSignedIn() }
             var request = session.request("api/v1/spaces/\(space.rawValue)/objects")
             request.url = request.url?.appending(component: handle).appending(path: "card")
             let (data, response) = try await URLSession.shared.data(for: request)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw ObjectCardMissing() }
+            try answered(data, response, with: 200)
             return try JSONDecoder().decode(ObjectCard.self, from: data)
         })
-}
 
-/// An object's card that couldn't be had: no one signed in, or no object like it they may read.
-package struct ObjectCardMissing: Error {}
+    /// Refused unless the server answered with `status`: with its reason, when it says one.
+    private static func answered(_ data: Data, _ response: URLResponse, with status: Int) throws {
+        let answered = (response as? HTTPURLResponse)?.statusCode
+        guard answered != status else { return }
+        if let refused = try? JSONDecoder().decode(ChatError.self, from: data) { throw ServerRefusal(error: refused) }
+        throw ServerAnswer.unreadable(status: answered)
+    }
+}
 
 extension ObjectRow {
     fileprivate init(_ listing: ObjectListing) {
         self.init(
             id: listing.id, title: listing.title, made: listing.made, summary: listing.summary,
-            actions: listing.actions, events: listing.events, node: listing.node)
+            actions: listing.actions, events: listing.events, node: listing.node, available: listing.available)
     }
 }
 
@@ -72,15 +79,9 @@ package struct ObjectsFeature {
 
     @ObservableState
     package struct State: Equatable {
-        package enum Listing: Equatable {
-            /// Not listed yet.
-            case waiting
-            case live(IdentifiedArrayOf<ObjectRow>)
-        }
-
         /// The space shown, whose objects are listed: none until the sidebar shows one.
         package var space: SpaceID?
-        package var listing = Listing.waiting
+        package var listing: Screen<IdentifiedArrayOf<ObjectRow>> = .loading
         /// Why sharing an object was refused, while it's shown.
         package var refusal: String?
 
@@ -97,9 +98,12 @@ package struct ObjectsFeature {
         /// none.
         case spaceChanged(SpaceID?)
         case changed([ObjectRow])
+        /// They can't be listed, and why.
+        case failed(ScreenFailure)
         /// Share an object made here with everyone, as far as asked, or take that back.
         case share(MadeObjectID, ObjectSharing)
-        case shareRefused
+        /// Sharing wasn't done, and why.
+        case shareRefused(Failure)
         /// The refusal's alert: `false` once it's closed.
         case refusalPresented(Bool)
     }
@@ -115,11 +119,15 @@ package struct ObjectsFeature {
             case .spaceChanged(let space):
                 guard state.space != space else { return .none }
                 state.space = space
-                state.listing = .waiting
+                state.listing = .loading
                 return follow(space)
 
             case .changed(let rows):
-                state.listing = .live(IdentifiedArray(uniqueElements: rows))
+                state.listing = .loaded(IdentifiedArray(uniqueElements: rows))
+                return .none
+
+            case .failed(let failure):
+                state.listing = .failed(failure)
                 return .none
 
             case .share(let made, let sharing):
@@ -128,12 +136,16 @@ package struct ObjectsFeature {
                     do {
                         try await objects.share(space, made, sharing)
                     } catch {
-                        await send(.shareRefused)
+                        await send(.shareRefused(Failure(error)))
                     }
                 }
 
-            case .shareRefused:
-                state.refusal = "Only someone who may change it can share it."
+            case .shareRefused(.screen(let failure)):
+                state.refusal = failure.words
+                return .none
+
+            case .shareRefused(.disconnected):
+                state.refusal = "It wasn't shared: the connection dropped. Try again once it's back."
                 return .none
 
             case .refusalPresented(let presented):
@@ -150,17 +162,18 @@ extension ObjectsFeature {
     private func follow(_ space: SpaceID?) -> Effect<Action> {
         guard let space else { return .cancel(id: CancelID.live) }
         return .run { send in
-            await chat.following(.objects(space: space)) { heard in
-                for await event in heard {
-                    if case .objects(space, let listed) = event.payload {
-                        await send(.changed(listed.map(ObjectRow.init)))
+            do throws(ScreenFailure) {
+                try await chat.following(.objects(space: space)) { heard in
+                    for await event in heard {
+                        if case .objects(space, let listed) = event.payload {
+                            await send(.changed(listed.map(ObjectRow.init)))
+                        }
                     }
                 }
+            } catch {
+                await send(.failed(error))
             }
         }
         .cancellable(id: CancelID.live, cancelInFlight: true)
     }
 }
-
-/// Sharing an object wasn't done: the server refused it, or couldn't be reached.
-private struct ObjectSharingRefused: Error {}

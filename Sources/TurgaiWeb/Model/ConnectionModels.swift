@@ -1,5 +1,5 @@
-import TurgaiApplication
-import TurgaiDomain
+import TurgaiEssentials
+import TurgaiSpaces
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials

@@ -52,13 +52,19 @@ package struct Session: Codable, Equatable, Sendable {
     }
 }
 
+/// Something that needs someone signed in was asked with no one signed in.
+package struct NotSignedIn: Error, Equatable {
+    package init() {}
+}
+
 /// Keeps the session between launches.
 @DependencyClient
 package struct SessionStore: Sendable {
-    package var load: @Sendable () -> Session? = { nil }
-    /// Failing to save only means signing in again next launch.
-    package var save: @Sendable (Session) -> Void
-    package var clear: @Sendable () -> Void
+    /// The session kept: none when none is. Refused when one is kept that can't be read.
+    package var load: @Sendable () throws -> Session? = { nil }
+    /// Refused when it can't be kept, or kept where only this user reads it, which then keeps none.
+    package var save: @Sendable (Session) throws -> Void
+    package var clear: @Sendable () throws -> Void
 }
 
 extension SessionStore: DependencyKey {
@@ -72,29 +78,35 @@ extension SessionStore: DependencyKey {
                 .appendingPathComponent(".turgai", isDirectory: true).appendingPathComponent("mac-session.json")
             return SessionStore(
                 load: {
-                    guard let data = try? Data(contentsOf: url) else { return nil }
-                    return try? JSONDecoder().decode(Session.self, from: data)
+                    guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+                    return try JSONDecoder().decode(Session.self, from: Data(contentsOf: url))
                 },
                 save: { session in
-                    guard let data = try? JSONEncoder().encode(session) else { return }
-                    try? FileManager.default.createDirectory(
+                    let data = try JSONEncoder().encode(session)
+                    try FileManager.default.createDirectory(
                         at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    guard (try? data.write(to: url, options: .atomic)) != nil else { return }
-                    try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+                    try data.write(to: url, options: .atomic)
+                    // Readable by others, it would let them be this user: then it isn't kept.
+                    do {
+                        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+                    } catch {
+                        try FileManager.default.removeItem(at: url)
+                        throw error
+                    }
                 },
                 clear: {
-                    try? FileManager.default.removeItem(at: url)
+                    guard FileManager.default.fileExists(atPath: url.path) else { return }
+                    try FileManager.default.removeItem(at: url)
                 }
             )
         #else
             return SessionStore(
                 load: {
                     guard let data = KeychainItem.session.read() else { return nil }
-                    return try? JSONDecoder().decode(Session.self, from: data)
+                    return try JSONDecoder().decode(Session.self, from: data)
                 },
                 save: { session in
-                    guard let data = try? JSONEncoder().encode(session) else { return }
-                    KeychainItem.session.write(data)
+                    KeychainItem.session.write(try JSONEncoder().encode(session))
                 },
                 clear: {
                     KeychainItem.session.delete()

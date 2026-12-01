@@ -2,8 +2,8 @@ import Elementary
 import ElementaryHTMX4
 import Hail
 import TurgaiAgents
-import TurgaiApplication
-import TurgaiDomain
+import TurgaiPeople
+import TurgaiSpaces
 
 /// Each provider's own settings. Only the selected provider's fieldset is enabled,
 /// so the fields it shares with others, such as `apiKey`, submit only its values.

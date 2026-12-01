@@ -3,7 +3,7 @@ import Distributed
 import DistributedCluster
 import EventSourcing
 import TurgaiCalls
-import TurgaiDomain
+import TurgaiEssentials
 import VirtualActors
 
 #if canImport(FoundationEssentials)
@@ -29,43 +29,60 @@ public distributed actor DynamicObjects {
     public typealias ActorSystem = ClusterSystem
     public typealias Event = DynamicObjectsEvent
     public typealias State = DynamicObjectsState
-    public typealias Dependency = SpaceID
+    public typealias Dependency = Config
+
+    /// Whose they are: the space, and what reaches it, wherever and whenever it runs.
+    public struct Config: Codable, Hashable, Sendable {
+        public let spaceReference: StoredReference
+    }
 
     public var state = DynamicObjectsState()
+
+    public let snapshotting: Snapshotting<DynamicObjectsEvent, DynamicObjectsState> = .every(
+        numberOfEvents: 50,
+        retention: .keepLast(2)
+    )
     /// The space whose they are: given, never kept in its state.
-    private let home: SpaceID
+    private let home: SpaceAddress
+    /// What reaches its space, which it tells what changed of them.
+    private let spaceReference: StoredReference
     /// References to its objects, resolved once each.
     private var resolved: [ObjectIdentity: DynamicObject] = [:]
-    /// Whoever follows that its objects changed: each one's backlog, and its pull while it waits.
-    private var pulls = Pulls<ObjectsChanged>()
     /// Each type's code as the checker read it, read again only when the type's code is another.
     private var checked: [BehaviorID: CheckedScript] = [:]
 
-    public init(actorSystem: ClusterSystem, dependency space: SpaceID) async throws {
+    public init(actorSystem: ClusterSystem, dependency: Config) async throws {
         self.actorSystem = actorSystem
-        self.home = space
-        try await actorSystem.journal.register(actor: self, with: Self.persistenceID(for: space))
+        self.home = try dependency.spaceReference.space(on: actorSystem)
+        self.spaceReference = dependency.spaceReference
+        try await actorSystem.journal.register(actor: self, with: Self.persistenceID(for: home))
     }
 
-    /// The types and objects of `space`, made by name there.
-    package static func of(_ space: SpaceID, on system: ClusterSystem) async throws -> DynamicObjects {
-        try await system.virtualActors.getActor(identifiedBy: actorID(for: space), dependency: space)
+    /// The types and objects of `space`, made by name there, which `spaceReference` reaches.
+    package static func of(reachedBy spaceReference: StoredReference, on system: ClusterSystem) async throws
+        -> DynamicObjects
+    {
+        try await system.virtualActors.getActor(
+            identifiedBy: actorID(for: try spaceReference.space(on: system)),
+            dependency: Config(spaceReference: spaceReference))
     }
 
-    static func actorID(for space: SpaceID) -> VirtualActorID {
+    static func actorID(for space: SpaceAddress) -> VirtualActorID {
         .owned(by: space, "objects", "made")
     }
 
     private static let persistencePrefix = "turgai-objects-"
 
-    public static func persistenceID(for space: SpaceID) -> String {
-        persistencePrefix + space.rawValue.uuidString
+    public static func persistenceID(for space: SpaceAddress) -> String {
+        persistencePrefix + space.name
     }
 
     /// The space whose registry's journal is `persistenceID`: none for another's journal.
-    public static func space(persistedAs persistenceID: String) -> SpaceID? {
-        guard persistenceID.hasPrefix(persistencePrefix) else { return nil }
-        return UUID(uuidString: String(persistenceID.dropFirst(persistencePrefix.count))).map(SpaceID.init(rawValue:))
+    public static func space(persistedAs persistenceID: String) -> SpaceAddress? {
+        guard persistenceID.hasPrefix(persistencePrefix), persistenceID.count > persistencePrefix.count else {
+            return nil
+        }
+        return SpaceAddress(String(persistenceID.dropFirst(persistencePrefix.count)))
     }
 
     /// The call it's handling: every call is on someone's behalf.
@@ -114,7 +131,7 @@ public distributed actor DynamicObjects {
         }
         guard let code = state.types[id] else { throw DynamicObjectsError.unknownType(id.rawValue) }
         // One that's there already, made by name or named by code, is changed, not made again.
-        let existing = try await DynamicObject.identified(by: identity, in: home, on: actorSystem)
+        let existing = try await DynamicObject.identified(by: identity, reachedBy: spaceReference, on: actorSystem)
         do {
             let code = try await existing.source
             throw DynamicObjectsError.exists(identity.rawValue, type: code.type)
@@ -127,7 +144,7 @@ public distributed actor DynamicObjects {
         guard !state.identities.contains(identity),
             try await ObjectNames.object(named: identity.rawValue, in: home, using: actorSystem) == nil
         else { throw DynamicObjectsError.nameTaken(name) }
-        let made = try await DynamicObject.identified(by: identity, in: home, on: actorSystem)
+        let made = try await DynamicObject.identified(by: identity, reachedBy: spaceReference, on: actorSystem)
         try await made.adopt(id, code: code)
         try await made.describe(name: name, description: description)
         if !start.isEmpty { try await made.set(values: start) }
@@ -135,6 +152,7 @@ public distributed actor DynamicObjects {
         let place = try await made.madeIn
         try await emit(
             event: .added(identity, type: id, description: description, access: access, in: place))
+        await tellSpace()
         return identity
     }
 
@@ -187,7 +205,7 @@ public distributed actor DynamicObjects {
                     object: try DiscoverableObject.resolve(id: object.id, using: actorSystem), type: spec.type,
                     description: spec.description,
                     actions: spec.actions.map { ObjectCatalog.signature($0.key, input: $0.value.input) }.sorted(),
-                    events: spec.events.keys.sorted()))
+                    events: spec.events.keys.sorted(), conforms: spec.conforms))
         }
         return held
     }
@@ -196,7 +214,17 @@ public distributed actor DynamicObjects {
     /// object itself, which is what's true.
     distributed func accessChanged(_ identity: ObjectIdentity) async throws {
         guard state.identities.contains(identity) else { return }
-        try await emit(event: .accessChanged(identity, try await object(identity).access))
+        let access = try await object(identity).access
+        try await emit(event: .accessChanged(identity, access))
+        await tellSpace()
+        // Whoever waited to use it, and may now, is told.
+        do {
+            try await space().accessChanged(of: identity, to: access)
+        } catch {
+            actorSystem.log.warning(
+                "Its space wasn't told an object's access changed",
+                metadata: ["space": "\(home)", "object": "\(identity)", "error": "\(error)"])
+        }
     }
 
     /// The object made here under `name`, by its name or its handle, among those the call may read:
@@ -240,8 +268,15 @@ public distributed actor DynamicObjects {
             try await rewrite(entry.type, as: source)
             return
         }
-        let named = try await DynamicObject.identified(by: identity, in: home, on: actorSystem)
-        guard let type = try? await named.type else { throw DynamicObjectsError.unknownObject(identity) }
+        let named = try await DynamicObject.identified(by: identity, reachedBy: spaceReference, on: actorSystem)
+        let type: BehaviorID
+        do {
+            type = try await named.type
+        } catch DynamicObjectError.noCode {
+            throw DynamicObjectsError.unknownObject(identity)
+        } catch DynamicObjectError.removed {
+            throw DynamicObjectsError.unknownObject(identity)
+        }
         try await rewrite(type, as: source)
         // It may be held by nothing made here by name, so it's told itself too.
         _ = try await named.typeChanged(type, code: source, reached: [])
@@ -249,8 +284,16 @@ public distributed actor DynamicObjects {
 
     /// The object with `identity`, made here by name or named by code with its id, if there's one.
     public distributed func existing(_ identity: ObjectIdentity) async throws -> DynamicObject? {
-        let object = try await DynamicObject.identified(by: identity, in: home, on: actorSystem)
-        return (try? await object.source) == nil ? nil : object
+        let object = try await DynamicObject.identified(by: identity, reachedBy: spaceReference, on: actorSystem)
+        // One that isn't made, or is gone, isn't there.
+        do {
+            _ = try await object.source
+            return object
+        } catch DynamicObjectError.noCode {
+            return nil
+        } catch DynamicObjectError.removed {
+            return nil
+        }
     }
 
     /// Defines a type: one with a name and no object, which objects can share. Defined again, it
@@ -266,6 +309,7 @@ public distributed actor DynamicObjects {
         let id = BehaviorID.new()
         try await emit(event: .typeWritten(id, source))
         try await emit(event: .typeNamed(name, id))
+        await tellSpace()
     }
 
     /// Gives the type `id` a new version, checked as a new one is: each object made here that the
@@ -282,7 +326,7 @@ public distributed actor DynamicObjects {
         }
         // Whoever follows is told again now its objects run it: what they read then, a page it
         // made one among it, is what the new code says.
-        pulls.tell(ObjectsChanged())
+        await tellSpace()
     }
 
     /// Removes one of these objects for good.
@@ -290,6 +334,15 @@ public distributed actor DynamicObjects {
         guard state.identities.contains(identity) else { throw DynamicObjectsError.unknownObject(identity) }
         try await object(identity).remove()
         try await emit(event: .removed(identity))
+        await tellSpace()
+        // Whatever waited to use it waits no more.
+        do {
+            try await space().removed(identity)
+        } catch {
+            actorSystem.log.warning(
+                "Its space wasn't told an object was removed",
+                metadata: ["space": "\(home)", "object": "\(identity)", "error": "\(error)"])
+        }
     }
 
     /// The object held here as `identity`: a reference, resolved once.
@@ -298,7 +351,7 @@ public distributed actor DynamicObjects {
         guard state.entries.contains(where: { $0.identity == identity }) else {
             throw DynamicObjectsError.unknownObject(identity)
         }
-        let object = try await DynamicObject.identified(by: identity, in: home, on: actorSystem)
+        let object = try await DynamicObject.identified(by: identity, reachedBy: spaceReference, on: actorSystem)
         resolved[identity] = object
         return object
     }
@@ -306,39 +359,26 @@ public distributed actor DynamicObjects {
     /// Every object held here, by identity, oldest first.
     public distributed var identities: [ObjectIdentity] { state.identities }
 
-    /// It runs while someone follows its changes: its objects run themselves.
-    public func shouldDeactivate() async -> Bool { pulls.isEmpty }
-
     // MARK: Following its changes
 
-    /// That its objects changed, from now on, as they're made, removed or shared: for
-    /// whoever shows them to list them again.
-    public nonisolated func subscription() async throws -> Subscription<ObjectsChanged> {
-        let subscriber = UUID()
-        try await subscribe(subscriber)
-        return Subscription(subscriber, pull: { try await self.next(for: $0) }, leave: { try await self.leave($0) })
+    /// Tells its space, through what reaches it, that its objects changed: it tells those of its
+    /// people who follow them.
+    private func space() throws -> some SpaceReference {
+        try $SpaceReference.resolve(id: try spaceReference.id(on: actorSystem), using: actorSystem)
     }
 
-    distributed func subscribe(_ subscriber: UUID) {
-        pulls.subscribe(subscriber)
-    }
-
-    distributed func next(for subscriber: UUID) async -> ObjectsChanged? {
-        switch pulls.take(subscriber) {
-        case .element(let change): return change
-        case .ended: return nil
-        case .empty: return await withCheckedContinuation { pulls.park(subscriber, $0) }
+    private func tellSpace() async {
+        do {
+            try await space().changed(.objects)
+        } catch {
+            actorSystem.log.warning(
+                "Its space wasn't told its objects changed",
+                metadata: ["space": "\(home)", "error": "\(error)"])
         }
-    }
-
-    distributed func leave(_ subscriber: UUID) {
-        pulls.leave(subscriber)
     }
 
     public func handleEvent(_ event: DynamicObjectsEvent) {
         state.apply(event)
-        // Whoever follows is told, as each change happens: replayed, there's no one to tell yet.
-        pulls.tell(ObjectsChanged())
     }
 
     // MARK: Checks
@@ -378,7 +418,7 @@ public enum DynamicObjectsEvent: Codable, Sendable {
     /// An object made by name, of a type, by `maker`: listed and found by the name it holds, to
     /// whoever may read it.
     case added(
-        ObjectIdentity, type: BehaviorID, description: String?, access: Access, in: ConversationID?)
+        ObjectIdentity, type: BehaviorID, description: String?, access: Access, in: ConversationAddress?)
     /// Who may read and write an object changed, as the object says.
     case accessChanged(ObjectIdentity, Access)
     case removed(ObjectIdentity)
@@ -393,7 +433,7 @@ public struct DynamicObjectsState: Codable, Sendable {
         /// Who may read and write it, as it last said: who it's listed to.
         public var access: Access
         /// The conversation it was made in, where it's started.
-        public let place: ConversationID?
+        public let place: ConversationAddress?
     }
 
     /// Each type as it is now.
@@ -461,9 +501,4 @@ public enum DynamicObjectsError: Error, Codable, Equatable, Sendable, CustomStri
             "There's no object or type \(name) here."
         }
     }
-}
-
-/// That a space's objects changed: someone showing them lists them again.
-public struct ObjectsChanged: Codable, Sendable, Equatable {
-    public init() {}
 }

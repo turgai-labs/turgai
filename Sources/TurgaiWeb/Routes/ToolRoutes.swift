@@ -4,10 +4,9 @@ import Hummingbird
 import HummingbirdElementary
 import HummingbirdWebSocket
 import NIOCore
-import TurgaiApplication
-import TurgaiHail
+import TurgaiPeople
 import TurgaiPersistence
-import TurgaiTelegram
+import TurgaiSpaces
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials
@@ -27,7 +26,7 @@ extension TurgaiMainWebApp {
         let auth = dependencies.auth
         let userToolRegistry = dependencies.userToolRegistry
         tools.get { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedDashboardUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedDashboardUser(from: request, auth: auth) else {
                 return TurgaiWebSupport.redirect(to: try await auth.hasAdmin() ? "/login" : "/onboarding")
             }
             return HTMLResponse {
@@ -39,7 +38,7 @@ extension TurgaiMainWebApp {
         }
 
         tools.get("new") { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) else {
                 return TurgaiWebSupport.redirect(to: try await auth.hasAdmin() ? "/login" : "/onboarding")
             }
             return HTMLResponse {
@@ -51,7 +50,7 @@ extension TurgaiMainWebApp {
         }
 
         tools.get(":file") { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedDashboardUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedDashboardUser(from: request, auth: auth) else {
                 return TurgaiWebSupport.redirect(to: try await auth.hasAdmin() ? "/login" : "/onboarding")
             }
             guard let fileName = context.parameters.get("file"),
@@ -59,17 +58,14 @@ extension TurgaiMainWebApp {
             else {
                 return TurgaiWebSupport.redirect(to: "/tools")
             }
+            let draft = try TurgaiToolDraft(document: document)
             return HTMLResponse {
-                TurgaiToolEditorPage(
-                    user: user,
-                    draft: TurgaiToolDraft(document: document),
-                    issue: document.issue
-                )
+                TurgaiToolEditorPage(user: user, draft: draft, issue: document.issue)
             }.response(from: request, context: context)
         }
 
         tools.post("save") { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) else {
                 return TurgaiWebSupport.redirect(to: try await auth.hasAdmin() ? "/login" : "/onboarding")
             }
             let form = try await TurgaiWebSupport.decodeForm(from: request, context: context)
@@ -99,7 +95,7 @@ extension TurgaiMainWebApp {
         }
 
         tools.post("delete") { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) else {
                 return TurgaiWebSupport.redirect(to: try await auth.hasAdmin() ? "/login" : "/onboarding")
             }
             let form = try await TurgaiWebSupport.decodeForm(from: request, context: context)

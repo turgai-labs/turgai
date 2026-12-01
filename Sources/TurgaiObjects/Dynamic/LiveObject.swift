@@ -1,7 +1,6 @@
 import DiscoverableActors
 import Foundation
 import TurgaiCalls
-import TurgaiDomain
 
 // A dynamic object's domain, with no actor in it: what happens to an object (its events), what it
 // is (its state, a reducer over the events), and what may happen next (decisions, from its state).
@@ -11,7 +10,8 @@ import TurgaiDomain
 public enum DynamicObjectEvent: Codable, Sendable {
     /// The code of its type it runs from now on, first or new, with the starting values of the
     /// data new to it, given on behalf of `by`. One that another object's code made is held by it.
-    case adopted(BehaviorID, Script, starts: [String: JSONValue], by: Party, in: ConversationID?, heldBy: ObjectID?)
+    case adopted(
+        BehaviorID, Script, starts: [String: JSONValue], by: Party, in: ConversationAddress?, heldBy: ObjectID?)
     /// `audience` given `level` of access, or none at all.
     case shared(with: Audience, AccessLevel?)
     /// What it's called and what it was made for, as it was asked for: an object made by name has
@@ -46,6 +46,8 @@ public enum Origin: Codable, Sendable, Equatable {
     case message(Delivery)
     case event(Delivery, from: String)
     case task(at: Date)
+    /// A button of the layout it shows, by what it says, pressed by whoever had it open.
+    case pressed(button: String, at: Date)
 }
 
 /// A message an object was sent: which, with what, and when.
@@ -53,6 +55,25 @@ public struct Delivery: Codable, Sendable, Equatable {
     public let message: String
     public let arguments: JSONValue
     public let at: Date
+}
+
+/// A field holding an object it should follow and doesn't, as it may not read that object: it
+/// waits for the owner to allow it, or the owner didn't.
+public struct NotFollowing: Codable, Sendable, Equatable {
+    public let field: String
+    public let why: Why
+
+    public enum Why: Codable, Sendable, Equatable {
+        /// Asked, and waiting for an answer.
+        case waiting
+        /// Asked, and not allowed.
+        case notAllowed
+    }
+
+    public init(field: String, why: Why) {
+        self.field = field
+        self.why = why
+    }
 }
 
 /// Whether an object's code is working: failing from the latest failure that nothing has cleared
@@ -169,7 +190,7 @@ public struct LiveObject: Codable, Sendable {
     public private(set) var type: BehaviorID
     public private(set) var code: Script
     /// The conversation it was made in, when it was made in one: where what it says goes.
-    public let madeIn: ConversationID?
+    public let madeIn: ConversationAddress?
     /// Who may read it and who may write it: its maker's alone, from when it's made, until shared.
     public private(set) var access: Access
     /// What it's called and what it was made for: an object made by name has them.
@@ -188,7 +209,8 @@ public struct LiveObject: Codable, Sendable {
     /// An object just made on behalf of `maker`, running `code` of the type `type`, holding
     /// `fields`: its maker's, or, made by another object's code, its holder's alone.
     init(
-        type: BehaviorID, code: Script, fields: [String: JSONValue], madeBy maker: Party, in madeIn: ConversationID?,
+        type: BehaviorID, code: Script, fields: [String: JSONValue], madeBy maker: Party,
+        in madeIn: ConversationAddress?,
         heldBy holder: ObjectID?
     ) {
         self.type = type

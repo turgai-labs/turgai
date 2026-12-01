@@ -83,9 +83,10 @@ Schedules are durable: they keep running across restarts.
 An object conforming to `Page`, `actor Menu: Page`, is shown to people as its `layout` says: a
 ``Layout`` of rows, columns, texts, images and buttons, wherever it's opened, such as at
 `/spaces/<space>/objects/<name>/` in a browser. The layout is read whenever the page is opened and
-after each change, so it's never older than what the object holds. What people do there comes to
-it as events: a press calls its `onButtonPressed(_:)` with a ``ButtonPressed``. An object that
-doesn't conform to `Page` isn't shown.
+after each change, so it's never older than what the object holds. Each button says what pressing
+it does, a closure, as SwiftUI's does: a press runs the closure of the layout that was shown, in
+the object, with what it captured then, as a message runs. An object that doesn't conform to
+`Page` isn't shown.
 
 ### Tools
 

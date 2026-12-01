@@ -1,5 +1,3 @@
-import TurgaiDomain
-
 #if canImport(FoundationEssentials)
     import FoundationEssentials
 #else
@@ -46,14 +44,14 @@ public enum Remembering: String, Codable, Sendable, Equatable {
 public struct MemoryExtractionCommit: Codable, Sendable, Equatable {
     public let generation: MemoryGeneration
     /// The conversation whose exchanges were read.
-    public let conversation: ConversationID
+    public let conversation: MemoryConversation
     /// The last of them: what comes after it in the conversation is new.
     public let readThrough: MemorySourceID
     public let changes: [MemoryFactEvent]
 
     public init(
         generation: MemoryGeneration,
-        conversation: ConversationID,
+        conversation: MemoryConversation,
         readThrough: MemorySourceID,
         changes: [MemoryFactEvent]
     ) {

@@ -4,10 +4,9 @@ import Hail
 import Hummingbird
 import HummingbirdElementary
 import NIOCore
-import TurgaiApplication
-import TurgaiHail
+import TurgaiPeople
 import TurgaiPersistence
-import TurgaiTelegram
+import TurgaiSpaces
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials

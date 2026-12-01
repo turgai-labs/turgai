@@ -62,12 +62,12 @@ extension SidebarFeature {
                 case .addTapped:
                     state.problem = nil
                     state.form = BotForm.State(session: state.session)
-                    return .none
+                    return .send(.form(.shown))
 
                 case .changeTapped(let bot):
                     state.problem = nil
                     state.form = BotForm.State(session: state.session, changing: bot, in: state.space.id)
-                    return .none
+                    return .send(.form(.shown))
 
                 case .formCancelled:
                     state.form = nil

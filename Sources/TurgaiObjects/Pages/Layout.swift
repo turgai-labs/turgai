@@ -22,7 +22,7 @@ public struct Layout: Codable, Sendable, Equatable {
 public enum Item: Codable, Sendable, Equatable {
     /// Words to read, in a style and colour.
     case text(id: String? = nil, words: String, style: TextStyle = .body, color: TextColor = .primary)
-    /// A button. Pressing it sends ButtonPressed, with its label, to the page.
+    /// A button. Pressing it runs its `action`.
     case button(id: String? = nil, label: String, kind: ButtonKind = .normal)
     /// A picture from the web, at an http or https `url`, `description` saying what it shows, `width` points wide, or as wide as there's room for.
     case image(
@@ -40,7 +40,7 @@ public enum Item: Codable, Sendable, Equatable {
 public enum Inner: Codable, Sendable, Equatable {
     /// Words to read, in a style and colour.
     case text(id: String? = nil, words: String, style: TextStyle = .body, color: TextColor = .primary)
-    /// A button. Pressing it sends ButtonPressed, with its label, to the page.
+    /// A button. Pressing it runs its `action`.
     case button(id: String? = nil, label: String, kind: ButtonKind = .normal)
     /// A picture from the web, at an http or https `url`, `description` saying what it shows, `width` points wide, or as wide as there's room for.
     case image(
@@ -58,7 +58,7 @@ public enum Inner: Codable, Sendable, Equatable {
 public enum Leaf: Codable, Sendable, Equatable {
     /// Words to read, in a style and colour.
     case text(id: String? = nil, words: String, style: TextStyle = .body, color: TextColor = .primary)
-    /// A button. Pressing it sends ButtonPressed, with its label, to the page.
+    /// A button. Pressing it runs its `action`.
     case button(id: String? = nil, label: String, kind: ButtonKind = .normal)
     /// A picture from the web, at an http or https `url`, `description` saying what it shows, `width` points wide, or as wide as there's room for.
     case image(
@@ -68,7 +68,7 @@ public enum Leaf: Codable, Sendable, Equatable {
 
 // Each thing's `id`, when it's given, is what it is on the layout: the same thing on the layout
 // before and after, wherever it is, as SwiftUI's `id` is. Without one, a button is its label,
-// and anything else its place.
+// and anything else its place. Side by side, each is one thing's.
 
 /// How things side by side line up.
 @Generable(description: "How things side by side line up.")
@@ -173,14 +173,8 @@ public enum ButtonKind: String, Codable, Sendable, Equatable {
 // its kind and place; a button given none is its label, which is its own on the layout.
 
 extension Widget {
-    /// `layout` as it's shown: a column of its items, each button's label its own, since a press is
-    /// told to the page by its label.
+    /// `layout` as it's shown: a column of its items.
     public init(_ layout: Layout) throws(LayoutProblem) {
-        var labels: Set<String> = []
-        for label in layout.items.flatMap(\.labels) {
-            let label = label.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard labels.insert(label).inserted else { throw .sameLabel(label) }
-        }
         do {
             self = .stack(try Stack(id: "page", .vertical(), try Self.pieces(layout.items, Self.init)))
         } catch {
@@ -258,33 +252,23 @@ extension Widget {
     }
 }
 
-// Every button's label, in order, as written.
-extension Item {
-    fileprivate var labels: [String] {
-        switch self {
-        case .button(_, let label, _): [label]
-        case .row(_, let items, _, _), .column(_, let items, _, _): items.flatMap(\.labels)
-        case .text, .image: []
-        }
-    }
-}
+// Where each button is, as a press finds it: its place among the items it's in, which is where its
+// code's closure for it is.
 
-extension Inner {
-    fileprivate var labels: [String] {
-        switch self {
-        case .button(_, let label, _): [label]
-        case .row(_, let items, _, _), .column(_, let items, _, _): items.flatMap(\.labels)
-        case .text, .image: []
+extension Layout {
+    /// The button at `path` of it as it's shown, by its place among the items it's in, outermost
+    /// first, and what it says: none when there's none there.
+    func button(at path: PiecePath) throws(LayoutProblem) -> (place: [Int], label: String)? {
+        var widget = try Widget(self)
+        guard path.ids.first == widget.id else { return nil }
+        var place: [Int] = []
+        for id in path.ids.dropFirst() {
+            guard let index = widget.children.firstIndex(where: { $0.id == id }) else { return nil }
+            widget = widget.children[index]
+            place.append(index)
         }
-    }
-}
-
-extension Leaf {
-    fileprivate var labels: [String] {
-        switch self {
-        case .button(_, let label, _): [label]
-        case .text, .image: []
-        }
+        guard case .button(let button) = widget else { return nil }
+        return (place, button.label.rawValue)
     }
 }
 
@@ -292,13 +276,10 @@ extension Leaf {
 public enum LayoutProblem: Error, Codable, Equatable, Sendable, CustomStringConvertible {
     /// It isn't a whole widget.
     case widget(WidgetProblem)
-    /// Two of its buttons say the same.
-    case sameLabel(String)
 
     public var description: String {
         switch self {
         case .widget(let problem): problem.description
-        case .sameLabel(let label): "Two buttons say `\(label)`: each button needs a label of its own."
         }
     }
 }

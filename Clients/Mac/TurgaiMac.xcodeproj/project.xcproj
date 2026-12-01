@@ -63,6 +63,10 @@
           "product-name": "MacApp",
           "build-phase": { "build-phase": "frameworks" },
         },
+        {
+          "product-name": "MacServer",
+          "build-phase": { "build-phase": "frameworks" },
+        },
       ],
       "build-settings": {
         "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",

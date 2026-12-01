@@ -1,5 +1,4 @@
 import Hail
-import TurgaiDomain
 
 extension AgentProvider {
     /// Its name, as it's kept and sent, and as Hail names it in a model's identifier.

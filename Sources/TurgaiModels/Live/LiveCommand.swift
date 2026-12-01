@@ -9,19 +9,15 @@ import Mosaic
 /// What a client sends over its live connection.
 public enum LiveCommand: Codable, Equatable, Sendable {
     /// The conversation `conversationID` of the space `spaceID` the connection shows from now on,
-    /// instead of the one before: its history and live turns come, and messages and answers go to
-    /// it.
+    /// instead of the one before: its history and live turns come, and messages go to it.
     case open(spaceID: SpaceID, conversationID: ConversationID)
     case message(SendMessageRequest)
-    /// An admin's answer to an access request.
-    case answer(id: UUID, answer: AccessAnswer)
     /// Something asked, answered by a reply carrying `ref`.
     case push(ref: PushRef, ask: LiveAsk)
 
     private enum Kind: String, Codable {
         case open
         case message
-        case answer
         case push
     }
 
@@ -44,11 +40,6 @@ public enum LiveCommand: Codable, Equatable, Sendable {
                     text: try values.decode(String.self, forKey: .text),
                     to: try values.decodeIfPresent([ParticipantRef].self, forKey: .to) ?? []
                 ))
-        case .answer:
-            self = .answer(
-                id: try values.decode(UUID.self, forKey: .id),
-                answer: try values.decode(AccessAnswer.self, forKey: .answer)
-            )
         case .push:
             self = .push(ref: try values.decode(PushRef.self, forKey: .ref), ask: try Self.ask(in: values))
         }
@@ -88,6 +79,11 @@ public enum LiveCommand: Codable, Equatable, Sendable {
                 in: try values.decode(TaskListing.Chat.self, forKey: .chat),
                 of: try values.decode(SpaceID.self, forKey: .space),
                 named: try values.decode(String.self, forKey: .name))
+        case .answerRequest:
+            .answerRequest(
+                space: try values.decode(SpaceID.self, forKey: .space),
+                id: try values.decode(UUID.self, forKey: .id),
+                answer: try values.decode(AccessAnswer.self, forKey: .answer))
         case .pressPage:
             .pressPage(
                 space: try values.decode(SpaceID.self, forKey: .space),
@@ -106,6 +102,7 @@ public enum LiveCommand: Codable, Equatable, Sendable {
         case .tasks: .tasks(space: try values.decode(SpaceID.self, forKey: .space))
         case .objects: .objects(space: try values.decode(SpaceID.self, forKey: .space))
         case .pages: .pages(space: try values.decode(SpaceID.self, forKey: .space))
+        case .requests: .requests(space: try values.decode(SpaceID.self, forKey: .space))
         case .page:
             .page(
                 space: try values.decode(SpaceID.self, forKey: .space),
@@ -125,10 +122,6 @@ public enum LiveCommand: Codable, Equatable, Sendable {
             try values.encode(request.id, forKey: .id)
             try values.encode(request.text, forKey: .text)
             try values.encode(request.to, forKey: .to)
-        case .answer(let id, let answer):
-            try values.encode(Kind.answer, forKey: .type)
-            try values.encode(id, forKey: .id)
-            try values.encode(answer, forKey: .answer)
         case .push(let ref, let ask):
             try values.encode(Kind.push, forKey: .type)
             try values.encode(ref, forKey: .ref)
@@ -137,7 +130,7 @@ public enum LiveCommand: Codable, Equatable, Sendable {
             case .join(let topic), .leave(let topic):
                 try values.encode(topic.name, forKey: .topic)
                 switch topic {
-                case .tasks(let space), .objects(let space), .pages(let space):
+                case .tasks(let space), .objects(let space), .pages(let space), .requests(let space):
                     try values.encode(space, forKey: .space)
                 case .page(let space, let page):
                     try values.encode(space, forKey: .space)
@@ -160,6 +153,10 @@ public enum LiveCommand: Codable, Equatable, Sendable {
                 try values.encode(chat, forKey: .chat)
                 try values.encode(space, forKey: .space)
                 try values.encode(name, forKey: .name)
+            case .answerRequest(let space, let id, let answer):
+                try values.encode(space, forKey: .space)
+                try values.encode(id, forKey: .id)
+                try values.encode(answer, forKey: .answer)
             case .pressPage(let space, let page, let path, let version):
                 try values.encode(space, forKey: .space)
                 try values.encode(page.rawValue, forKey: .name)

@@ -1,5 +1,4 @@
 import Elementary
-import TurgaiDomain
 import TurgaiSpaces
 
 /// A space's name, back to your spaces, and its pages: its bots, its connections for whoever may

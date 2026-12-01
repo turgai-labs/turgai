@@ -1,5 +1,6 @@
 import ComposableArchitecture
 import Foundation
+import OSLog
 import SwiftUI
 import TurgaiModels
 
@@ -10,6 +11,9 @@ import TurgaiModels
 #endif
 
 /// Waits for the local server to be running and set up, signs in, then runs the chat.
+/// What the app does that no one sees, as Console shows it.
+private let log = Logger(subsystem: "Turgai", category: "app")
+
 @Reducer
 package struct AppFeature {
     package init() {}
@@ -21,6 +25,8 @@ package struct AppFeature {
         /// The server runs, but onboarding hasn't finished.
         case setupPending
         case ready
+        /// It answered something this app can't read, as a server newer than the app might.
+        case failed(ScreenFailure)
     }
 
     /// The server the app talks to: one it runs itself, or one it's told the address of.
@@ -47,6 +53,7 @@ package struct AppFeature {
             case (.unreachable, .own): "Turgai is starting"
             case (.unreachable, .elsewhere): "Turgai doesn't answer"
             case (.setupPending, _), (.ready, _): "Almost there"
+            case (.failed, _): "Turgai answers something this app can't read"
             }
         }
 
@@ -63,6 +70,8 @@ package struct AppFeature {
                 "Finish setting up in your browser: an account, a model, and storage. I'll open the chat when you're done."
             case (.setupPending, .elsewhere(let address)), (.ready, .elsewhere(let address)):
                 "Finish setting up Turgai in a browser at \(address.shown): an account, a model, and storage. I'll open the chat when you're done."
+            case (.failed(let failure), _):
+                "\(failure.words) Updating this app, or the server, may help."
             }
         }
 
@@ -94,6 +103,10 @@ package struct AppFeature {
         /// Why the form is shown, or what went wrong.
         package enum Notice: Equatable, Sendable {
             case sessionEnded
+            /// The sign-in kept on this device couldn't be read.
+            case keptSessionUnreadable
+            /// Signed out here, but the sign-in kept on this device couldn't be removed, and why.
+            case keptSessionNotRemoved(String)
             case invalidCredentials
             case invalidUsername
             case weakPassword
@@ -106,6 +119,9 @@ package struct AppFeature {
             package var text: String {
                 switch self {
                 case .sessionEnded: "Your session ended. Sign in again."
+                case .keptSessionUnreadable: "Your saved sign-in couldn't be read. Sign in again."
+                case .keptSessionNotRemoved(let reason):
+                    "Your saved sign-in couldn't be removed from this device (\(reason)), so it may sign you in again next time."
                 case .invalidCredentials: "That username and password didn't match."
                 case .invalidUsername: "Choose a username of 3 to 64 letters, numbers, dots, dashes, or underscores."
                 case .weakPassword: "Choose a password with at least 12 characters."
@@ -208,8 +224,12 @@ package struct AppFeature {
         package var openPage: PageFeature.State?
         /// Who's signed in, and what's remembered about them.
         package var profile = ProfileFeature.State()
+        /// What waits for their answer in their spaces.
+        package var requests = RequestsFeature.State()
         /// The window's panel of spaces and their conversations.
         package var showsSidebar = true
+        /// Why this sign-in isn't kept for next time, until it's dismissed: none while it is.
+        package var sessionNotKept: String?
 
         /// What the View menu's item for the conversations panel says.
         package var sidebarCommand: String { showsSidebar ? "Hide Conversations" : "Show Conversations" }
@@ -237,6 +257,14 @@ package struct AppFeature {
         /// This Mac's own Turgai listens now: it's asked.
         case serverListening
         case sessionLoaded(Session?)
+        /// The kept session couldn't be read: they sign in again.
+        case keptSessionUnreadable
+        /// The session couldn't be kept for next time, and why.
+        case sessionNotKept(String)
+        /// The note that it isn't kept, dismissed.
+        case sessionNotKeptDismissed
+        /// The kept session couldn't be removed, and why.
+        case keptSessionNotRemoved(String)
         /// The written address submitted, to talk to the server there.
         case addressSubmitted
         /// Another server to be chosen, in place of the one it was told the address of.
@@ -257,6 +285,7 @@ package struct AppFeature {
         case pageClosed
         case openPage(PageFeature.Action)
         case profile(ProfileFeature.Action)
+        case requests(RequestsFeature.Action)
         case sidebarToggled
     }
 
@@ -287,6 +316,9 @@ package struct AppFeature {
             Scope(\.profile, action: \.profile) {
                 ProfileFeature()
             }
+            Scope(\.requests, action: \.requests) {
+                RequestsFeature()
+            }
             Reduce(relay)
                 .ifLet(\.openPage, action: \.openPage) {
                     PageFeature()
@@ -306,8 +338,12 @@ package struct AppFeature {
         }
         // The space the sidebar shows: its objects, pages and tasks followed, from the first it
         // shows, on a switch, and when the shown one is archived; none while it shows none.
-        .onChange(of: \.sidebar.shownSpace?.id) { _, state in
-            let space = state.sidebar.shownSpace?.id
+        // What waits for an answer is followed in each of their spaces, as their spaces are now.
+        .onChange(of: \.sidebar.spaces) { _, state in
+            .send(.requests(.spacesChanged(state.sidebar.spaces)))
+        }
+        .onChange(of: \.sidebar.shownSpaceID) { _, state in
+            let space = state.sidebar.shownSpaceID
             return .merge(
                 .send(.objects(.spaceChanged(space))), .send(.pages(.spaceChanged(space))),
                 .send(.sidebar(.tasks(.follow(space)))))
@@ -343,7 +379,16 @@ package struct AppFeature {
             guard case .signedIn = state.account else { return .none }
             return signOut(&state, notice: nil)
 
-        case .binding, .sidebar, .chat, .objects, .pages, .profile, .openPage:
+        // The server doesn't take the session: signed out, as one that ran out is.
+        case .chat(.sessionRefused(let session)):
+            return .send(.sessionExpired(session))
+
+        // The open page's object was removed: it closes, and the conversation is what's open.
+        case .openPage(.removed):
+            state.openPage = nil
+            return .none
+
+        case .binding, .sidebar, .chat, .objects, .pages, .profile, .openPage, .requests:
             return .none
 
         case .sidebarToggled:
@@ -352,7 +397,14 @@ package struct AppFeature {
 
         case .appeared:
             return .merge(
-                .run { send in await send(.sessionLoaded(sessions.load())) },
+                .run { send in
+                    do {
+                        await send(.sessionLoaded(try sessions.load()))
+                    } catch {
+                        log.error("The kept session couldn't be read: \(error, privacy: .public)")
+                        await send(.keptSessionUnreadable)
+                    }
+                },
                 state.server.map { check($0.address) } ?? .none
             )
 
@@ -389,7 +441,7 @@ package struct AppFeature {
         case .sessionLoaded(let session):
             guard let session, session.expiresAt > now else {
                 state.account = .signedOut
-                return .run { _ in sessions.clear() }
+                return clearSession()
             }
             state.account = .signedIn(session)
             // A session says which server it's on, when none was chosen yet.
@@ -401,6 +453,26 @@ package struct AppFeature {
             }
             // The app's one connection, open while they're signed in, whatever window shows.
             return .merge(watching, expire(session), .send(.chat(.connect(session))))
+
+        case .keptSessionUnreadable:
+            // Let go of, so it isn't read again: they sign in again.
+            state.account = .signedOut
+            state.login = LoginForm(notice: .keptSessionUnreadable)
+            return clearSession()
+
+        case .sessionNotKept(let reason):
+            guard case .signedIn = state.account else { return .none }
+            state.sessionNotKept = reason
+            return .none
+
+        case .sessionNotKeptDismissed:
+            state.sessionNotKept = nil
+            return .none
+
+        case .keptSessionNotRemoved(let reason):
+            guard state.account == .signedOut else { return .none }
+            state.login.notice = .keptSessionNotRemoved(reason)
+            return .none
 
         case .openSetupTapped:
             guard let address = state.server?.address else { return .none }
@@ -444,7 +516,15 @@ package struct AppFeature {
             state.account = .signedIn(session)
             state.login = LoginForm()
             return .merge(
-                .run { _ in sessions.save(session) },
+                .run { send in
+                    // Not kept, they sign in again next launch, and are told so.
+                    do {
+                        try sessions.save(session)
+                    } catch {
+                        log.error("The session wasn't kept: \(error, privacy: .public)")
+                        await send(.sessionNotKept(error.localizedDescription))
+                    }
+                },
                 expire(session),
                 .send(.chat(.connect(session)))
             )
@@ -475,23 +555,44 @@ package struct AppFeature {
         state.sidebar = SidebarFeature.State()
         state.profile = ProfileFeature.State()
         state.openPage = nil
+        state.sessionNotKept = nil
         return .merge(
             .cancel(id: CancelID.expiry),
             .send(.chat(.disconnect)),
-            .run { _ in sessions.clear() }
+            clearSession()
         )
+    }
+
+    /// The kept session let go of: one that can't be is said, as it's signed in with next launch.
+    private func clearSession() -> Effect<Action> {
+        .run { send in
+            do {
+                try sessions.clear()
+            } catch {
+                log.error("The kept session wasn't let go of: \(error, privacy: .public)")
+                await send(.keptSessionNotRemoved(error.localizedDescription))
+            }
+        }
     }
 
     /// `address`'s server asked, once, whether it answers and is set up: asked again as something
     /// happens that may change it, never on a timer.
     private func check(_ address: ServerAddress) -> Effect<Action> {
         .run { send in
-            let connection: Connection =
-                switch try? await server.status(address).setup {
-                case .complete: .ready
-                case .pending: .setupPending
-                case nil: .unreachable
-                }
+            let connection: Connection
+            do {
+                connection =
+                    switch try await server.status(address).setup {
+                    case .complete: .ready
+                    case .pending: .setupPending
+                    }
+            } catch {
+                connection =
+                    switch Failure(error) {
+                    case .disconnected: .unreachable
+                    case .screen(let failure): .failed(failure)
+                    }
+            }
             await send(.checked(connection))
         }
         .cancellable(id: CancelID.checking, cancelInFlight: true)

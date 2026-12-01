@@ -28,7 +28,9 @@ struct SecretKeyTests {
     @Test func aKeyIsThirtyTwoBytes() throws {
         let bytes = SecretKey.newBytes()
         let key = try SecretKey(base64: bytes.base64EncodedString() + "\n")
-        #expect(try key.open(try SecretKey(bytes: bytes).seal("x", for: SecretPlace("t", "1")), for: SecretPlace("t", "1")) == "x")
+        #expect(
+            try key.open(try SecretKey(bytes: bytes).seal("x", for: SecretPlace("t", "1")), for: SecretPlace("t", "1"))
+                == "x")
         #expect(throws: SecretKeyError.notAKey) { try SecretKey(bytes: Data(count: 16)) }
         #expect(throws: SecretKeyError.notAKey) { try SecretKey(base64: "not base64") }
     }

@@ -20,7 +20,7 @@ package struct ProfileView: View {
             ProfileHeading(initial: store.initial, name: store.name)
             MemorySection(
                 shown: store.memoryShown, remembers: $store.remembers.sending(\.rememberingToggled),
-                canSwitch: store.canSwitchRemembering, problem: store.rememberingProblem, canForget: store.canForget
+                canSwitch: store.canSwitchRemembering, problem: store.problem, canForget: store.canForget
             ) { store.send(.forgetTapped) }
             Spacer(minLength: 0)
             Button("Sign Out") { store.send(.signOutTapped) }
@@ -63,7 +63,7 @@ private struct MemorySection: View {
     package let shown: ProfileFeature.MemoryShown
     @Binding package var remembers: Bool
     package let canSwitch: Bool
-    /// Why the switch didn't work, when it didn't.
+    /// Why the last change didn't work, when it didn't.
     package let problem: String?
     package let canForget: Bool
     package let forget: () -> Void
@@ -93,10 +93,12 @@ private struct MemorySection: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(lines) { (line: ProfileFeature.MemoryLine) in
-                            MemoryLineView(line: line)
+                            MemoryLineView(line: line).transition(.opacity)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    // What's remembered comes and goes as it changes.
+                    .animation(.smooth, value: lines.map(\.id))
                 }
                 .frame(maxHeight: 320)
             case .note(let note):

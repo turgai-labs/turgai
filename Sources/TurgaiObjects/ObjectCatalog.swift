@@ -2,7 +2,6 @@ import DiscoverableActors
 import Distributed
 import DistributedCluster
 import TurgaiCalls
-import TurgaiDomain
 import VirtualActors
 
 /// Which object something is, as the system knows it, and as models and people are shown it: the
@@ -63,6 +62,8 @@ public struct ObjectEntry: Codable, Sendable {
     public let actions: [String]
     /// What the object announces, such as `RefundRequested`.
     public let events: [String]
+    /// The protocols it says it conforms to, such as `Page`: what it is, known without asking it.
+    public let conforms: [String]
 
     public init(
         id: ObjectID,
@@ -70,7 +71,8 @@ public struct ObjectEntry: Codable, Sendable {
         type: String,
         description: String?,
         actions: [String],
-        events: [String] = []
+        events: [String],
+        conforms: [String]
     ) {
         self.id = id
         self.object = object
@@ -78,6 +80,7 @@ public struct ObjectEntry: Codable, Sendable {
         self.description = description
         self.actions = actions
         self.events = events
+        self.conforms = conforms
     }
 }
 

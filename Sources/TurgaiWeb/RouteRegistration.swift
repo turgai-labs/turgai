@@ -6,15 +6,11 @@ import Hummingbird
 import HummingbirdElementary
 import HummingbirdWebSocket
 import NIOCore
+import TurgaiAccounts
 import TurgaiAgents
-import TurgaiApplication
-import TurgaiDomain
-import TurgaiHail
-import TurgaiObjects
 import TurgaiPeople
 import TurgaiPersistence
 import TurgaiSpaces
-import TurgaiTelegram
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials
@@ -33,8 +29,6 @@ struct TurgaiRouteDependencies: Sendable {
     let userToolRegistry: UserToolRegistry
     /// The cluster Turgai runs on, which every actor the routes call is reached through.
     let system: ClusterSystem
-    /// Where the agents keep what they did, read for their past turns.
-    let journal: any EventStore
     /// Who's the same human as whom.
     let linking: PersonLinking
     let apiConfiguration: APIConfiguration
@@ -53,7 +47,6 @@ extension TurgaiMainWebApp {
                 directory: directory.appendingPathComponent("tools", isDirectory: true)
             ),
             system: system,
-            journal: journal,
             linking: linking,
             apiConfiguration: apiConfiguration
         )

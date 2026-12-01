@@ -4,7 +4,7 @@ import Foundation
 import Testing
 import TurgaiObjects
 
-@testable import TurgaiApplication
+@testable import TurgaiPeople
 @testable import TurgaiSpaces
 
 /// Methods of one name are overloads, as in Swift: each its own action, by its selector, and a

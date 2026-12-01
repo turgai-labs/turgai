@@ -84,12 +84,20 @@ extension PageStyleSpecTests {
             widget.widget(at: try #require(PiecePath("page/%23stack-2/Order")))
                 == .button(try Button("Order", "Order")))
         #expect(widget.widget(at: try #require(PiecePath("page/%23stack-2/%23text-2"))) != nil)
-        // Side by side too, it's the labels that are said to clash.
-        #expect(throws: LayoutProblem.sameLabel("Order")) {
+        // Side by side, two buttons saying the same are one id twice; in rows of their own, each
+        // is pressed as its own.
+        #expect(throws: LayoutProblem.widget(.sameID("Order"))) {
             try Widget(Layout(items: [.button(label: "Order"), .button(label: "Order")]))
         }
-        #expect(throws: LayoutProblem.sameLabel("Order")) {
-            try Widget(Layout(items: [.button(label: "Order"), .row(items: [.button(label: "Order ")])]))
-        }
+        let rows = Layout(items: [
+            .row(id: "milk", items: [.text(words: "Milk"), .button(id: "delete", label: "Delete")]),
+            .row(id: "eggs", items: [.text(words: "Eggs"), .button(id: "delete", label: "Delete")]),
+            .button(label: "Clear"),
+        ])
+        let delete = try rows.button(at: try #require(PiecePath("page/eggs/delete")))
+        #expect(delete?.place == [1, 1] && delete?.label == "Delete")
+        #expect(try rows.button(at: try #require(PiecePath("page/Clear")))?.place == [2])
+        #expect(try rows.button(at: try #require(PiecePath("page/milk/%23text-1"))) == nil)
+        #expect(try rows.button(at: try #require(PiecePath("page/milk"))) == nil)
     }
 }

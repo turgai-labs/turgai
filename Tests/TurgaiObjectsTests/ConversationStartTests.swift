@@ -1,10 +1,11 @@
 import AttributedCalls
+import Hail
 import Testing
+import TurgaiAgents
 import TurgaiCalls
 import TurgaiConversations
-import TurgaiDomain
 
-@testable import TurgaiApplication
+@testable import TurgaiPeople
 @testable import TurgaiSpaces
 
 #if canImport(FoundationEssentials)
@@ -33,7 +34,9 @@ struct ConversationStartTests {
             try await family.start(id, with: nil, by: .ann)
             #expect(
                 try await family.reading(id, by: .ann)
-                    == ConversationOutline(participants: [.bot(helper.id), .person(.ann)]))
+                    == ConversationOutline(participants: [
+                        .bot(TurgaiConversations.BotID(helper.id)), .person(Person(TurgaiPeople.UserID.ann)),
+                    ]))
             await #expect(throws: ConversationRefusal.alreadyStarted) {
                 try await family.start(id, with: helper.id, by: .ann)
             }
@@ -57,12 +60,16 @@ struct ConversationStartTests {
             let id = ConversationID(channel: ChannelID("turgai"), externalAddress: .init(UUID().uuidString))
             try await family.start(id, with: nil, by: .ann)
 
-            let conversation = try await Conversation.identified(by: id, in: spaceID, on: system)
+            let conversation = try await Conversation.identified(
+                by: id, reachedBy: try await spaceID.reference(on: system), on: system)
             await #expect(throws: CallOnBehalfOfNoOne.self) {
                 _ = try await conversation.currentRecord()
             }
             // Through its space, it's read as before.
-            #expect(try await family.reading(id, by: .ann).participants == [.bot(helper.id), .person(.ann)])
+            #expect(
+                try await family.reading(id, by: .ann).participants == [
+                    .bot(TurgaiConversations.BotID(helper.id)), .person(Person(TurgaiPeople.UserID.ann)),
+                ])
         }
     }
 
@@ -75,11 +82,16 @@ struct ConversationStartTests {
             let id = ConversationID(channel: ChannelID("turgai"), externalAddress: .init(UUID().uuidString))
             try await family.start(id, with: nil, by: .ann)
 
-            await #expect(throws: SpaceRefusal.notInIt) { try await family.add(.person(.cat), to: id, by: .ann) }
-            try await family.add(.person(.bob), to: id, by: .ann)
+            await #expect(throws: SpaceRefusal.notInIt) {
+                try await family.add(.person(Person(TurgaiPeople.UserID.cat)), to: id, by: .ann)
+            }
+            try await family.add(.person(Person(TurgaiPeople.UserID.bob)), to: id, by: .ann)
             #expect(
                 try await family.reading(id, by: .bob).participants
-                    == [.bot(helper.id), .person(.ann), .person(.bob)])
+                    == [
+                        .bot(TurgaiConversations.BotID(helper.id)), .person(Person(TurgaiPeople.UserID.ann)),
+                        .person(Person(TurgaiPeople.UserID.bob)),
+                    ])
             #expect(try await family.people(for: .bob) == [.ann: [.members, .guests], .bob: [.members]])
             await #expect(throws: SpaceRefusal.notInIt) { try await family.people(for: .cat) }
         }
@@ -92,14 +104,12 @@ struct ConversationStartTests {
                 by: try await madeSpace("Family", by: .ann, joinedBy: [.bob], bot: helper, on: system), on: system)
             let id = ConversationID(channel: ChannelID("turgai"), externalAddress: .init(UUID().uuidString))
             try await family.start(id, with: nil, by: .ann)
-            try await family.add(.person(.bob), to: id, by: .ann)
+            try await family.add(.person(Person(TurgaiPeople.UserID.bob)), to: id, by: .ann)
 
             // This node runs no agent: a turn would fail to start.
-            try await family.say(
-                InboundMessage(
-                    conversationID: id, participantID: ParticipantID(channel: id.channel, rawValue: UserID.ann.key),
-                    userID: .ann, text: "pasta tonight?", receivedAt: Date(), to: [.person(.bob)]),
-                turnID: TurnID())
+            try await User.identified(by: .ann, on: system).send(
+                .message(Said(text: "pasta tonight?", to: [.person(Person(TurgaiPeople.UserID.bob))])),
+                to: try await family.conversation(id, for: .ann))
             #expect(try await family.history(of: id, for: .bob).map(\.text) == ["pasta tonight?"])
             #expect(try await family.status(of: id, for: .bob) == .idle)
         }
@@ -113,12 +123,12 @@ struct ConversationStartTests {
             let family = try await Space.identified(
                 by: try await madeSpace("Family", by: .ann, bot: helper, on: system), on: system)
             let id = ConversationID(channel: ChannelID("telegram"), externalAddress: .init("42"))
-            try await family.followChat(id, by: .bob)
-            try await family.followChat(id, by: .bob)
+            _ = try await family.chat(id, writtenBy: .bob)
+            _ = try await family.chat(id, writtenBy: .bob)
             try await family.admitToChat(.cat, in: id)
 
             let start = try await family.reading(id, by: .bob)
-            #expect(start.bot == helper.id)
+            #expect(start.bot == TurgaiConversations.BotID(helper.id))
             #expect(try await family.reading(id, by: .cat) == start)
             #expect(try await family.listing(for: .ann)?.permissions == .all)
             #expect(try await family.listing(for: .bob)?.permissions == .members)

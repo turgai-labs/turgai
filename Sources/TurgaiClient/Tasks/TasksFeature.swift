@@ -1,9 +1,13 @@
 import ComposableArchitecture
 import Foundation
+import OSLog
 import TurgaiModels
 
 /// The shown space's tasks, under its conversations: what's due in it, followed as it changes while
 /// it's shown, and what each one's menu does to it.
+/// What the tasks list does that no one sees, as Console shows it.
+private let log = Logger(subsystem: "Turgai", category: "tasks")
+
 @Reducer
 package struct TasksFeature {
     package init() {}
@@ -169,7 +173,11 @@ package struct TasksFeature {
                 default: break
                 }
             }
-            try? await chat.perform(.leave(.tasks(space: space)))
+            do {
+                try await chat.perform(.leave(.tasks(space: space)))
+            } catch {
+                log.info("Tasks not left: \(error, privacy: .public)")
+            }
         }
     }
 }

@@ -1,5 +1,5 @@
 import Hail
-import TurgaiApplication
+import TurgaiSpaces
 
 public struct TurgaiAgentRuntimeSnapshot: Codable, Sendable, Equatable {
     public let profileID: String

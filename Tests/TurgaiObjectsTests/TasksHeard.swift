@@ -1,36 +1,45 @@
 import DistributedCluster
+import Testing
 import TurgaiCalls
-import TurgaiDomain
+import TurgaiPeople
+import TurgaiSpaces
+import TurgaiTimers
 
 @testable import TurgaiObjects
 
-/// What a listener following a space's tasks was told, in order.
+/// How often a person following a space's tasks was told they changed.
 actor TasksHeard {
-    private(set) var notices: [TasksNotice] = []
+    private(set) var count = 0
 
-    func add(_ notice: TasksNotice) {
-        notices.append(notice)
+    func add() {
+        count += 1
     }
 
-    /// The notices once `count` have come, or as they are after two seconds: they're pulled a
-    /// moment after they're told.
-    func notices(_ count: Int) async -> [TasksNotice] {
-        for _ in 0..<100 where notices.count < count { try? await Task.sleep(for: .milliseconds(20)) }
-        return notices
+    /// How often it was told, once it's `count` times, or after two seconds: it's told a moment after
+    /// the change.
+    func told(_ count: Int) async -> Int {
+        for _ in 0..<100 where self.count < count { try? await Task.sleep(for: .milliseconds(20)) }
+        return self.count
     }
 }
 
-/// `space`'s tasks on `node`, followed from now on as `scope`, one of its people's, with what's
-/// heard of them: until the returned task is cancelled.
+/// `space`'s tasks on `node`, followed from now on by the person whose `scope` it is, one of its
+/// people, as their app does: through their connection, which hears while it's held.
 func listening(to space: SpaceID, as scope: CallScope, on node: ClusterSystem) async throws
-    -> (Task<Void, Never>, TasksHeard)
+    -> (UserConnection, TasksHeard)
 {
     let heard = TasksHeard()
-    return try await CallChain.$current.withValue(.start(scope, in: nil)) {
-        let changes = try await SpaceTasks.identified(by: space, on: node).subscription()
-        let following = Task {
-            for await notice in changes { await heard.add(notice) }
-        }
-        return (following, heard)
+    let connection = UserConnection(actorSystem: node) { change in
+        if case .space(_, .tasks) = change { await heard.add() }
     }
+    let person = try UserID(try #require(scope.person))
+    _ = try await User.identified(by: person, on: node).follow(.space(space.address, .tasks), from: connection)
+    try await Space.identified(by: space, on: node).join(.tasks, by: person)
+    return (connection, heard)
+}
+
+/// `space`'s tasks kept now, as its list shows them.
+func keptTasks(in space: SpaceID, on node: ClusterSystem) async throws -> [KeptTask] {
+    let keeper = TimerKeeper(on: node)
+    return try await (keeper.schedules() + keeper.timers()).compactMap { KeptTask($0, in: space) }
 }

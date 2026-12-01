@@ -136,7 +136,7 @@ extension SidebarFeature {
                     guard state.canNext else { return .none }
                     state.bot = BotForm.State(
                         session: state.session, name: state.name.trimmingCharacters(in: .whitespacesAndNewlines))
-                    return .none
+                    return .send(.bot(.shown))
 
                 case .backTapped:
                     state.bot = nil
@@ -205,7 +205,7 @@ extension SidebarFeature {
 
         package enum Action {
             /// The dialog is shown: the invite is made.
-            case appeared
+            case shown
             case made(SpaceInviteOffer)
             case failed
             case copyTapped
@@ -217,7 +217,7 @@ extension SidebarFeature {
         package var body: some ReducerOf<Self> {
             Reduce { state, action in
                 switch action {
-                case .appeared:
+                case .shown:
                     return .run { [session = state.session, space = state.space.id] send in
                         do {
                             await send(.made(try await server.makeInvite(session, space)))
@@ -293,7 +293,8 @@ extension AlertState where Action == SidebarFeature.Destination.Alert {
 extension Binding where Value == Store<SidebarFeature.Destination.State, SidebarFeature.Destination.Action>? {
     /// The alert over the window, for a view to show. TCA's `@Reducer` leaves an alert's case path
     /// internal when its action is declared apart, so it's handed out here.
-    package var asking: Binding<Store<AlertState<SidebarFeature.Destination.Alert>, SidebarFeature.Destination.Alert>?> {
+    package var asking: Binding<Store<AlertState<SidebarFeature.Destination.Alert>, SidebarFeature.Destination.Alert>?>
+    {
         self.alert
     }
 }

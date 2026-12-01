@@ -70,4 +70,3 @@ package struct ConversationLine: View {
         .buttonStyle(.plain)
     }
 }
-

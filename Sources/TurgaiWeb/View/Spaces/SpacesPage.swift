@@ -1,5 +1,4 @@
 import Elementary
-import TurgaiDomain
 import TurgaiSpaces
 
 /// The spaces you're in, each to open, and making a new one: kept as they are, as you join one,

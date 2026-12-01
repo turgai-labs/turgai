@@ -10,14 +10,12 @@ let package = Package(
     ],
     products: [
         .library(name: "TurgaiModels", targets: ["TurgaiModels"]),
-        .library(name: "TurgaiDomain", targets: ["TurgaiDomain"]),
-        .library(name: "TurgaiHail", targets: ["TurgaiHail"]),
-        .library(name: "TurgaiApplication", targets: ["TurgaiApplication"]),
         .library(name: "TurgaiTelegram", targets: ["TurgaiTelegram"]),
         .executable(name: "Turgai", targets: ["Turgai"]),
         .executable(name: "TurgaiWasmRunner", targets: ["TurgaiWasmRunner"]),
         .executable(name: "TurgaiSite", targets: ["TurgaiSite"]),
         .library(name: "MacApp", targets: ["MacApp"]),
+        .library(name: "MacServer", targets: ["MacServer"]),
         .library(name: "PhoneApp", targets: ["PhoneApp"]),
     ],
     traits: [
@@ -123,11 +121,11 @@ let package = Package(
     ],
     targets: [
         .target(name: "TurgaiModels", dependencies: [.product(name: "Mosaic", package: "mosaic")]),
-        .target(name: "TurgaiDomain"),
+        .target(name: "TurgaiEssentials"),
         .target(
             name: "TurgaiCalls",
             dependencies: [
-                "TurgaiDomain",
+                "TurgaiEssentials",
                 .product(name: "AttributedCalls", package: "cluster-attributed-calls"),
                 .product(name: "DistributedCluster", package: "swift-distributed-actors"),
                 .product(name: "VirtualActors", package: "cluster-virtual-actors"),
@@ -138,6 +136,7 @@ let package = Package(
         .target(
             name: "TurgaiTimers",
             dependencies: [
+                "TurgaiCalls",
                 .product(name: "AttributedCalls", package: "cluster-attributed-calls"),
                 .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "DiscoverableActors", package: "discoverable-distributed-actors"),
@@ -150,7 +149,7 @@ let package = Package(
             name: "TurgaiPeople",
             dependencies: [
                 "TurgaiCalls",
-                "TurgaiDomain",
+                "TurgaiConversations",
                 "TurgaiMemory",
                 "TurgaiPersistence",
                 .product(name: "AnyLanguageModel", package: "AnyLanguageModel"),
@@ -164,6 +163,7 @@ let package = Package(
         .target(
             name: "TurgaiSpaces",
             dependencies: [
+                "TurgaiEssentials",
                 "TurgaiTimers",
                 .product(name: "AttributedCalls", package: "cluster-attributed-calls"),
                 .product(name: "RunningActors", package: "cluster-running-actors"),
@@ -171,45 +171,56 @@ let package = Package(
                 "TurgaiTelegram",
                 "TurgaiObjects",
                 "TurgaiConversations",
+                "TurgaiBots",
                 "TurgaiCalls",
-                "TurgaiDomain",
-                "TurgaiHail",
                 "TurgaiMemory",
                 "TurgaiPeople",
                 "TurgaiPersistence",
                 .product(name: "AnyLanguageModel", package: "AnyLanguageModel"),
                 .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
                 .product(name: "Hail", package: "hail"),
+                .product(name: "Logging", package: "swift-log"),
                 .product(name: "DurableWorkflows", package: "cluster-durable-workflows"),
                 .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "SQLiteNIO", package: "sqlite-nio"),
                 .product(name: "DistributedCluster", package: "swift-distributed-actors"),
                 .product(name: "EventSourcing", package: "cluster-event-sourcing"),
                 .product(name: "VirtualActors", package: "cluster-virtual-actors"),
+                .product(name: "AsyncHTTPClient", package: "async-http-client"),
+                .product(name: "DiscoverableActors", package: "discoverable-distributed-actors"),
+                .product(name: "Yams", package: "Yams"),
+                .product(name: "Hummingbird", package: "hummingbird"),
             ]
         ),
         .target(
             name: "TurgaiConversations",
             dependencies: [
+                "TurgaiEssentials",
                 "TurgaiCalls",
-                "TurgaiDomain",
-                "TurgaiHail",
-                "TurgaiMemory",
-                "TurgaiPeople",
+                .product(name: "DistributedCluster", package: "swift-distributed-actors"),
+                .product(name: "EventSourcing", package: "cluster-event-sourcing"),
+                .product(name: "VirtualActors", package: "cluster-virtual-actors"),
+            ]
+        ),
+        .target(
+            name: "TurgaiBots",
+            dependencies: [
+                "TurgaiEssentials",
+                "TurgaiCalls",
+                "TurgaiConversations",
+                .product(name: "AttributedCalls", package: "cluster-attributed-calls"),
+                .product(name: "RunningActors", package: "cluster-running-actors"),
                 .product(name: "AnyLanguageModel", package: "AnyLanguageModel"),
-                .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
                 .product(name: "Hail", package: "hail"),
                 .product(name: "DistributedCluster", package: "swift-distributed-actors"),
                 .product(name: "EventSourcing", package: "cluster-event-sourcing"),
                 .product(name: "VirtualActors", package: "cluster-virtual-actors"),
-                .product(name: "SQLiteNIO", package: "sqlite-nio"),
-                "TurgaiPersistence",
             ]
         ),
         .target(
             name: "TurgaiAgents",
             dependencies: [
-                "TurgaiDomain",
+                "TurgaiEssentials",
                 "TurgaiPersistence",
                 .product(name: "SQLiteNIO", package: "sqlite-nio"),
                 .product(name: "AnyLanguageModel", package: "AnyLanguageModel"),
@@ -226,21 +237,30 @@ let package = Package(
             ]
         ),
         .target(
+            // Accounts, their sessions, and signing in: who someone is to Turgai, before any space.
+            name: "TurgaiAccounts",
+            dependencies: [
+                "TurgaiPersistence",
+                .product(name: "Crypto", package: "swift-crypto"),
+                .product(name: "HummingbirdBcrypt", package: "hummingbird-auth"),
+                .product(name: "SQLiteNIO", package: "sqlite-nio"),
+            ]
+        ),
+        .target(
             name: "TurgaiWeb",
             dependencies: [
+                "TurgaiEssentials",
+                "TurgaiAccounts",
                 "TurgaiTimers",
                 .product(name: "DurableWorkflows", package: "cluster-durable-workflows"),
                 "TurgaiAgents",
                 "TurgaiCalls",
-                "TurgaiConversations",
                 "TurgaiSpaces",
                 "TurgaiPeople",
                 "TurgaiBrand",
-                "TurgaiApplication",
                 "TurgaiMemory",
                 "TurgaiModels",
                 "TurgaiObjects",
-                "TurgaiHail",
                 "TurgaiPersistence",
                 "TurgaiTelegram",
                 .product(name: "EventSourcing", package: "cluster-event-sourcing"),
@@ -270,11 +290,11 @@ let package = Package(
         .target(
             name: "TurgaiObjects",
             dependencies: [
+                "TurgaiEssentials",
                 "TurgaiTimers",
                 .product(name: "RunningActors", package: "cluster-running-actors"),
                 .product(name: "AttributedCalls", package: "cluster-attributed-calls"),
                 "TurgaiCalls",
-                "TurgaiDomain",
                 .product(name: "DiscoverableActors", package: "discoverable-distributed-actors"),
                 .product(name: "DistributedCluster", package: "swift-distributed-actors"),
                 .product(name: "EventSourcing", package: "cluster-event-sourcing"),
@@ -306,9 +326,8 @@ let package = Package(
                 "TurgaiAgents",
                 "TurgaiCalls",
                 "TurgaiConversations",
+                "TurgaiBots",
                 "TurgaiSpaces",
-                "TurgaiApplication",
-                "TurgaiHail",
                 "TurgaiPersistence",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
                 .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
@@ -321,58 +340,11 @@ let package = Package(
                 .product(name: "Mosaic", package: "mosaic"),
             ]
         ),
-        .target(
-            name: "TurgaiMemory",
-            dependencies: ["TurgaiDomain"]
-        ),
-        .target(
-            name: "TurgaiHail",
-            dependencies: [
-                "TurgaiCalls",
-                "TurgaiDomain",
-                .product(name: "Hail", package: "hail"),
-                .product(name: "VirtualActors", package: "cluster-virtual-actors"),
-                .product(name: "DistributedCluster", package: "swift-distributed-actors"),
-                .product(name: "AsyncHTTPClient", package: "async-http-client"),
-            ]
-        ),
-        .target(
-            name: "TurgaiApplication",
-            dependencies: [
-                .product(name: "RunningActors", package: "cluster-running-actors"),
-                .product(name: "SQLiteNIO", package: "sqlite-nio"),
-                "TurgaiAgents",
-                "TurgaiConversations",
-                "TurgaiCalls",
-                "TurgaiDomain",
-                "TurgaiMemory",
-                "TurgaiHail",
-                "TurgaiObjects",
-                "TurgaiPeople",
-                "TurgaiSpaces",
-                "TurgaiPersistence",
-                "TurgaiTelegram",
-                .product(name: "DiscoverableActors", package: "discoverable-distributed-actors"),
-                .product(name: "AsyncHTTPClient", package: "async-http-client"),
-                .product(name: "AnyLanguageModel", package: "AnyLanguageModel"),
-                .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
-                .product(name: "Hail", package: "hail"),
-                .product(name: "DistributedCluster", package: "swift-distributed-actors"),
-                .product(name: "EventSourcing", package: "cluster-event-sourcing"),
-                .product(name: "VirtualActors", package: "cluster-virtual-actors"),
-                .product(name: "DurableWorkflows", package: "cluster-durable-workflows"),
-                .product(name: "HummingbirdBcrypt", package: "hummingbird-auth"),
-                .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
-                .product(name: "Yams", package: "Yams"),
-                .product(name: "Hummingbird", package: "hummingbird"),
-                .product(name: "Crypto", package: "swift-crypto"),
-            ]
-        ),
+        .target(name: "TurgaiMemory"),
         .target(
             name: "TurgaiTelegram",
             dependencies: [
-                "TurgaiDomain",
-                .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
+                "TurgaiEssentials",
                 .product(name: "AsyncHTTPClient", package: "async-http-client"),
                 .product(name: "Logging", package: "swift-log"),
                 .product(name: "Hummingbird", package: "hummingbird"),
@@ -381,15 +353,16 @@ let package = Package(
         .target(
             name: "TurgaiServer",
             dependencies: [
+                "TurgaiEssentials",
+                "TurgaiAccounts",
                 "TurgaiTimers",
                 .product(name: "RunningActors", package: "cluster-running-actors"),
                 "TurgaiAgents",
                 "TurgaiCalls",
                 "TurgaiConversations",
+                "TurgaiBots",
                 "TurgaiPeople",
                 "TurgaiSpaces",
-                "TurgaiApplication",
-                "TurgaiHail",
                 "TurgaiTelegram",
                 "TurgaiWeb",
                 "TurgaiObjects",
@@ -436,23 +409,25 @@ let package = Package(
             ]
         ),
         .target(
+            // The Mac app's client: its windows, which ask Turgai on this Mac what to show.
             name: "MacApp",
             dependencies: [
                 "TurgaiClient",
-                "TurgaiApplication",
                 "TurgaiModels",
-                "TurgaiObjects",
+                .product(name: "ComposableArchitecture", package: "swift-composable-architecture"),
+                .product(name: "Mosaic", package: "mosaic"),
+                .product(name: "MosaicSwiftUI", package: "mosaic"),
+            ]
+        ),
+        .target(
+            // Turgai on a Mac, inside the Mac app: the whole server, and its key in the Keychain.
+            name: "MacServer",
+            dependencies: [
                 "TurgaiPersistence",
                 "TurgaiServer",
                 "TurgaiWeb",
-                .product(name: "HailAgentRuntime", package: "hail"),
-                .product(name: "VirtualActors", package: "cluster-virtual-actors"),
-                .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
                 .product(name: "Logging", package: "swift-log"),
-                .product(name: "ComposableArchitecture", package: "swift-composable-architecture"),
-                .product(name: "DistributedCluster", package: "swift-distributed-actors"),
-                .product(name: "Mosaic", package: "mosaic"),
-                .product(name: "MosaicSwiftUI", package: "mosaic"),
+                .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
             ]
         ),
         .target(
@@ -473,8 +448,15 @@ let package = Package(
             ]
         ),
         .testTarget(
-            name: "TurgaiDomainTests",
-            dependencies: ["TurgaiDomain"]
+            name: "TurgaiConversationsTests",
+            dependencies: ["TurgaiCalls", "TurgaiConversations"]
+        ),
+        .testTarget(
+            name: "TurgaiBotsTests",
+            dependencies: [
+                "TurgaiCalls", "TurgaiConversations", "TurgaiBots", .product(name: "Hail", package: "hail"),
+                .product(name: "AnyLanguageModel", package: "AnyLanguageModel"),
+            ]
         ),
         .testTarget(
             name: "TurgaiModelsTests",
@@ -482,30 +464,46 @@ let package = Package(
         ),
         .testTarget(
             name: "TurgaiMemoryTests",
-            dependencies: ["TurgaiDomain", "TurgaiMemory"]
+            dependencies: ["TurgaiMemory"]
         ),
         .testTarget(
-            name: "TurgaiHailTests",
-            dependencies: ["TurgaiDomain", "TurgaiHail", "TurgaiApplication", "TurgaiSpaces", "TurgaiTelegram"]
+            name: "TurgaiAgentsTests",
+            dependencies: ["TurgaiAgents", .product(name: "Hail", package: "hail")]
         ),
         .testTarget(
-            name: "TurgaiApplicationTests",
+            name: "TurgaiPeopleTests",
             dependencies: [
-                "TurgaiAgents", "TurgaiCalls", "TurgaiConversations", "TurgaiDomain", "TurgaiHail", "TurgaiApplication",
-                "TurgaiPeople", "TurgaiPersistence", "TurgaiSpaces", "TurgaiWeb",
+                "TurgaiMemory", "TurgaiPeople",
+                .product(name: "AnyLanguageModel", package: "AnyLanguageModel"),
             ]
+        ),
+        .testTarget(
+            name: "TurgaiSpacesTests",
+            dependencies: [
+                "TurgaiCalls", "TurgaiConversations", "TurgaiMemory", "TurgaiObjects", "TurgaiPeople",
+                "TurgaiSpaces", "TurgaiTelegram",
+            ]
+        ),
+        .testTarget(
+            name: "TurgaiWebTests",
+            dependencies: ["TurgaiAgents", "TurgaiPeople", "TurgaiSpaces", "TurgaiWeb"]
+        ),
+        .testTarget(
+            name: "TurgaiAccountsTests",
+            dependencies: ["TurgaiAccounts"]
         ),
         .testTarget(
             name: "TurgaiObjectsTests",
             dependencies: [
                 "TurgaiTimers",
                 "TurgaiCalls",
+                "TurgaiAgents",
+                "TurgaiBots",
                 .product(name: "AttributedCalls", package: "cluster-attributed-calls"),
                 "TurgaiSpaces",
                 "TurgaiObjects",
                 .product(name: "Doppel", package: "doppel"),
                 .product(name: "Mosaic", package: "mosaic"),
-                "TurgaiApplication",
                 .product(name: "EventSourcing", package: "cluster-event-sourcing"),
                 .product(name: "VirtualActors", package: "cluster-virtual-actors"),
                 .product(name: "DiscoverableActors", package: "discoverable-distributed-actors"),
@@ -542,16 +540,16 @@ let package = Package(
         ),
         .testTarget(
             name: "TurgaiTelegramTests",
-            dependencies: ["TurgaiDomain", "TurgaiTelegram"]
+            dependencies: ["TurgaiConversations", "TurgaiSpaces", "TurgaiTelegram"]
         ),
         .testTarget(
             name: "TurgaiDeliveryTests",
-            dependencies: ["TurgaiApplication"]
+            dependencies: ["TurgaiConversations", "TurgaiSpaces", "TurgaiTelegram"]
         ),
         .target(
             name: "TurgaiPersistence",
             dependencies: [
-                "TurgaiDomain",
+                "TurgaiEssentials",
                 .product(name: "EventSourcing", package: "cluster-event-sourcing"),
                 .product(name: "PostgresEventStore", package: "postgres-event-store"),
                 .product(name: "PostgresNIO", package: "postgres-nio"),
@@ -564,7 +562,6 @@ let package = Package(
         .testTarget(
             name: "TurgaiPersistenceTests",
             dependencies: [
-                "TurgaiDomain",
                 "TurgaiPersistence",
                 .product(name: "EventSourcing", package: "cluster-event-sourcing"),
             ]

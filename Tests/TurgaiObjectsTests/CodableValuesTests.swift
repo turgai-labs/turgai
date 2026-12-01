@@ -139,7 +139,9 @@ struct CodableValuesTests {
         let refusals = await ScriptInstance.problems(in: try Script(code: code, type: "Desk", uses: uses)).map(
             \.message)
         #expect(
-            refusals == ["stored property 'shown' of type '[Website]' holds 'Website', an object whose id doesn't last"],
+            refusals == [
+                "stored property 'shown' of type '[Website]' holds 'Website', an object whose id doesn't last"
+            ],
             "\(refusals)")
     }
 

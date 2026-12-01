@@ -3,7 +3,7 @@ import DistributedCluster
 import Foundation
 import Testing
 import TurgaiCalls
-import TurgaiDomain
+import TurgaiPeople
 import TurgaiSpaces
 
 @testable import TurgaiObjects
@@ -30,7 +30,7 @@ struct AccessCheckTests {
     func anObjectIsItsMakersUntilShared() async throws {
         let store = MemoryEventStore()
         try await withClusterSystem("objects", store: store, hostsVirtualActors: true, people: [ann, bob]) { node in
-            let objects = try await DynamicObjects.of(family, on: node)
+            let objects = try await DynamicObjects.of(family.address, on: node)
             let id = try await self.as(ann) {
                 try await objects.create(name: "Counter", spec: .new(try Script(code: counter, type: "Counter")))
             }
@@ -45,7 +45,7 @@ struct AccessCheckTests {
             #expect(try await listed(objects, to: bob).isEmpty)
 
             // Shared with the family to read: Bob uses it and sees it, and still can't change it.
-            try await self.as(ann) { try await object.share(with: .group(family, .members), .read) }
+            try await self.as(ann) { try await object.share(with: .group(family.address, .members), .read) }
             #expect(try await self.as(bob) { try await object.respond("add", arguments: [:]).reply } == .integer(2))
             #expect(try await listed(objects, to: bob) == ["counter"])
             await #expect(throws: NotAllowed(.write)) {
@@ -63,7 +63,7 @@ struct AccessCheckTests {
     func aRemovedObjectsNameCanBeMadeAgain() async throws {
         let store = MemoryEventStore()
         try await withClusterSystem("objects", store: store, hostsVirtualActors: true, people: [ann, bob]) { node in
-            let objects = try await DynamicObjects.of(family, on: node)
+            let objects = try await DynamicObjects.of(family.address, on: node)
             let id = try await self.as(ann) {
                 try await objects.create(name: "Counter", spec: .new(try Script(code: counter, type: "Counter")))
             }
@@ -107,7 +107,7 @@ struct AccessCheckTests {
             }
             """
         try await withClusterSystem("objects", store: store, hostsVirtualActors: true, people: [ann, bob]) { node in
-            let objects = try await DynamicObjects.of(family, on: node)
+            let objects = try await DynamicObjects.of(family.address, on: node)
             let weatherID = try await self.as(ann) {
                 try await objects.create(
                     name: "Weather",
@@ -156,7 +156,7 @@ struct AccessCheckTests {
     func aCallOnBehalfOfNoOneIsRefused() async throws {
         let store = MemoryEventStore()
         try await withClusterSystem("objects", store: store, hostsVirtualActors: true, people: [ann, bob]) { node in
-            let objects = try await DynamicObjects.of(family, on: node)
+            let objects = try await DynamicObjects.of(family.address, on: node)
             let id = try await self.as(ann) {
                 try await objects.create(name: "Counter", spec: .new(try Script(code: counter, type: "Counter")))
             }
@@ -175,7 +175,7 @@ struct AccessCheckTests {
     func anothersObjectIsNotInTheWay() async throws {
         let store = MemoryEventStore()
         try await withClusterSystem("objects", store: store, hostsVirtualActors: true, people: [ann, bob]) { node in
-            let objects = try await DynamicObjects.of(family, on: node)
+            let objects = try await DynamicObjects.of(family.address, on: node)
             let annID = try await self.as(ann) {
                 try await objects.create(name: "Tally", spec: .new(try Script(code: counter, type: "Counter")))
             }

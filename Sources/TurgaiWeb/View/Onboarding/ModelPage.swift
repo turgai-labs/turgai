@@ -4,10 +4,10 @@ import Hail
 import Hummingbird
 import HummingbirdElementary
 import NIOCore
-import TurgaiApplication
-import TurgaiHail
+import TurgaiAgents
+import TurgaiPeople
 import TurgaiPersistence
-import TurgaiTelegram
+import TurgaiSpaces
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials
@@ -77,7 +77,8 @@ struct ModelPage: HTMLDocument, Sendable {
             // The provider, how it's reached, then its model, and how much it's given.
             ProviderPicker(provider: draft.provider, profileID: profileID, asking: .setup)
             ProviderConfigurationFields(
-                provider: draft.provider, settings: draft.settings, profileID: profileID, asking: .setup, part: .reaching)
+                provider: draft.provider, settings: draft.settings, profileID: profileID, asking: .setup,
+                part: .reaching)
             ModelPicker(modelID: draft.modelID, profileID: profileID, asking: .setup)
             ProviderConfigurationFields(
                 provider: draft.provider, settings: draft.settings, profileID: profileID, asking: .setup, part: .tuning)

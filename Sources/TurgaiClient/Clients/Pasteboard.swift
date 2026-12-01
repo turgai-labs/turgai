@@ -1,9 +1,10 @@
+import ComposableArchitecture
+
 #if os(macOS)
     import AppKit
 #else
     import UIKit
 #endif
-import ComposableArchitecture
 
 /// The general pasteboard, for copying text.
 @DependencyClient

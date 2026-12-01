@@ -62,6 +62,12 @@ package struct ServerRefusal: Error, Equatable {
     package let error: ChatError
 }
 
+/// An answer from the server the app can't read: a status it didn't expect, with no reason it can
+/// read.
+package enum ServerAnswer: Error, Equatable {
+    case unreadable(status: Int?)
+}
+
 package enum AccountError: Error, Equatable {
     /// The server answered with its form again instead of a session.
     case rejected
@@ -182,9 +188,9 @@ private func request(
     }
     let (data, response) = try await URLSession.shared.data(for: request)
     guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-        // A refusal the API explains says why.
+        // A refusal the API explains says why; any other answer is one the app can't read.
         if let refused = try? JSONDecoder().decode(ChatError.self, from: data) { throw ServerRefusal(error: refused) }
-        throw URLError(.badServerResponse)
+        throw ServerAnswer.unreadable(status: (response as? HTTPURLResponse)?.statusCode)
     }
     return data
 }

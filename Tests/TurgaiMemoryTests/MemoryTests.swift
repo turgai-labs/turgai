@@ -1,5 +1,4 @@
 import Testing
-import TurgaiDomain
 import TurgaiMemory
 
 #if canImport(FoundationEssentials)
@@ -12,9 +11,8 @@ struct MemoryTests {
     private let sourceID = MemorySourceID(rawValue: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!)
     private let observationID = ObservationID(rawValue: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!)
     private let factID = MemoryFactID(rawValue: UUID(uuidString: "00000000-0000-0000-0000-000000000003")!)
-    private let check = ConversationID(stableKey: "turgai:check")!
-    private let skylark = ConversationID(stableKey: "turgai:skylark")!
-    private let turgai = BotID()
+    private let check = MemoryConversation(rawValue: "turgai:check")
+    private let skylark = MemoryConversation(rawValue: "turgai:skylark")
 
     /// A fact learned on `day`, days since 1970.
     private func fact(
@@ -38,11 +36,12 @@ struct MemoryTests {
 
     /// An exchange they had in `conversation`, on day 2, or at `seconds` since 1970.
     private func message(
-        _ text: String, response: String? = nil, in conversation: ConversationID? = nil, at seconds: Int = 2 * 86_400,
+        _ text: String, response: String? = nil, in conversation: MemoryConversation? = nil,
+        at seconds: Int = 2 * 86_400,
         id: ObservationID = ObservationID(), sourceID: MemorySourceID = MemorySourceID()
     ) -> MemoryObservation {
         MemoryObservation(
-            id: id, sourceID: sourceID, conversation: conversation ?? check, heardBy: turgai, text: text,
+            id: id, sourceID: sourceID, conversation: conversation ?? check, text: text,
             response: response, observedAt: Date(timeIntervalSince1970: TimeInterval(seconds)))
     }
 

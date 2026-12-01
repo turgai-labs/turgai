@@ -1,5 +1,4 @@
 import Foundation
-import TurgaiDomain
 
 struct AccountInfo: Identifiable, Sendable, Equatable {
     let id: UUID

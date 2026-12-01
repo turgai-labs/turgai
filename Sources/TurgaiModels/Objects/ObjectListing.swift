@@ -15,10 +15,12 @@ public struct ObjectListing: Codable, Hashable, Sendable {
     /// Its identity, when it's an object made here, which whoever may change it can share: none for
     /// one Turgai offers.
     public let made: MadeObjectID?
+    /// Whether it can be reached now: not while the node it was on is gone, until it starts again.
+    public let available: Bool
 
     public init(
         id: String, title: String, summary: String?, actions: [String], events: [String], node: String,
-        made: MadeObjectID?
+        made: MadeObjectID?, available: Bool = true
     ) {
         self.id = id
         self.title = title
@@ -27,6 +29,7 @@ public struct ObjectListing: Codable, Hashable, Sendable {
         self.events = events
         self.node = node
         self.made = made
+        self.available = available
     }
 }
 

@@ -3,7 +3,6 @@ import DiscoverableActors
 import Distributed
 import DistributedCluster
 import TurgaiCalls
-import TurgaiDomain
 import VirtualActors
 
 /// An object that says who may read it and who may write it. An object that doesn't is refused
@@ -22,7 +21,7 @@ struct Reached {
     let caller: CallActor?
 
     var scope: CallScope { chain.scope }
-    var place: ConversationID? { chain.place }
+    var place: ConversationAddress? { chain.place }
 
     /// The call the current task is handling: refused when nothing says whom it's for.
     static func current(at actor: CallActor) throws -> Reached {
@@ -38,26 +37,34 @@ extension Access {
     }
 }
 
+/// What's decided for a call: allowed, or refused, with the request that waits for whoever decides
+/// when one does.
+public enum CallDecision: Hashable, Sendable {
+    case allowed
+    case refused(pending: PendingRequest?)
+}
+
 /// What a node's objects ask whoever decides for their spaces. Whoever builds the node says how:
 /// an app with no one else deciding for it decides from what the call carries, ``default``; one
 /// where a space decides asks it, as things are when it's asked.
 public struct ObjectCallDecisions: Sendable {
     /// Whether work with `chain`, calling through `caller`, may go as far as a level with
-    /// `object`, whose access says who may use it.
+    /// `object`, whose access says who may use it: refused, with what it waits on when asked.
     public let decide:
         @Sendable (
             _ access: Access, _ level: AccessLevel, _ object: ObjectID, _ chain: CallChain, _ caller: CallActor?,
             _ system: ClusterSystem
-        ) async throws -> Bool
+        ) async throws -> CallDecision
     /// What work that starts for an asker, in a space, may do: asked when work reaches one of the
     /// space's actors with who asked and nothing about what they may.
-    public let opening: @Sendable (_ asker: Party, _ space: SpaceID, _ system: ClusterSystem) async throws -> CallScope
+    public let opening:
+        @Sendable (_ asker: Party, _ space: SpaceAddress, _ system: ClusterSystem) async throws -> CallScope
 
     public init(
         decide:
             @escaping @Sendable (Access, AccessLevel, ObjectID, CallChain, CallActor?, ClusterSystem) async throws
-            -> Bool,
-        opening: @escaping @Sendable (Party, SpaceID, ClusterSystem) async throws -> CallScope
+            -> CallDecision,
+        opening: @escaping @Sendable (Party, SpaceAddress, ClusterSystem) async throws -> CallScope
     ) {
         self.decide = decide
         self.opening = opening
@@ -66,8 +73,38 @@ public struct ObjectCallDecisions: Sendable {
     /// From what the call carries, as it was said when its work started; and work with nothing
     /// said may nothing but what's shared with whoever asked.
     public static let `default` = ObjectCallDecisions(
-        decide: { access, level, _, chain, caller, _ in access.allows(chain.scope, calledBy: caller, level) },
-        opening: { asker, space, _ in CallScope(asker, in: space, may: .none, groups: [], allowed: []) })
+        decide: { access, level, _, chain, caller, _ in
+            access.allows(chain.scope, calledBy: caller, level) ? .allowed : .refused(pending: nil)
+        },
+        opening: { asker, space, _ in CallScope(asker, in: space, may: .none, groups: [], granted: [], allowedOnce: [])
+        })
+}
+
+/// A space, as its objects know it: what they tell that something of theirs changed. Each reaches
+/// it by the reference it's started with, wherever and whenever it runs.
+@Resolvable
+public protocol SpaceReference: DistributedActor where ActorSystem == ClusterSystem {
+    /// `topic` of the space changed: it tells those of its people who follow it.
+    distributed func changed(_ topic: SpaceTopic) async throws
+
+    /// The object `identity`, one of its own, started on `node`: where it's reached while that node is
+    /// up.
+    distributed func joined(_ identity: ObjectIdentity, on node: Cluster.Node) async throws
+
+    /// Who may use the object `identity` is now `access`: whoever waited to use it and may now is
+    /// told so, and what they asked is closed.
+    distributed func accessChanged(of identity: ObjectIdentity, to access: Access) async throws
+
+    /// The object `identity` was removed: whatever waited to use it waits no more.
+    distributed func removed(_ identity: ObjectIdentity) async throws
+
+    /// The object asking no longer needs to use the object `identity`, as its own work says: what
+    /// it asked is withdrawn.
+    distributed func withdrawn(using identity: ObjectIdentity) async throws
+
+    /// Whether `request` still waits for whoever decides: a call that waits on it asks, once it
+    /// waits, so an answer given before then isn't missed.
+    distributed func isWaiting(_ request: AccessRequestID) async throws -> Bool
 }
 
 /// Holds what a node's objects ask whoever decides for their spaces, where they reach it.
@@ -101,9 +138,11 @@ extension AccessControlled {
         let object = id.virtualActorID.map(ObjectID.virtual) ?? .actor(id, type: nil)
         let call = try Reached.current(at: object.callActor)
         if let own = id.virtualActorID, call.scope.asker.actorID == own { return }
+        // Refused while whoever decides is asked, it says what waits for them: the caller waits.
         let access = try await access(for: call.chain)
-        guard try await decisions.decide(access, .read, object, call.chain, call.caller, actorSystem) else {
-            throw NotAllowed(.read)
+        switch try await decisions.decide(access, .read, object, call.chain, call.caller, actorSystem) {
+        case .allowed: return
+        case .refused(let pending): throw NotAllowed(.read, pending: pending)
         }
     }
 }
@@ -125,7 +164,7 @@ extension ClusterSystemSettings {
         attributeCalls()
         plugins.install(plugin: ObjectAccess(decisions))
         let outside: OutsideCalls = { asked, actor, run in
-            guard let space = asked.owner.space, let system = actor.actorSystem as? ClusterSystem else {
+            guard let space = SpaceAddress(asked.owner), let system = actor.actorSystem as? ClusterSystem else {
                 throw OutsideCaller(owner: asked.owner, caller: asked.caller)
             }
             if let chain = CallChain.current {
@@ -146,7 +185,7 @@ extension ClusterSystemSettings {
                 // Work that came back to it with who asked and nothing about what they may: its
                 // space says, now.
                 if CallChain.current == nil, let asker = Call.askedBy,
-                    let space = object.id.virtualActorID?.owner?.space
+                    let owner = object.id.virtualActorID?.owner, let space = SpaceAddress(owner)
                 {
                     let scope = try await decisions.opening(try Party(asker), space, object.actorSystem)
                     return try await CallChain.$current.withValue(.start(scope, in: nil)) {

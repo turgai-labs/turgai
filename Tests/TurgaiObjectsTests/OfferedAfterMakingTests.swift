@@ -4,10 +4,9 @@ import DistributedCluster
 import Foundation
 import Hail
 import Testing
-import TurgaiDomain
 
-@testable import TurgaiApplication
 @testable import TurgaiObjects
+@testable import TurgaiPeople
 @testable import TurgaiSpaces
 
 /// Making an object offers the root's tools again, with it among the objects they choose from, in
@@ -22,7 +21,7 @@ struct OfferedAfterMakingTests {
             _ = try await objects.create(
                 name: "Tea", spec: .new(try Script(code: "actor Tea {\n    var cups = 0\n}", type: "Tea")))
             let session = ObjectSession(
-                in: AsAPerson.person.space,
+                in: try SpaceID(AsAPerson.person.space),
                 objects: try await DynamicObjects.of(AsAPerson.person.space, on: node), actorSystem: node)
             let offered = try await ObjectTools(session: session).offered()
             #expect(try Self.choices(of: "edit_object", in: offered) == ["tea"])
@@ -49,7 +48,7 @@ struct OfferedAfterMakingTests {
             _ = try await objects.create(
                 name: "Tea", spec: .new(try Script(code: "actor Tea {\n    var cups = 0\n}", type: "Tea")))
             let session = ObjectSession(
-                in: AsAPerson.person.space,
+                in: try SpaceID(AsAPerson.person.space),
                 objects: try await DynamicObjects.of(AsAPerson.person.space, on: node), actorSystem: node)
             _ = try await withEffect(
                 MakeObjectEffect(session: session, objectName: "Coffee", task: "Counts cups of coffee."),

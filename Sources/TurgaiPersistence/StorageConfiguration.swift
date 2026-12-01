@@ -2,7 +2,7 @@ import EventSourcing
 import NIOSSL
 import PostgresEventStore
 import PostgresNIO
-import TurgaiDomain
+import TurgaiEssentials
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials
@@ -139,9 +139,11 @@ public struct PostgresStorageConfiguration: Codable, Equatable, Sendable {
         let file =
             environment["PGPASSFILE"].map { URL(fileURLWithPath: $0) }
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".pgpass")
-        guard let lines = try? String(contentsOf: file, encoding: .utf8) else {
+        // No file is no password; one that's there and doesn't read is a problem of its own.
+        guard FileManager.default.fileExists(atPath: file.path) else {
             throw TurgaiStorageConfigurationError.noPostgresPassword
         }
+        let lines = try String(contentsOf: file, encoding: .utf8)
         let permissions = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
         guard let permissions, permissions & 0o077 == 0 else {
             throw TurgaiStorageConfigurationError.postgresPasswordFileNotPrivate

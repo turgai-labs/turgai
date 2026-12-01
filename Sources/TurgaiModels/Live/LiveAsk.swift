@@ -35,6 +35,9 @@ public enum LiveTopic: Hashable, Sendable {
     case pages(space: SpaceID)
     /// One of the space's pages: what it shows as it's joined, then again each time that changes.
     case page(space: SpaceID, page: MadeObjectID)
+    /// What waits for an answer in the space with this id that the person may give: what it is as
+    /// it's joined, then again each time something is asked or answered.
+    case requests(space: SpaceID)
 
     /// What it is, as the socket names it.
     enum Name: String, Codable {
@@ -45,6 +48,7 @@ public enum LiveTopic: Hashable, Sendable {
         case objects
         case pages
         case page
+        case requests
     }
 
     var name: Name {
@@ -56,6 +60,7 @@ public enum LiveTopic: Hashable, Sendable {
         case .objects: .objects
         case .pages: .pages
         case .page: .page
+        case .requests: .requests
         }
     }
 }
@@ -93,6 +98,8 @@ public enum LiveAsk: Equatable, Sendable {
     /// The button at `path` of the page pressed, on the layout it showed as `version`: not taken
     /// once that layout is replaced.
     case pressPage(space: SpaceID, page: MadeObjectID, path: PiecePath, version: Int)
+    /// The request with this id, waiting in the space, answered by one of those who may answer it.
+    case answerRequest(space: SpaceID, id: UUID, answer: AccessAnswer)
 }
 
 /// The answer to a push.
@@ -136,6 +143,7 @@ extension LiveAsk {
         case changeSchedule = "schedule.change"
         case cancelReminder = "reminder.cancel"
         case pressPage = "page.press"
+        case answerRequest = "request.answer"
     }
 
     var name: Name {
@@ -153,6 +161,7 @@ extension LiveAsk {
         case .changeSchedule: .changeSchedule
         case .cancelReminder: .cancelReminder
         case .pressPage: .pressPage
+        case .answerRequest: .answerRequest
         }
     }
 }

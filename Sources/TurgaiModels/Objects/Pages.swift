@@ -10,12 +10,17 @@ public struct PageListing: Codable, Equatable, Sendable, Identifiable {
     public let summary: String?
     /// Its preview, when it gives one: what shows before it's opened.
     public let preview: PagePreview?
+    /// Whether it can be reached now: not while the node it was on is gone, until it starts again.
+    public let available: Bool
 
-    public init(id: MadeObjectID, title: String, summary: String?, preview: PagePreview? = nil) {
+    public init(
+        id: MadeObjectID, title: String, summary: String?, preview: PagePreview? = nil, available: Bool = true
+    ) {
         self.id = id
         self.title = title
         self.summary = summary
         self.preview = preview
+        self.available = available
     }
 }
 

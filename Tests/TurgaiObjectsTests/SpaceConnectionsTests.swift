@@ -1,9 +1,8 @@
 import DistributedCluster
 import RunningActors
 import Testing
-import TurgaiApplication
 import TurgaiCalls
-import TurgaiDomain
+import TurgaiPeople
 import TurgaiSpaces
 
 #if canImport(FoundationEssentials)
@@ -86,39 +85,41 @@ struct SpaceConnectionsTests {
         }
     }
 
-    /// A connection that was running runs again after a restart with nothing keeping it: the space
-    /// directory, as it starts, starts each space it knows, and a space, as it starts, tells its
-    /// connections' runs how to run.
+    /// A connection that was running runs again after a restart, with no one calling its space:
+    /// the node brings its run back, and the run asks its space how to run, which wakes the space.
     @Test(.timeLimit(.minutes(1)))
     func aSpacesConnectionsRunAgainAfterARestart() async throws {
         let store = MemoryEventStore()
-        // The directory as it's kept: the same across the restart, as a database is.
-        let directory = SpaceDirectoryStorage.test
+        let running: @Sendable (inout ClusterSystemSettings) -> Void = {
+            $0.plugins.install(plugin: RunningActors(recovering: [ConnectionRun.recovery]))
+        }
         var enabled = telegram
         enabled.enabled = true
         let refused = ConnectionStatus(running: true, stopped: ConnectionStopped("This node runs no connections."))
 
         let family = try await withClusterSystem(
-            "connections-before", store: store, hostsVirtualActors: true, people: []
+            "connections-before", store: store, hostsVirtualActors: true, people: [],
+            installing: running
         ) { system in
-            _ = try await system.singleton.host(SpaceDirectory.self, name: SpaceDirectory.singletonName) {
-                SpaceDirectory(actorSystem: $0, storage: directory, journal: store, refreshInterval: .milliseconds(10))
-            }
             let family = try await madeSpace("Family", by: .ann, on: system)
             let space = try await Space.identified(by: family, on: system)
             try await space.addConnection(enabled, by: .ann)
-            // The directory has read that the space is there.
-            try await eventually { try await directory.all() == [family] }
+            // It runs, and the node has it among what it keeps running.
+            let ann = try await space.scope(of: .ann)
+            let run = try await ConnectionRun.of(enabled.id, in: family, on: system)
+            try await eventually {
+                try await CallChain.$current.withValue(.start(ann, in: nil)) { try await run.status } == refused
+            }
+            try await Task.sleep(for: .seconds(1))
             return family
         }
 
-        // Another node, from the same journal and directory: no one calls the space or its run.
+        // Another node, from the same journal: no one calls the space or its run.
         try await withClusterSystem(
-            "connections-after", store: store, hostsVirtualActors: true, people: []
+            "connections-after", store: store, hostsVirtualActors: true, people: [],
+            installing: running
         ) { system in
-            _ = try await system.singleton.host(SpaceDirectory.self, name: SpaceDirectory.singletonName) {
-                SpaceDirectory(actorSystem: $0, storage: directory, journal: store, refreshInterval: .milliseconds(10))
-            }
+            await system.runningActors.recover()
             try await Task.sleep(for: .seconds(2))
             // Only now is it read, as Ann: it's running already.
             let ann = try await Space.identified(by: family, on: system).scope(of: .ann)

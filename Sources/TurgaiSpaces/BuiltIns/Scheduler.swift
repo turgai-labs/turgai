@@ -2,7 +2,8 @@ import DiscoverableActors
 import DistributedCluster
 import DurableWorkflows
 import TurgaiCalls
-import TurgaiDomain
+import TurgaiConversations
+import TurgaiEssentials
 import TurgaiObjects
 import TurgaiTimers
 import VirtualActors
@@ -68,8 +69,8 @@ public enum DueInChatError: Error, Codable, Sendable, Equatable, CustomStringCon
 
     /// The call's chain, and the chat it happens in.
     static func chat() throws -> (CallChain, ConversationID) {
-        guard let chain = CallChain.current, let chat = chain.place else { throw DueInChatError.inNoChat }
-        return (chain, chat)
+        guard let chain = CallChain.current, let place = chain.place else { throw DueInChatError.inNoChat }
+        return (chain, try ConversationID(place))
     }
 
     /// Refuses `then` when it asks the chat's bot something and no person asked: what's asked is
@@ -98,12 +99,23 @@ public distributed actor Scheduler {
 
     /// The id of `space`'s scheduler.
     static func virtualID(of space: SpaceID) -> VirtualActorID {
-        .owned(by: space, "builtin", "scheduler")
+        .owned(by: space.address, "builtin", "scheduler")
     }
 
     public init(actorSystem: ActorSystem, dependency space: SpaceID) async throws {
         self.actorSystem = actorSystem
         self.space = space
+    }
+
+    /// Its space told one of its tasks was kept, changed or ended: it tells those of its people who
+    /// follow them.
+    private func tellTasksChanged() async {
+        do {
+            try await Space.identified(by: space, on: actorSystem).changed(.tasks)
+        } catch {
+            actorSystem.log.warning(
+                "Its space wasn't told its tasks changed", metadata: ["space": "\(space)", "error": "\(error)"])
+        }
     }
 
     /// Makes the schedule `name` in this chat, or makes it again: due as `schedule` says, doing
@@ -121,14 +133,13 @@ public distributed actor Scheduler {
         guard !name.trimmed().isEmpty else { throw DueInChatError.unnamed }
         try DueInChatError.askable(then, chain)
         let reminder = ChatReminder(
-            name: name, then: then, askedBy: chain.scope.asker, in: chain.scope.space, conversationID: chat)
+            name: name, then: then, askedBy: chain.scope.asker, in: try SpaceID(chain.scope.space), conversationID: chat
+        )
         let keeper = TimerKeeper(on: actorSystem)
-        let id = try await keeper.set(
+        _ = try await keeper.set(
             ChatReminder.timerName(name, in: chat), every: schedule, of: try await Self.of(space, on: actorSystem),
             about: reminder)
-        await actorSystem.tellTasks(
-            in: chain.scope.space,
-            .kept(KeptTask(id: id, of: .chat(chat, name: name, does: then.described), due: .schedule(schedule), paused: false)))
+        await tellTasksChanged()
         let next = try await made(name, in: chat)?.next
         return ScheduleInChat(name: name, schedule: schedule, then: then, next: next, paused: false)
     }
@@ -146,8 +157,8 @@ public distributed actor Scheduler {
                 name: reminder.name, schedule: schedule, then: reminder.then, next: now.next, paused: now.paused)
         }
         let objects = try await keeper.schedules().compactMap { now -> ObjectScheduleInChat? in
-            guard let object = now.firing.about(as: ObjectTimerAbout.self), object.space == chain.scope.space,
-                object.place == chat, case .schedule(let schedule) = now.firing.due
+            guard let object = now.firing.about(as: ObjectTimerAbout.self), object.place == chain.place,
+                case .schedule(let schedule) = now.firing.due
             else { return nil }
             return ObjectScheduleInChat(
                 object: object.object.rawValue, property: now.firing.name, schedule: schedule, next: now.next,
@@ -184,7 +195,7 @@ public distributed actor Scheduler {
     private func changing(_ written: String, _ change: (ScheduleID, TimerKeeper) async throws -> Void) async throws
         -> ScheduleInChat
     {
-        let (chain, chat) = try DueInChatError.chat()
+        let (_, chat) = try DueInChatError.chat()
         let name = ObjectNames.handle(for: written)
         guard let made = try await made(name, in: chat), case .schedule(let id) = made.firing.id,
             case .schedule(let schedule) = made.firing.due, let reminder = made.firing.about(as: ChatReminder.self)
@@ -194,11 +205,10 @@ public distributed actor Scheduler {
         let keeper = TimerKeeper(on: actorSystem)
         try await change(id, keeper)
         let after = try await keeper.now(id)
-        await actorSystem.tellTasks(
-            in: chain.scope.space,
-            after.flatMap { KeptTask($0, in: chain.scope.space) }.map { .kept($0) } ?? .ended(made.firing.id))
+        await tellTasksChanged()
         return ScheduleInChat(
-            name: reminder.name, schedule: schedule, then: reminder.then, next: after?.next, paused: after?.paused ?? false)
+            name: reminder.name, schedule: schedule, then: reminder.then, next: after?.next,
+            paused: after?.paused ?? false)
     }
 
     /// This chat's schedule `name`, while there is one.

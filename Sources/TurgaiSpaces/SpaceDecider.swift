@@ -1,6 +1,10 @@
 import AttributedCalls
+import DistributedCluster
+import Hail
+import TurgaiAgents
 import TurgaiCalls
-import TurgaiDomain
+import TurgaiObjects
+import TurgaiPeople
 import VirtualActors
 
 #if canImport(FoundationEssentials)
@@ -13,20 +17,20 @@ import VirtualActors
 public enum SpaceEvent: Hashable, Codable, Sendable {
     /// It was made, called `name`, with `admins` deciding for it, `groups`, each with what it may,
     /// its members group among them, and its first bot, its main.
-    case made(SpaceName, admins: NonEmptySet<UserID>, groups: [GroupID: Permissions], main: Bot)
+    case made(SpaceName, admins: NonEmptySet<TurgaiPeople.UserID>, groups: [GroupID: Permissions], main: Bot)
     /// It's called `name`, as an admin since named it.
     case named(SpaceName)
     /// Someone is in it, in `inGroups`.
-    case joined(UserID, inGroups: NonEmptySet<GroupID>)
+    case joined(TurgaiPeople.UserID, inGroups: NonEmptySet<GroupID>)
     /// Someone is in exactly `inGroups` from now on.
-    case placed(UserID, inGroups: NonEmptySet<GroupID>)
+    case placed(TurgaiPeople.UserID, inGroups: NonEmptySet<GroupID>)
     /// Someone left it.
-    case left(UserID)
+    case left(TurgaiPeople.UserID)
     /// Someone is one of its admins, who may do everything in it: in it from now on, if they
     /// weren't.
-    case adminMade(UserID)
+    case adminMade(TurgaiPeople.UserID)
     /// Someone is no longer one of its admins: they're in `inGroups`, and may what those may.
-    case adminSteppedDown(UserID, inGroups: NonEmptySet<GroupID>)
+    case adminSteppedDown(TurgaiPeople.UserID, inGroups: NonEmptySet<GroupID>)
     /// A group was made, which may what `permissions` says.
     case groupMade(GroupID, Permissions)
     /// A group may what `permissions` says from now on.
@@ -48,65 +52,73 @@ public enum SpaceEvent: Hashable, Codable, Sendable {
     case connectionChanged(Connection)
     /// A connection is no way into it any more.
     case connectionRemoved(ConnectionID)
-    /// Someone asked it to run exactly what they may not run yet: one of its people, or one of
-    /// its own actors.
-    case asked(AccessRequest)
-    /// Someone who decides for it answered.
-    case answered(AccessRequestID, AccessAnswer, by: UserID)
-    /// What was allowed once ran.
-    case spent(AccessRequestID)
+    /// It shares what an answer to one of its requests shares.
+    case shared(Sharing)
     /// Someone who manages its people made an invite.
     case invited(SpaceInvite)
     /// Someone joined with the invite, which is spent.
-    case inviteUsed(SpaceInviteID, by: UserID)
+    case inviteUsed(SpaceInviteID, by: TurgaiPeople.UserID)
     /// The invite was taken back.
     case inviteTakenBack(SpaceInviteID)
     /// It was archived: it's kept to be read, and nothing new happens in it.
-    case archived(by: UserID)
+    case archived(by: TurgaiPeople.UserID)
     /// It's in use again.
-    case unarchived(by: UserID)
+    case unarchived(by: TurgaiPeople.UserID)
+    /// One of its objects started on `node`, where it's reached while that node is up.
+    case objectJoined(ObjectIdentity, on: Cluster.Node)
+    /// The node one of its objects last started on is gone: it's unavailable until it starts again.
+    case objectLeft(ObjectIdentity)
+}
+
+/// Where one of a space's objects is, as it last joined: on a node, or gone with the node it was on.
+public enum ObjectPresence: Hashable, Codable, Sendable {
+    case on(Cluster.Node)
+    case gone
 }
 
 /// What a space is asked to do, and by whom.
 public enum SpaceCommand: Hashable, Sendable {
     /// Make it, called `name`, with `person` its first admin and `bot` its first bot.
-    case make(named: SpaceName, by: UserID, bot: Bot)
+    case make(named: SpaceName, by: TurgaiPeople.UserID, bot: Bot)
     /// Make it as its platform says: called `name`, with `admins` deciding for it, `groups` besides
     /// its members group, and `bot` its first bot.
-    case makeForPlatform(named: SpaceName, admins: NonEmptySet<UserID>, groups: [GroupID: Permissions], bot: Bot)
+    case makeForPlatform(
+        named: SpaceName, admins: NonEmptySet<TurgaiPeople.UserID>, groups: [GroupID: Permissions], bot: Bot)
     /// It as the accounts that sign in to it say it is: called `name`, `admins` its admins and
     /// `others` its members.
     /// Its admins are exactly `admins` from now on, as its platform says.
-    case setAdmins(NonEmptySet<UserID>)
+    case setAdmins(NonEmptySet<TurgaiPeople.UserID>)
     /// `person` takes part, as someone writing in it does, in `groups`: the way they came in says
     /// which.
-    case admit(UserID, into: NonEmptySet<GroupID>)
-    case rename(to: SpaceName, by: UserID)
-    case makeGroup(GroupID, Permissions, by: UserID)
-    case setPermissions(GroupID, Permissions, by: UserID)
-    case removeGroup(GroupID, by: UserID)
+    case admit(TurgaiPeople.UserID, into: NonEmptySet<GroupID>)
+    case rename(to: SpaceName, by: TurgaiPeople.UserID)
+    case makeGroup(GroupID, Permissions, by: TurgaiPeople.UserID)
+    case setPermissions(GroupID, Permissions, by: TurgaiPeople.UserID)
+    case removeGroup(GroupID, by: TurgaiPeople.UserID)
     /// `person`, one of its members, is in exactly `inGroups` from now on.
-    case place(UserID, inGroups: NonEmptySet<GroupID>, by: UserID)
-    case makeAdmin(UserID, by: UserID)
-    case removeAdmin(UserID, by: UserID)
-    case addBot(Bot, by: UserID)
-    case changeBot(Bot, by: UserID)
-    case removeBot(BotID, by: UserID)
-    case chooseMain(BotID, by: UserID)
-    case addConnection(Connection, by: UserID)
-    case changeConnection(Connection, by: UserID)
-    case removeConnection(ConnectionID, by: UserID)
+    case place(TurgaiPeople.UserID, inGroups: NonEmptySet<GroupID>, by: TurgaiPeople.UserID)
+    case makeAdmin(TurgaiPeople.UserID, by: TurgaiPeople.UserID)
+    case removeAdmin(TurgaiPeople.UserID, by: TurgaiPeople.UserID)
+    case addBot(Bot, by: TurgaiPeople.UserID)
+    case changeBot(Bot, by: TurgaiPeople.UserID)
+    case removeBot(BotID, by: TurgaiPeople.UserID)
+    case chooseMain(BotID, by: TurgaiPeople.UserID)
+    case addConnection(Connection, by: TurgaiPeople.UserID)
+    case changeConnection(Connection, by: TurgaiPeople.UserID)
+    case removeConnection(ConnectionID, by: TurgaiPeople.UserID)
     case invite(SpaceInvite)
-    case takeBack(SpaceInviteID, by: UserID)
+    case takeBack(SpaceInviteID, by: TurgaiPeople.UserID)
     /// `person` joins with the invite whose token hashes to `hash`, at `now`.
-    case join(with: SpaceInviteHash, as: UserID, at: Date)
-    case leave(UserID)
-    case archive(by: UserID)
-    case unarchive(by: UserID)
-    /// `asker` asks to run exactly `request`, which their scope doesn't allow.
-    case ask(ExactRequest, by: Party, id: AccessRequestID)
-    /// `person` answers the request `id`: only someone who may decide for what it asks counts.
-    case answer(AccessRequestID, AccessAnswer, by: UserID)
+    case join(with: SpaceInviteHash, as: TurgaiPeople.UserID, at: Date)
+    case leave(TurgaiPeople.UserID)
+    case archive(by: TurgaiPeople.UserID)
+    case unarchive(by: TurgaiPeople.UserID)
+    /// It shares what an answer to one of its requests shares, as its requests say.
+    case share(Sharing)
+    /// One of its objects started on `node`.
+    case objectJoined(ObjectIdentity, on: Cluster.Node)
+    /// `nodes` are gone: its objects that last started on one of them are unavailable.
+    case nodesGone(Set<Cluster.Node>)
 }
 
 /// A space a person is in, as their list shows it: what it's called, whether it's in use, and
@@ -215,6 +227,12 @@ public enum SpaceState: Hashable, Codable, Sendable {
         }
     }
 
+    /// It, once it's made: refused before.
+    func made() throws(SpaceRefusal) -> Space {
+        guard let space else { throw .notMadeYet }
+        return space
+    }
+
     /// Whether it's in use, once it's made.
     public var status: SpaceStatus? {
         switch self {
@@ -225,7 +243,7 @@ public enum SpaceState: Hashable, Codable, Sendable {
     }
 
     /// It as `person`'s list shows it: none before it's made, or when they're not in it.
-    public func listing(for person: UserID) -> SpaceListing? {
+    public func listing(for person: TurgaiPeople.UserID) -> SpaceListing? {
         guard let space, let status, let permissions = space.permissions(of: person) else { return nil }
         return SpaceListing(
             id: space.id, name: space.name, status: status, permissions: permissions)
@@ -240,9 +258,9 @@ extension SpaceState {
         public let id: SpaceID
         public fileprivate(set) var name: SpaceName
         /// Who decides for it: never no one.
-        public fileprivate(set) var admins: NonEmptySet<UserID>
+        public fileprivate(set) var admins: NonEmptySet<TurgaiPeople.UserID>
         /// Everyone else in it, each with the groups they're in.
-        public fileprivate(set) var members: [UserID: NonEmptySet<GroupID>]
+        public fileprivate(set) var members: [TurgaiPeople.UserID: NonEmptySet<GroupID>]
         /// Its groups, each with what it may.
         public fileprivate(set) var groups: [GroupID: Permissions]
         /// Its bots: never none, one of them its main.
@@ -252,12 +270,14 @@ extension SpaceState {
         /// The invites made that aren't spent, by id.
         public fileprivate(set) var invites: [SpaceInviteID: SpaceInvite]
         /// What each exact request it decided allows; the rest are its deciders' alone.
-        public fileprivate(set) var access: [ExactRequest: Access]
-        /// What's asked of it: waiting for an answer, or allowed once and not yet run.
-        public fileprivate(set) var requests: [AccessRequestID: AccessRequest]
+        public fileprivate(set) var access: [Grant: Access]
+        /// Where its objects are, each as it last joined: one that never did is asleep, reached as
+        /// it's called.
+        public fileprivate(set) var objects: [ObjectIdentity: ObjectPresence] = [:]
 
         fileprivate init(
-            id: SpaceID, name: SpaceName, admins: NonEmptySet<UserID>, groups: [GroupID: Permissions], main: Bot
+            id: SpaceID, name: SpaceName, admins: NonEmptySet<TurgaiPeople.UserID>, groups: [GroupID: Permissions],
+            main: Bot
         ) {
             self.id = id
             self.name = name
@@ -268,30 +288,36 @@ extension SpaceState {
             self.connections = [:]
             self.invites = [:]
             self.access = [:]
-            self.requests = [:]
         }
 
         /// What `person` may do here: everything for an admin, what their groups may for anyone else,
         /// and none when they're not in it.
-        public func permissions(of person: UserID) -> Permissions? {
+        public func permissions(of person: TurgaiPeople.UserID) -> Permissions? {
             if admins.contains(person) { return .all }
             return members[person].map { $0.elements.compactMap { groups[$0] }.reduce(.none) { $0.union($1) } }
         }
 
+        /// Which of its people, admins or members, `actor` is the own actor of: none for someone not
+        /// in it.
+        public func person(_ actor: UserAddress) -> TurgaiPeople.UserID? {
+            admins.elements.union(members.keys).first { $0.actor == actor }
+        }
+
         /// Whether `person` is in it: one of its admins, or of its members.
-        public func has(_ person: UserID) -> Bool {
+        public func has(_ person: TurgaiPeople.UserID) -> Bool {
             admins.contains(person) || members[person] != nil
         }
 
         /// The groups whatever's shared with a group reaches `person` through: an admin's are all of
         /// them.
-        public func groupsReaching(_ person: UserID) -> Set<GroupID> {
+        public func groupsReaching(_ person: TurgaiPeople.UserID) -> Set<GroupID> {
             admins.contains(person) ? Set(groups.keys) : members[person]?.elements ?? []
         }
 
         /// Who's in it, each with the groups they're in, as `person`, one of them who may see its
         /// people, sees them: guests aren't among them.
-        public func people(for person: UserID) throws(SpaceRefusal) -> [UserID: Set<GroupID>] {
+        public func people(for person: TurgaiPeople.UserID) throws(SpaceRefusal) -> [TurgaiPeople.UserID: Set<GroupID>]
+        {
             guard let permissions = permissions(of: person) else { throw .notInIt }
             guard permissions.people != nil else { throw .notAllowed }
             let everyone = admins.elements.union(members.keys).filter { !$0.isGuest }
@@ -301,12 +327,14 @@ extension SpaceState {
         /// Whom a call `person` makes here is on behalf of: them, in this space, with what they may
         /// do in it, the groups they're in, and the exact requests shared with them. Refused when
         /// they're not in it.
-        public func scope(of person: UserID) throws(SpaceRefusal) -> CallScope {
+        public func scope(of person: TurgaiPeople.UserID) throws(SpaceRefusal) -> CallScope {
             guard let permissions = permissions(of: person) else { throw .notInIt }
             let groups = groupsReaching(person)
-            let asThem = CallScope(person, in: id, may: permissions, groups: groups, allowed: [])
+            let asThem = CallScope(
+                person.actor, in: id.address, may: permissions, groups: groups, granted: [], allowedOnce: [])
             let shared = access.filter { $0.value.allows(asThem, .read) }.keys
-            return CallScope(person, in: id, may: permissions, groups: groups, allowed: Set(shared))
+            return CallScope(
+                person.actor, in: id.address, may: permissions, groups: groups, granted: Set(shared), allowedOnce: [])
         }
 
         /// Whom work `asker` asks for here is for: one of its people, as above; or one of its own
@@ -314,39 +342,22 @@ extension SpaceState {
         /// else: someone who isn't in it, and an actor that isn't its own.
         public func scope(of asker: Party) throws(SpaceRefusal) -> CallScope {
             switch asker {
-            case .person(let person):
+            case .person(let actor):
+                guard let person = person(actor) else { throw .notInIt }
                 return try scope(of: person)
             case .actor(let actor):
-                guard actor.space == id else { throw .notInIt }
-                let asIt = CallScope(asker, in: id, may: .none, groups: [], allowed: [])
+                guard actor.space == id.address else { throw .notInIt }
+                let asIt = CallScope(asker, in: id.address, may: .none, groups: [], granted: [], allowedOnce: [])
                 let shared = access.filter { $0.value.allows(asIt, .read) }.keys
-                return CallScope(asker, in: id, may: .none, groups: [], allowed: Set(shared))
+                return CallScope(
+                    asker, in: id.address, may: .none, groups: [], granted: Set(shared), allowedOnce: [])
             }
         }
 
-        /// The scope of work that starts here for `asker`: theirs, with what was allowed them once
-        /// besides, which starting it spends. What another asked for, it doesn't take.
-        public func opening(scopeOf asker: Party) throws(SpaceRefusal) -> (CallScope, [SpaceEvent]) {
-            let scope = try scope(of: asker)
-            let once = requests.values.filter { $0.by == asker && $0.standing == .allowedOnce }
-                .sorted { $0.id.rawValue.uuidString < $1.id.rawValue.uuidString }
-            return (
-                CallScope(
-                    asker, in: id, may: scope.permissions, groups: scope.groups,
-                    allowed: scope.allowed.union(once.map(\.request))),
-                once.map { .spent($0.id) }
-            )
-        }
-
-        /// How exactly `request`, which `asker` makes, is decided now: allowed by what they may do
-        /// and what's shared with them, allowed them once (the allowance to spend), or not at all.
-        /// Refused when they're not in it.
-        public func deciding(_ request: ExactRequest, for asker: Party) throws(SpaceRefusal) -> RequestAllowance {
-            if try scope(of: asker).allows(request) { return .allowed }
-            let once = requests.values.first {
-                $0.by == asker && $0.standing == .allowedOnce && $0.request == request
-            }
-            return once.map { .allowedOnce($0.id) } ?? .notAllowed
+        /// Whether what `asker` may, and what's shared with them, allows exactly `request`. Refused
+        /// when they're not in it.
+        public func allows(_ request: ExactRequest, for asker: Party) throws(SpaceRefusal) -> Bool {
+            try scope(of: asker).allows(request)
         }
 
         /// The invites that still work at `now`, the earliest made first.
@@ -354,18 +365,41 @@ extension SpaceState {
             invites.values.filter { $0.works(at: now) }.sorted { $0.id.rawValue.uuidString < $1.id.rawValue.uuidString }
         }
 
-        /// Who may run exactly `request` here, and who decides that.
+        /// Who may run exactly `request` here, as the grant covering it says, and who decides that.
         public func access(to request: ExactRequest) -> Access {
-            access[request] ?? Access(decidedBy: id)
+            access[Grant(covering: request)] ?? Access(decidedBy: id.address)
         }
 
-        /// The request `asker` asked for exactly `request` with, while it's open.
-        public func request(for request: ExactRequest, by asker: Party) -> AccessRequest? {
-            requests.values.first { $0.request == request && $0.by == asker }
+        /// Whether `person` may answer what asks for exactly `request`: who decides for it. Not
+        /// someone who isn't in it.
+        public func mayAnswer(_ request: ExactRequest, _ person: TurgaiPeople.UserID) -> Bool {
+            do {
+                return access(to: request).allows(try scope(of: person), .write)
+            } catch {
+                return false
+            }
+        }
+
+        /// What answering `open` as `answer` shares: from now on, with whoever asked, or with the
+        /// groups they're in; once, or no, nothing.
+        public func sharing(for open: AccessRequest, _ answer: AccessAnswer) -> Sharing? {
+            let grant = Grant(covering: open.request)
+            switch answer {
+            case .once, .no:
+                return nil
+            case .always:
+                return Sharing(grant, with: [Audience(open.by)])
+            case .everyone:
+                // Everyone in the groups whoever asked is in; an actor is in none, so it alone.
+                guard case .person(let actor) = open.by, let person = person(actor) else {
+                    return Sharing(grant, with: [Audience(open.by)])
+                }
+                return Sharing(grant, with: Set(groupsReaching(person).map { .group(id.address, $0) }))
+            }
         }
 
         /// Whether `person` may do what `allows` says with what they may.
-        fileprivate func check(_ person: UserID, _ allows: (Permissions) -> Bool) throws(SpaceRefusal) {
+        fileprivate func check(_ person: TurgaiPeople.UserID, _ allows: (Permissions) -> Bool) throws(SpaceRefusal) {
             guard let permissions = permissions(of: person) else { throw .notInIt }
             guard allows(permissions) else { throw .notAllowed }
         }
@@ -447,6 +481,8 @@ public enum SpaceDecider {
                     name, admins: admins,
                     groups: groups.merging([.members: .members, .guests: .none]) { made, _ in made }, main: bot)
             ]
+        case .objectJoined, .nodesGone:
+            return []
         default:
             throw .notMadeYet
         }
@@ -548,22 +584,22 @@ public enum SpaceDecider {
         case .unarchive(let person):
             try space.check(person) { $0.configureSpace }
             return archived ? [.unarchived(by: person)] : []
-        case .ask(let request, let asker, let id):
-            guard space.request(for: request, by: asker) == nil, try !space.scope(of: asker).allows(request)
-            else { return [] }
-            return [.asked(AccessRequest(id: id, request: request, by: asker, standing: .waiting))]
-        case .answer(let id, let answer, let person):
-            // An answer by someone who isn't in it, or who may not decide for what it asks, doesn't count.
-            guard let open = space.requests[id], open.standing == .waiting, let scope = try? space.scope(of: person),
-                space.access(to: open.request).allows(scope, .write)
-            else { return [] }
-            return [.answered(id, answer, by: person)]
+        case .share(let sharing):
+            return [.shared(sharing)]
+        case .objectJoined(let identity, let node):
+            return space.objects[identity] == .on(node) ? [] : [.objectJoined(identity, on: node)]
+        case .nodesGone(let nodes):
+            return space.objects.compactMap { identity, presence -> ObjectIdentity? in
+                guard case .on(let node) = presence, nodes.contains(node) else { return nil }
+                return identity
+            }
+            .sorted { $0.rawValue < $1.rawValue }.map(SpaceEvent.objectLeft)
         }
     }
 
     /// Its admins becoming exactly `admins`: each who isn't one is made one; then each who's no
     /// longer one steps down into the members group.
-    private static func having(_ space: SpaceState.Space, admins: Set<UserID>) -> [SpaceEvent] {
+    private static func having(_ space: SpaceState.Space, admins: Set<TurgaiPeople.UserID>) -> [SpaceEvent] {
         guard !admins.isEmpty else { return [] }
         let making = admins.subtracting(space.admins.elements).sorted { $0.key < $1.key }.map(SpaceEvent.adminMade)
         let stepping = space.admins.elements.subtracting(admins).sorted { $0.key < $1.key }
@@ -572,7 +608,9 @@ public enum SpaceDecider {
     }
 
     /// `person` no longer one of its admins, into the members group: refused for its last admin.
-    private static func steppingDown(_ space: SpaceState.Space, _ person: UserID) throws(SpaceRefusal) -> [SpaceEvent] {
+    private static func steppingDown(_ space: SpaceState.Space, _ person: TurgaiPeople.UserID) throws(SpaceRefusal)
+        -> [SpaceEvent]
+    {
         guard space.admins.contains(person) else { return [] }
         guard space.admins.count > 1 else { throw .lastAdmin }
         return [.adminSteppedDown(person, inGroups: NonEmptySet(.members))]
@@ -585,6 +623,10 @@ public enum SpaceDecider {
         switch event {
         case .made, .archived, .unarchived:
             break
+        case .objectJoined(let identity, let node):
+            next.objects[identity] = .on(node)
+        case .objectLeft(let identity):
+            next.objects[identity] = .gone
         case .named(let name):
             next.name = name
         case .joined(let person, let groups), .placed(let person, let groups):
@@ -623,32 +665,10 @@ public enum SpaceDecider {
             next.groups[group] = nil
             // No one is in it alone: deciding refuses that.
             next.members = space.members.compactMapValues { $0.removing(group) }
-        case .asked(let request):
-            next.requests[request.id] = request
-        case .answered(let id, let answer, _):
-            guard let open = space.requests[id] else { return next }
-            switch answer {
-            case .once:
-                next.requests[id] = open.standing(.allowedOnce)
-            case .always:
-                next.requests[id] = nil
-                next.access[open.request] = space.access(to: open.request).sharing(with: Audience(open.by), .read)
-            case .everyone:
-                // Everyone in the groups whoever asked is in; an actor is in none, so it alone.
-                next.requests[id] = nil
-                switch open.by {
-                case .person(let person):
-                    next.access[open.request] = space.groupsReaching(person).reduce(space.access(to: open.request)) {
-                        $0.sharing(with: .group(space.id, $1), .read)
-                    }
-                case .actor:
-                    next.access[open.request] = space.access(to: open.request).sharing(with: Audience(open.by), .read)
-                }
-            case .no:
-                next.requests[id] = nil
-            }
-        case .spent(let id):
-            next.requests[id] = nil
+        case .shared(let sharing):
+            next.access[sharing.grant] = sharing.audiences.reduce(
+                space.access[sharing.grant] ?? Access(decidedBy: space.id.address)
+            ) { $0.sharing(with: $1, .read) }
         case .invited(let invite):
             next.invites[invite.id] = invite
         case .inviteUsed(let id, _), .inviteTakenBack(let id):
@@ -656,13 +676,4 @@ public enum SpaceDecider {
         }
         return next
     }
-}
-
-/// How exactly a request is decided in a space now.
-public enum RequestAllowance: Hashable, Sendable {
-    /// What its person may do, or what's shared with them, allows it.
-    case allowed
-    /// It's allowed once for exactly whoever asks: the allowance this spends.
-    case allowedOnce(AccessRequestID)
-    case notAllowed
 }

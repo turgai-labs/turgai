@@ -22,8 +22,10 @@ struct OpenPageTests {
 
     private func store(open page: PageAddress? = nil) -> TestStoreOf<AppFeature> {
         var state = AppFeature.State(server: nil)
-        state.sidebar.spaces = [SpaceSummary(id: family, name: "Family", permissions: permissions, status: .active)]
-        state.sidebar.conversations = [SidebarFeature.Row(dinner)]
+        state.sidebar.lists.spaces = [
+            SpaceSummary(id: family, name: "Family", permissions: permissions, status: .active)
+        ]
+        state.sidebar.lists.conversations = [SidebarFeature.Row(dinner)]
         state.openPage = page.map { PageFeature.State(address: $0) }
         let store = TestStore(initialState: state) {
             AppFeature()
@@ -66,7 +68,7 @@ struct OpenPageTests {
 
         await store.send(.pageOpened(menu)) { $0.openPage = PageFeature.State(address: menu) }
         await store.receive(\.openPage.follow)
-        await store.receive(\.openPage.shown) { $0.openPage?.content = .shown(shown) }
+        await store.receive(\.openPage.shown) { $0.openPage?.content = .loaded(.shown(shown)) }
         await store.send(.pageOpened(menu))
         await store.send(.pageClosed) { $0.openPage = nil }
         await store.finish()
@@ -74,12 +76,19 @@ struct OpenPageTests {
         #expect(asked.value == [.join(page), .leave(page)])
     }
 
+    /// The open page closes when its object was removed: the conversation is what's open again.
+    @Test
+    func aRemovedPageCloses() async {
+        let store = store(open: menu)
+        await store.send(.openPage(.removed)) { $0.openPage = nil }
+    }
+
     /// The page that's open, opened again, stays as it is: what it shows isn't thrown away.
     @Test
     func theOpenPageOpenedAgainStaysAsItIs() async {
         var state = AppFeature.State(server: nil)
         var open = PageFeature.State(address: menu)
-        open.content = .failed("broken")
+        open.content = .loaded(.notShown("broken"))
         state.openPage = open
         let store = TestStore(initialState: state) { AppFeature() }
         await store.send(.pageOpened(menu))

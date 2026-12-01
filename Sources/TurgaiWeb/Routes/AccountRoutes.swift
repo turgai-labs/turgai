@@ -4,11 +4,10 @@ import Hummingbird
 import HummingbirdElementary
 import HummingbirdWebSocket
 import NIOCore
-import TurgaiApplication
-import TurgaiHail
+import TurgaiAccounts
+import TurgaiPeople
 import TurgaiPersistence
 import TurgaiSpaces
-import TurgaiTelegram
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials
@@ -73,7 +72,7 @@ extension TurgaiMainWebApp {
     ) {
         let auth = dependencies.auth
         accounts.get { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) else {
                 return TurgaiWebSupport.redirect(to: try await auth.hasAdmin() ? "/login" : "/onboarding")
             }
             let accounts = try await auth.accounts().map(TurgaiWebSupport.accountSummary)
@@ -86,7 +85,7 @@ extension TurgaiMainWebApp {
         }
 
         accounts.post("action") { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) else {
                 return TurgaiWebSupport.redirect(to: try await auth.hasAdmin() ? "/login" : "/onboarding")
             }
             let form = try await TurgaiWebSupport.decodeForm(from: request, context: context)
@@ -138,7 +137,7 @@ func registerSigningInAndOut(
             return TurgaiWebSupport.redirect(to: "/onboarding")
         }
         // Signed in already: to their spaces, or on with setting up.
-        if await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) != nil {
+        if try await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) != nil {
             return TurgaiWebSupport.redirect(to: await setup.isComplete ? "/" : "/onboarding")
         }
         return HTMLResponse { LoginPage() }.response(from: request, context: context)

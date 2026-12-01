@@ -5,15 +5,13 @@ import Foundation
 import Mosaic
 import Testing
 import TurgaiCalls
-import TurgaiDomain
 import TurgaiPeople
 
-@testable import TurgaiApplication
 @testable import TurgaiObjects
 @testable import TurgaiSpaces
 
 /// An object conforming to `Page` is shown as its `layout` says, read each time it's
-/// opened, and a press calls its `onButtonPressed(_:)`. Whoever opens it, a guest too, asks its
+/// opened, and a press runs what its button does. Whoever opens it, a guest too, asks its
 /// space through their own actor, which tells the space who asked.
 @Suite(.serialized)
 struct PageTests {
@@ -26,11 +24,9 @@ struct PageTests {
             var orders = 0
 
             var layout: Layout {
-                Layout(items: [.text(words: "\\(orders) ordered"), .button(id: "order", label: "Order")])
-            }
-
-            func onButtonPressed(_ pressed: ButtonPressed) {
-                orders += 1
+                Layout(items: [
+                    .text(words: "\\(orders) ordered"), .button(id: "order", label: "Order") { self.orders += 1 },
+                ])
             }
         }
         """
@@ -50,13 +46,30 @@ struct PageTests {
         return try await CallChain.$current.withValue(.start(scope, in: nil), operation: body)
     }
 
+    /// What observing a page heard next: that it changed, or that observing ended, and why.
+    private enum Heard: Equatable {
+        case changed
+        case ended(SubscriptionEnd?)
+    }
+
+    /// `page` observed through `chain`, from now on: what's heard next.
+    private func observing(_ page: DynamicObject, through chain: CallChain) async throws -> Task<Heard, any Error> {
+        let observed = try await CallChain.$current.withValue(chain) { try await page.observeProperties() }
+        return Task {
+            try await CallChain.$current.withValue(chain) {
+                var changes = observed.makeAsyncIterator()
+                return try await changes.next() == nil ? .ended(observed.end) : .changed
+            }
+        }
+    }
+
     /// `code`, made in `space` as `name` by `scope`, and shared with everyone to use: a page anyone
     /// may open.
     private func made(
         _ code: String, _ type: String, named name: String, in space: SpaceID, by scope: CallScope,
         on node: ClusterSystem
     ) async throws -> DynamicObject {
-        let objects = try await DynamicObjects.of(space, on: node)
+        let objects = try await DynamicObjects.of(space.address, on: node)
         return try await self.as(scope) {
             let id = try await objects.create(name: name, spec: .new(try Script(code: code, type: type, uses: uses)))
             let object = try await objects.held(id)
@@ -94,6 +107,80 @@ struct PageTests {
         }
     }
 
+    /// A page that was removed says so to whoever observes it, then or later, and to whoever reads
+    /// it: an open page closes instead of showing what it showed last.
+    @Test(.timeLimit(.minutes(1)))
+    func aRemovedPageSaysItWasRemoved() async throws {
+        try await withClusterSystem(
+            "pages", store: MemoryEventStore(), hostsVirtualActors: true, people: [ann]
+        ) { node in
+            let page = try await made(menu, "Menu", named: "Menu", in: family, by: ann, on: node)
+            let objects = try await DynamicObjects.of(family.address, on: node)
+            let heard = try await observing(page, through: .start(ann, in: nil))
+            try await self.as(ann) { try await objects.remove(ObjectIdentity(rawValue: "menu")) }
+
+            #expect(try await heard.value == .ended(.actorEnded))
+            await #expect(throws: DynamicObjectError.removed) {
+                _ = try await self.as(ann) { try await page.observeProperties() }
+            }
+            await #expect(throws: DynamicObjectError.removed) {
+                _ = try await self.as(ann) { try await Page.shown(by: page) }
+            }
+        }
+    }
+
+    /// Whoever observes a page hears its new code as a change: observing doesn't end with it.
+    @Test(.timeLimit(.minutes(1)))
+    func newCodeIsAChange() async throws {
+        try await withClusterSystem(
+            "pages", store: MemoryEventStore(), hostsVirtualActors: true, people: [ann]
+        ) { node in
+            let page = try await made(menu, "Menu", named: "Menu", in: family, by: ann, on: node)
+            let objects = try await DynamicObjects.of(family.address, on: node)
+            let heard = try await observing(page, through: .start(ann, in: nil))
+            let renamed = menu.replacingOccurrences(of: "ordered", with: "served")
+            try await self.as(ann) {
+                try await objects.update(
+                    ObjectIdentity(rawValue: "menu"), source: try Script(code: renamed, type: "Menu", uses: uses))
+            }
+
+            #expect(try await heard.value == .changed)
+            let shown = try await self.as(ann) { try await Page.shown(by: page) }
+            #expect(shown.layout.items.first == .text(words: "0 served"))
+        }
+    }
+
+    /// Buttons made in a `for` loop each keep their own pass's value, as in Swift: pressing the
+    /// first picks the first, not the loop's last.
+    @Test(.timeLimit(.minutes(1)))
+    func buttonsMadeInALoopKeepTheirOwnValue() async throws {
+        try await withClusterSystem(
+            "pages", store: MemoryEventStore(), hostsVirtualActors: true, people: [ann]
+        ) { node in
+            let code = """
+                actor Picker: Page {
+                    var picked = 0
+
+                    var layout: Layout {
+                        var buttons: [Inner] = []
+                        for value in 1...3 {
+                            buttons.append(.button(id: "pick-\\(value)", label: "\\(value)", kind: .normal, action: { self.picked = value }))
+                        }
+                        return Layout(items: [.row(id: "row", items: buttons, alignment: .center, spacing: 4)])
+                    }
+                }
+                """
+            let page = try await made(code, "Picker", named: "Picker", in: family, by: ann, on: node)
+            for (pick, value) in [("pick-1", 1), ("pick-2", 2)] {
+                let shown = try await self.as(ann) { try await Page.shown(by: page) }
+                _ = try await self.as(ann) {
+                    try await Page.press(try #require(PiecePath("page/row/\(pick)")), on: shown.version, of: page)
+                }
+                #expect(try await self.as(ann) { try await page.read(property: "picked") } == .integer(Int64(value)))
+            }
+        }
+    }
+
     /// A page conforming to `Previewed` gives a preview of its own; one that doesn't, none.
     @Test(.timeLimit(.minutes(1)))
     func aPageMayGiveAPreview() async throws {
@@ -122,25 +209,32 @@ struct PageTests {
         }
     }
 
-    /// An object made a page by new code: its space's followers are told when the code is written,
-    /// and again once the object runs it, when reading it finds a page.
+    /// An object made a page by new code: its space's followers are told once the object runs it,
+    /// when reading it finds a page.
     @Test(.timeLimit(.minutes(1)))
     func followersAreToldOnceNewCodeRuns() async throws {
         try await withClusterSystem(
             "pages", store: MemoryEventStore(), hostsVirtualActors: true, people: [ann]
         ) { node in
-            let objects = try await DynamicObjects.of(family, on: node)
+            let objects = try await DynamicObjects.of(family.address, on: node)
             let plain = menu.replacingOccurrences(of: "actor Menu: Page {", with: "actor Menu {")
             let shown = try await self.as(ann) {
                 let identity = try await objects.create(
                     name: "Menu", spec: .new(try Script(code: plain, type: "Menu", uses: uses)))
-                let changes = try await objects.subscription()
+                // Followed through one of its people, Ann, as her app does.
+                let told = Told()
+                let connection = UserConnection(actorSystem: node) { change in
+                    if case .space(_, .objects) = change { await told.add() }
+                }
+                let annsID = try UserID(try #require(ann.person))
+                let person = try await User.identified(by: annsID, on: node)
+                _ = try await person.follow(.space(family.address, .objects), from: connection)
+                try await Space.identified(by: family, on: node).join(.objects, by: annsID)
                 try await objects.update(identity, source: try Script(code: menu, type: "Menu", uses: uses))
-                // Told it's written, then told it runs.
-                let told = changes.makeAsyncIterator()
-                #expect(await told.next() != nil)
-                #expect(await told.next() != nil)
-                await changes.cancel()
+                // Told, once it's updated, that its objects run it.
+                for _ in 0..<100 where await told.count < 1 { try await Task.sleep(for: .milliseconds(20)) }
+                #expect(await told.count == 1)
+                try await person.disconnect(connection)
                 return try await Page.shown(by: try await objects.held(identity))
             }
             #expect(shown.layout.items.count == 2)
@@ -183,7 +277,7 @@ struct PageTests {
             "pages", store: MemoryEventStore(), hostsVirtualActors: true, people: [ann]
         ) { node in
             let session = ObjectSession(
-                in: family, objects: try await DynamicObjects.of(family, on: node), actorSystem: node)
+                in: family, objects: try await DynamicObjects.of(family.address, on: node), actorSystem: node)
             let handle = try await self.as(ann) {
                 _ = try await session.make("Menu", described: "A menu.")
                 return try await session.id(written: "menu")
@@ -220,14 +314,14 @@ struct PageTests {
             "pages", store: MemoryEventStore(), hostsVirtualActors: true, people: [ann]
         ) { node in
             let session = ObjectSession(
-                in: family, objects: try await DynamicObjects.of(family, on: node), actorSystem: node)
+                in: family, objects: try await DynamicObjects.of(family.address, on: node), actorSystem: node)
             let page = try await self.as(ann) {
                 _ = try await session.make("Menu", described: "A menu.")
                 return try await session.codePage(of: try await session.id(written: "menu")).reading
             }
             #expect(
                 page.contains(
-                    "Protocols its code can conform to:\n- `Page`: conforming to it makes the object a page people can open. What they do there comes to it as events. Its `layout`, a `Layout`, is what they see."
+                    "Protocols its code can conform to:\n- `Page`: conforming to it makes the object a page people can open. What they press there runs what the layout says. Its `layout`, a `Layout`, is what they see."
                 ), "\(page)")
             // No line of code to copy.
             #expect(!page.contains("{ get }"), "\(page)")
@@ -235,7 +329,7 @@ struct PageTests {
             #expect(page.components(separatedBy: "- `Page`").count == 2, "\(page)")
             #expect(
                 page.contains(
-                    "- `Previewed`: conforming to it gives the object's page a preview, shown before the page is opened. Its `preview`, a `Preview`, is what the preview shows, and at which size."
+                    "- `Previewed`: conforming to it gives the object's page a preview, like a widget, shown before the page is opened. Its `preview`, a `Preview`, is what the preview shows, and at which size."
                 ), "\(page)")
             // Explained by name, as anything its code can use is, with what it names next.
             let explained = try await self.as(ann) {
@@ -265,20 +359,74 @@ struct PageTests {
             let guestID = UserID.guest(UUID())
             try await Space.identified(by: family, on: node).admit(guestID, into: NonEmptySet(.guests))
             let family = family
-            let changes = try await asked(by: guestID, in: family, on: node) {
-                try await page.subscribe(to: ObjectChanged.self)
-            }
+            let guest = try await Space.identified(by: family, on: node).scope(of: guestID)
+            let heard = try await observing(page, through: .start(guest, in: nil))
             _ = try await self.as(ann) {
-                try await page.respond("onButtonPressed", arguments: ["_0": ["label": "Order"]])
+                try await Page.press(
+                    try #require(PiecePath("page/order")), on: try await Page.shown(by: page).version, of: page)
             }
-            let told = try await asked(by: guestID, in: family, on: node) {
-                var heard = changes.makeAsyncIterator()
-                return try await heard.next()
-            }
-            #expect(told != nil)
+            #expect(try await heard.value == .changed)
             let shown = try await asked(by: guestID, in: family, on: node) { try await Page.shown(by: page) }
             #expect(shown.layout.items.first == .text(words: "1 ordered"))
-            await changes.cancel()
+        }
+    }
+
+    /// Whoever opens a page from an app is told each change, as the app's topic hears it: observed
+    /// by a task of its own, its pulls in their call.
+    @Test(.timeLimit(.minutes(1)))
+    func aPageOpenedFromAnAppIsToldEachChange() async throws {
+        try await withClusterSystem(
+            "pages", store: MemoryEventStore(), hostsVirtualActors: true, people: [ann]
+        ) { node in
+            let page = try await made(menu, "Menu", named: "Menu", in: family, by: ann, on: node)
+            let heard = try await observing(page, through: .start(ann, in: nil))
+            _ = try await self.as(ann) {
+                try await Page.press(
+                    try #require(PiecePath("page/order")), on: try await Page.shown(by: page).version, of: page)
+            }
+            #expect(try await heard.value == .changed)
+        }
+    }
+
+    /// What a button does runs in the page that showed it, with what it captured there: each row's
+    /// button removes its own row. A failure is said of the button that was pressed.
+    @Test(.timeLimit(.minutes(1)))
+    func eachButtonRunsWhatItCaptured() async throws {
+        let list = """
+            actor List: Page {
+                var items = ["milk", "eggs"]
+
+                var layout: Layout {
+                    Layout(items: items.map { item in
+                        .row(id: item, items: [.text(words: item), .button(id: "delete", label: "Delete") { self.remove(item) }])
+                    })
+                }
+
+                func remove(_ item: String) {
+                    // Only eggs can go: milk's place isn't there, and its press fails.
+                    let place = ["eggs": 1][item]!
+                    items.remove(at: place)
+                }
+            }
+            """
+        try await withClusterSystem(
+            "pages", store: MemoryEventStore(), hostsVirtualActors: true, people: [ann]
+        ) { node in
+            let page = try await made(list, "List", named: "List", in: family, by: ann, on: node)
+            try await self.as(ann) {
+                let first = try await Page.shown(by: page)
+                #expect(try await Page.press(try #require(PiecePath("page/eggs/delete")), on: first.version, of: page))
+                let next = try await Page.shown(by: page)
+                #expect(next.layout.items.count == 1)
+                await #expect(throws: (any Error).self) {
+                    try await Page.press(try #require(PiecePath("page/milk/delete")), on: next.version, of: page)
+                }
+                guard case .failing(let failure) = try await page.health else {
+                    Issue.record("a failed press leaves it working")
+                    return
+                }
+                #expect(failure.written.hasPrefix("pressing `Delete`: "), "\(failure.written)")
+            }
         }
     }
 
@@ -310,5 +458,14 @@ struct PageTests {
                 _ = try await self.asked(by: .ann, in: work, on: node) { try await Page.shown(by: ofWork) }
             }
         }
+    }
+}
+
+/// How many times a follower was told.
+private actor Told {
+    private(set) var count = 0
+
+    func add() {
+        count += 1
     }
 }

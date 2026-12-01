@@ -1,7 +1,6 @@
 import AsyncHTTPClient
 import Logging
 import NIOCore
-import TurgaiDomain
 
 import struct Hummingbird.MediaType
 
@@ -25,7 +24,8 @@ public enum TelegramAPIError: Error, Equatable, Sendable {
 }
 
 extension TelegramAPIError {
-    var isAuthenticationFailure: Bool {
+    /// Whether Telegram refused the bot's token.
+    public var isAuthenticationFailure: Bool {
         switch self {
         case .httpStatus(401):
             true
@@ -401,6 +401,8 @@ extension TelegramAPIClient {
             guard (200..<300).contains(response.status.code) else {
                 if response.status.code == 429 {
                     let data = try await response.body.collect(upTo: 8 * 1024 * 1024)
+                    // How long Telegram says to wait: one that doesn't say is waited on as long as
+                    // its caller waits by itself.
                     let retryAfter = try? JSONDecoder()
                         .decode(TelegramAPIErrorResponse.self, from: data)
                         .parameters?.retryAfter
@@ -482,7 +484,7 @@ extension TelegramAPIClient {
                 let declared = response.headers.first(name: "Content-Type")?
                     .split(separator: ";", maxSplits: 1)
                     .first
-                    .map { $0.trimmed().lowercased() }
+                    .map { $0.filter { !$0.isWhitespace }.lowercased() }
                 return TelegramFileData(
                     body: Data(body.readableBytesView),
                     contentType: Self.contentType(declared, ofFileAt: filePath)

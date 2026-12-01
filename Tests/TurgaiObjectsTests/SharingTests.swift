@@ -3,12 +3,11 @@ import EventSourcing
 import Foundation
 import Testing
 import TurgaiCalls
-import TurgaiDomain
 
 import struct AnyLanguageModel.GeneratedContent
 
-@testable import TurgaiApplication
 @testable import TurgaiObjects
+@testable import TurgaiPeople
 @testable import TurgaiSpaces
 
 /// An object is shared through share_object, with the chat the turn came in through, by whoever may
@@ -46,13 +45,13 @@ struct SharingTests {
     func whoeverMayChangeItSharesItWithTheirChat() async throws {
         let store = MemoryEventStore()
         try await withClusterSystem("sharing", store: store, hostsVirtualActors: true, people: [ann, bob]) { node in
-            let objects = try await DynamicObjects.of(family, on: node)
+            let objects = try await DynamicObjects.of(family.address, on: node)
             let id = try await self.as(ann) {
                 try await objects.create(name: "Tally", spec: .new(try Script(code: counter, type: "Counter")))
             }
             let object = try await self.as(ann) { try await objects.held(id) }
             let annSession = ObjectSession(
-                in: family, objects: try await DynamicObjects.of(family, on: node),
+                in: family, objects: try await DynamicObjects.of(family.address, on: node),
                 actorSystem: node)
             let tally = try await self.as(ann) { try await annSession.id(written: "tally") }
 
@@ -62,7 +61,7 @@ struct SharingTests {
 
             // Bob reads it, and still can't change who may.
             let bobSession = ObjectSession(
-                in: family, objects: try await DynamicObjects.of(family, on: node),
+                in: family, objects: try await DynamicObjects.of(family.address, on: node),
                 actorSystem: node)
             let bobsTally = try await self.as(bob) { try await bobSession.id(written: "tally") }
             await #expect(throws: ObjectToolError.failed(NotAllowed(.write).description)) {
@@ -97,19 +96,20 @@ struct SharingTests {
             objects: [:], lasting: ["Counter"])
         try await withClusterSystem("sharing", store: MemoryEventStore(), hostsVirtualActors: true, people: [ann, bob])
         { node in
-            let objects = try await DynamicObjects.of(family, on: node)
+            let objects = try await DynamicObjects.of(family.address, on: node)
             let drinksID = try await self.as(ann) {
                 _ = try await objects.create(name: "Counter", spec: .new(try Script(code: counter, type: "Counter")))
                 return try await objects.create(
                     name: "Drinks", spec: .new(try Script(code: drinks, type: "Drinks", uses: uses)))
             }
             let desk = try await self.as(ann) { try await objects.held(drinksID) }
-            try await self.as(ann) { try await desk.share(with: .group(family, .members), .read) }
+            try await self.as(ann) { try await desk.share(with: .group(family.address, .members), .read) }
 
             // Bob uses Drinks, and through it the tea it holds.
             #expect(try await self.as(bob) { try await desk.respond("addTea", arguments: [:]).reply } == .integer(1))
             // Not the tea itself, nor does Ann: it's what Drinks holds.
-            let tea = try await DynamicObject.identified(by: ObjectIdentity(rawValue: "tea"), in: family, on: node)
+            let tea = try await DynamicObject.identified(
+                by: ObjectIdentity(rawValue: "tea"), in: family.address, on: node)
             await #expect(throws: NotAllowed(.read)) {
                 try await self.as(bob) { _ = try await tea.respond("add", arguments: [:]) }
             }

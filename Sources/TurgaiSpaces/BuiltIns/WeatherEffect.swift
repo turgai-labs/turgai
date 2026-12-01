@@ -1,6 +1,6 @@
 import DiscoverableActors
 import Hail
-import TurgaiDomain
+import TurgaiEssentials
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials

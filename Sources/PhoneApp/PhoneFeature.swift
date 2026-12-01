@@ -58,6 +58,11 @@ struct PhoneFeature {
                 state.showsOpen = true
                 return .none
 
+            // The open page's object was removed: back to the spaces.
+            case .app(.openPage(.removed)):
+                state.showsOpen = false
+                return .none
+
             // Another space: its spaces' side first.
             case .app(.sidebar(.spaceSwitched)):
                 state.showsOpen = false

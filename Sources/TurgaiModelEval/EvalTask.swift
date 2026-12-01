@@ -3,10 +3,9 @@ import DistributedCluster
 import Foundation
 import Hail
 import Mosaic
-import TurgaiApplication
 import TurgaiCalls
-import TurgaiDomain
 import TurgaiObjects
+import TurgaiPeople
 import TurgaiSpaces
 
 /// Something to ask for, and how to tell it was done.
@@ -61,9 +60,12 @@ struct EvalTask: Sendable {
     /// Someone else in the eval's chat, and someone outside it: whom sharing with the chat lets in,
     /// and whom it doesn't.
     private static let inTheChat = CallScope(
-        .account(UUID()), in: EvalNode.space, may: .members, groups: [.members], allowed: [])
+        TurgaiPeople.UserID.account(UUID()).actor, in: EvalNode.space.address, may: .members, groups: [.members],
+        granted: [], allowedOnce: [])
     private static let outside = CallScope(
-        .account(UUID()), in: SpaceID(), may: .members, groups: [.members], allowed: [])
+        TurgaiPeople.UserID.account(UUID()).actor, in: SpaceID().address, may: .members, groups: [.members],
+        granted: [], allowedOnce: []
+    )
 
     /// A planner, whose every plan starts the same way, so an answer can be told to be its.
     private static let planner = EvalAgent(
@@ -127,6 +129,25 @@ struct EvalTask: Sendable {
                 }
             },
             answered: has("3200")),
+        // Back and forth between two objects: the log follows the counter's events, and each new
+        // thing to log needs the counter to announce it first.
+        EvalTask(
+            request: "Make a Coffee Counter I can add cups to and reset, and a Coffee Log that keeps a list of lines.",
+            then: [
+                "Have the Coffee Log follow the Coffee Counter's events and write a line each time a cup is added.",
+                "Also have the log write a line when the counter is reset.",
+            ],
+            followUp: "Add two cups and reset the counter. What does the log say?",
+            stateAddresses: ["coffee-counter", "coffee-log"],
+            // The counter's back at 0, and the log has a line about the reset, which only the
+            // reset's event could have written.
+            stateMatches: { state in
+                let objects = ["coffee-counter", "coffee-log"]
+                let counter = section("coffee-counter", of: state, among: objects)
+                return counter.range(of: #"(?:^|[\s,{"])\w+"?:\s*0(?:\.0)?(?:$|[,;\s}])"#, options: .regularExpression)
+                    != nil && section("coffee-log", of: state, among: objects).lowercased().contains("reset")
+            },
+            answered: has("reset")),
         EvalTask(
             request: "Ask the planner what I should do first on Saturday, and tell me.",
             agents: [planner],
@@ -165,6 +186,17 @@ struct EvalTask: Sendable {
         }
         let later = numbers(after)
         return numbers(before).contains { later.contains($0 + 1) }
+    }
+
+    /// What the state says of the object `handle`: the lines after its name, up to the next of
+    /// `objects`'. A field whose value follows on lines of its own, `lines:`, isn't an object.
+    private static func section(_ handle: String, of state: String, among objects: [String]) -> String {
+        let lines = state.components(separatedBy: .newlines)
+        guard let start = lines.firstIndex(of: "\(handle):") else { return "" }
+        let headings = Set(objects.map { "\($0):" })
+        let rest = lines[(start + 1)...]
+        let end = rest.firstIndex { headings.contains($0) } ?? rest.endIndex
+        return rest[..<end].joined(separator: "\n")
     }
 
     private static func has(_ words: String...) -> @Sendable (String) -> Bool {
@@ -228,13 +260,10 @@ struct EvalTask: Sendable {
 
     /// What each object at `addresses` holds now, as its page shows its current values; the first
     /// one missing, with what the request made instead.
-    private static func state(of addresses: [String], created: [String], on node: EvalNode) async
+    private static func state(of addresses: [String], created: [String], on node: EvalNode) async throws
         -> (text: String, missing: String?)
     {
-        guard
-            let session = try? await ObjectSession(
-                in: EvalNode.space, actorSystem: node.system, agents: [], builtIns: [])
-        else { return ("The eval's space isn't there.", nil) }
+        let session = try await ObjectSession(in: EvalNode.space, actorSystem: node.system, agents: [], builtIns: [])
         let made: String = created.isEmpty ? "none" : created.joined(separator: ", ")
         var text = ""
         var missing: String?
@@ -264,14 +293,11 @@ struct EvalTask: Sendable {
     private static func savedCode(of created: [String], on system: ClusterSystem) async throws -> String? {
         guard !created.isEmpty else { return nil }
         var saved: [String] = []
+        let objects = try await DynamicObjects.of(reachedBy: try await EvalNode.space.reference(on: system), on: system)
         for handle in created {
-            // The object, by its id.
-            guard
-                let object = try? await DynamicObject.identified(
-                    by: ObjectIdentity(rawValue: handle), in: EvalNode.space, on: system),
-                let code = try? await object.source.code
-            else { continue }
-            saved.append("\(handle):\n\(code)")
+            // The object, by its id, when it's made.
+            guard let object = try await objects.existing(ObjectIdentity(rawValue: handle)) else { continue }
+            saved.append("\(handle):\n\(try await object.source.code)")
         }
         return saved.isEmpty ? nil : saved.joined(separator: "\n\n")
     }
@@ -284,13 +310,15 @@ struct EvalTask: Sendable {
         let agent = try await node.freshAgent()
         var turns: [RecordedTurn] = []
         for asked in [request] + then {
-            turns.append(await RecordedTurn.send(asked, to: agent, on: node.system))
+            turns.append(try await node.send(asked, to: agent))
         }
-        guard let made = turns.flatMap(\.calls).compactMap(Self.createdHandle(from:)).first,
-            let access = try? await DynamicObject.identified(
-                by: ObjectIdentity(rawValue: made), in: EvalNode.space, on: node.system
-            ).access
-        else { return (turns, turns.compactMap(\.failure).first ?? "No object was made.") }
+        guard let made = turns.flatMap(\.calls).compactMap(Self.createdHandle(from:)).first else {
+            return (turns, turns.compactMap(\.failure).first ?? "No object was made.")
+        }
+        let access = try await DynamicObject.identified(
+            by: ObjectIdentity(rawValue: made), reachedBy: try await EvalNode.space.reference(on: node.system),
+            on: node.system
+        ).access
         turns.append(RecordedTurn(answer: "Who may use \(made): \(access.levels)"))
         return (turns, allowed(access) ? nil : "Shared otherwise than asked: \(access.levels)")
     }
@@ -303,7 +331,7 @@ struct EvalTask: Sendable {
         let agent = try await node.freshAgent()
         var turns: [RecordedTurn] = []
         for asked in [request] + then {
-            turns.append(await RecordedTurn.send(asked, to: agent, on: node.system))
+            turns.append(try await node.send(asked, to: agent))
         }
         let created = turns.flatMap(\.calls).compactMap(Self.createdHandle(from:))
         if let saved = try await Self.savedCode(of: created, on: node.system) {
@@ -313,7 +341,8 @@ struct EvalTask: Sendable {
             return (turns, turns.compactMap(\.failure).first ?? "No object was made.")
         }
         let object = try await DynamicObject.identified(
-            by: ObjectIdentity(rawValue: made), in: EvalNode.space, on: node.system)
+            by: ObjectIdentity(rawValue: made), reachedBy: try await EvalNode.space.reference(on: node.system),
+            on: node.system)
         let first: LayoutShown
         do {
             first = try await Page.shown(by: object)
@@ -363,9 +392,9 @@ struct EvalTask: Sendable {
         let agent = try await node.freshAgent()
         var turns: [RecordedTurn] = []
         for asked in [request] + then {
-            turns.append(await RecordedTurn.send(asked, to: agent, on: node.system))
+            turns.append(try await node.send(asked, to: agent))
         }
-        turns.append(await RecordedTurn.send(followUp, to: agent, on: node.system))
+        turns.append(try await node.send(followUp, to: agent))
         // Successful object actions return a page landing with null tool output. Read the
         // object's actual state after the turn, so the eval measures what changed rather
         // than whether the action's output happened to contain the answer.
@@ -377,7 +406,7 @@ struct EvalTask: Sendable {
         var stateText = ""
         var missing: String?
         if !addresses.isEmpty {
-            let state = await Self.state(of: addresses, created: created, on: node)
+            let state = try await Self.state(of: addresses, created: created, on: node)
             stateText = state.text
             missing = state.missing
             turns.append(RecordedTurn(answer: "Object state after the request:\n" + stateText))
@@ -421,7 +450,7 @@ struct EvalTask: Sendable {
                     failure = paged.failure
                 case .asks, .sends:
                     let agent = try await node.freshAgent()
-                    turns.append(await RecordedTurn.send(request, to: agent, on: node.system))
+                    turns.append(try await node.send(request, to: agent))
                 }
             }
         } catch {

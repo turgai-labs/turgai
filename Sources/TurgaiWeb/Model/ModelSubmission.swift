@@ -1,8 +1,7 @@
 import AnyLanguageModel
 import Hail
 import TurgaiAgents
-import TurgaiApplication
-import TurgaiDomain
+import TurgaiSpaces
 
 /// A bot's model as its form gives it, read but not yet checked: where it runs, the model, the key
 /// it's reached with, and the window typed, when one is.
@@ -27,11 +26,12 @@ struct ModelSubmission: Sendable {
             }
         }
 
-        /// Its value: a kept one's as `credentials` has it, when it can be read.
-        func value(in credentials: AgentCredentialStore) async -> String? {
+        /// Its value: a kept one's as `credentials` has it. Refused when it can't be read, so it's
+        /// never asked with no key as if it had none.
+        func value(in credentials: AgentCredentialStore) async throws -> String? {
             switch self {
             case .none: nil
-            case .kept(let reference): try? await credentials.value(for: reference)
+            case .kept(let reference): try await credentials.value(for: reference)
             case .typed(let value): value
             }
         }
@@ -49,7 +49,7 @@ struct ModelSubmission: Sendable {
     ///   it; `CancellationError`, when it's cancelled.
     func checked(credentials: AgentCredentialStore) async throws -> CheckedModel {
         let details: ModelDetails?
-        switch try await location.checkAvailability(of: model, key: await key.value(in: credentials)) {
+        switch try await location.checkAvailability(of: model, key: try await key.value(in: credentials)) {
         case .available(let checked):
             details = checked
         case .unavailable(let reason):

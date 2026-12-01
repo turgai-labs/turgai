@@ -1,6 +1,10 @@
 import ComposableArchitecture
 import Foundation
+import OSLog
 import TurgaiModels
+
+/// What the profile does that no one sees, as Console shows it.
+private let log = Logger(subsystem: "Turgai", category: "profile")
 
 /// The signed-in person's profile: who they are, what's remembered about them, whether what they
 /// say is remembered, forgetting all of it once they say so again, and signing out. While it's
@@ -13,8 +17,8 @@ package struct ProfileFeature {
     package enum Memory: Equatable {
         case reading
         case read(MemorySummary)
-        /// It couldn't be read or forgotten, and why.
-        case failed(String)
+        /// It couldn't be read, and why.
+        case failed(ScreenFailure)
     }
 
     /// A remembered name, as a line of the profile shows it: how far under the person it is, and
@@ -42,17 +46,17 @@ package struct ProfileFeature {
     package struct State: Equatable {
         /// Who it's for: none until someone's signed in.
         package var session: Session?
-        /// Who's signed in, once it's read.
-        package var me: Me?
+        /// Who's signed in, as it's read.
+        package var me: Screen<Me> = .loading
         package var memory = Memory.reading
-        /// Why remembering couldn't be turned on or off, when it couldn't.
-        package var rememberingProblem: String?
+        /// Why the last change to what's remembered didn't work, when it didn't: it's as it was.
+        package var problem: String?
         /// Asking whether to forget everything, while it asks.
         @Presents package var alert: AlertState<Action.Alert>?
 
         /// What the account button and the profile show: the first letter of the name, once it's read.
-        package var initial: String { me.map { $0.name.prefix(1).uppercased() } ?? "" }
-        package var name: String { me?.name ?? "" }
+        package var initial: String { me.loaded.map { $0.name.prefix(1).uppercased() } ?? "" }
+        package var name: String { me.loaded?.name ?? "" }
         /// Someone's signed in: the profile is theirs.
         package var isSignedIn: Bool { session != nil }
 
@@ -61,7 +65,7 @@ package struct ProfileFeature {
             case .reading: .reading
             case .read(let summary) where summary.nodes.isEmpty: .note("Nothing is remembered about you yet.")
             case .read(let summary): .lines(Self.lines(of: summary.nodes, under: []))
-            case .failed(let why): .note(why)
+            case .failed(let failure): .note(failure.words)
             }
         }
 
@@ -92,21 +96,26 @@ package struct ProfileFeature {
         /// Someone's signed in as `session`: who they are is read.
         case signedIn(Session)
         case meLoaded(Me)
+        /// Who they are couldn't be read: the screen says why, or, when the connection dropped, it's
+        /// read again once the profile is shown.
+        case meFailed(Failure)
         /// The profile is shown: it joins their memory and reads it, and reads it again as it
         /// changes, until it's closed.
         case shown
         /// The profile is closed.
         case hidden
         case memoryLoaded(MemorySummary)
-        case memoryFailed(String)
+        case memoryFailed(Failure)
         /// Forget Everything…: it's asked again.
         case forgetTapped
         case alert(PresentationAction<Alert>)
         case forgotten
+        /// Forgetting didn't work: it's as it was.
+        case forgetFailed(Failure)
         /// The remembering switch, turned on or off.
         case rememberingToggled(Bool)
         /// Turning it on or off didn't work: it's as it was.
-        case rememberingFailed(MemorySummary.Remembering)
+        case rememberingFailed(MemorySummary.Remembering, Failure)
         /// Sign Out: the app signs them out.
         case signOutTapped
 
@@ -125,34 +134,25 @@ package struct ProfileFeature {
             switch action {
             case .signedIn(let session):
                 state.session = session
-                return .run { send in
-                    if let me = try? await server.me(session) { await send(.meLoaded(me)) }
-                }
+                state.me = .loading
+                return readMe(as: session)
 
             case .meLoaded(let me):
-                state.me = me
+                state.me = .loaded(me)
+                return .none
+
+            case .meFailed(.screen(let failure)):
+                state.me = .failed(failure)
+                return .none
+
+            case .meFailed(.disconnected):
+                // Read again once the profile is shown, as the connection is back.
                 return .none
 
             case .shown:
                 state.memory = .reading
-                return .run { send in
-                    // Listened to before it's joined, so no change after its answer goes unheard;
-                    // what's remembered now, its answer tells.
-                    let heard = await chat.events()
-                    do {
-                        guard let now = try await chat.join(.memory), case .memory(let summary) = now.payload else {
-                            throw LiveSocketError.refused
-                        }
-                        await send(.memoryLoaded(summary))
-                    } catch {
-                        await send(.memoryFailed("Couldn't read what's remembered."))
-                    }
-                    for await event in heard {
-                        if case .memory(let summary) = event.payload { await send(.memoryLoaded(summary)) }
-                    }
-                    await Task { try? await chat.perform(.leave(.memory)) }.value
-                }
-                .cancellable(id: CancelID.memory, cancelInFlight: true)
+                let readingMe = state.me.loaded == nil ? state.session.map(readMe(as:)) : nil
+                return .merge(readingMe ?? .none, followMemory())
 
             case .hidden:
                 return .cancel(id: CancelID.memory)
@@ -161,8 +161,12 @@ package struct ProfileFeature {
                 state.memory = .read(summary)
                 return .none
 
-            case .memoryFailed(let why):
-                state.memory = .failed(why)
+            case .memoryFailed(.screen(let failure)):
+                state.memory = .failed(failure)
+                return .none
+
+            case .memoryFailed(.disconnected):
+                // Joined again as the connection is back, which tells what's remembered then.
                 return .none
 
             case .forgetTapped:
@@ -170,12 +174,13 @@ package struct ProfileFeature {
                 return .none
 
             case .alert(.presented(.forgetConfirmed)):
+                state.problem = nil
                 return .run { send in
                     do {
                         try await chat.perform(.forgetMemory)
                         await send(.forgotten)
                     } catch {
-                        await send(.memoryFailed("Couldn't forget it. Try again."))
+                        await send(.forgetFailed(Failure(error)))
                     }
                 }
 
@@ -187,23 +192,27 @@ package struct ProfileFeature {
                 state.memory = .read(MemorySummary(nodes: [], remembering: summary.remembering))
                 return .none
 
+            case .forgetFailed(let failure):
+                state.problem = Self.notChanged(failure)
+                return .none
+
             case .rememberingToggled(let on):
                 let remembering: MemorySummary.Remembering = on ? .on : .off
                 guard case .read(let summary) = state.memory, summary.remembering != remembering else { return .none }
                 state.memory = .read(MemorySummary(nodes: summary.nodes, remembering: remembering))
-                state.rememberingProblem = nil
+                state.problem = nil
                 return .run { send in
                     do {
                         try await chat.perform(.setRemembering(remembering))
                     } catch {
-                        await send(.rememberingFailed(summary.remembering))
+                        await send(.rememberingFailed(summary.remembering, Failure(error)))
                     }
                 }
 
-            case .rememberingFailed(let was):
+            case .rememberingFailed(let was, let failure):
                 guard case .read(let summary) = state.memory else { return .none }
                 state.memory = .read(MemorySummary(nodes: summary.nodes, remembering: was))
-                state.rememberingProblem = "Couldn't change it. Try again."
+                state.problem = Self.notChanged(failure)
                 return .none
 
             case .signOutTapped:
@@ -211,6 +220,51 @@ package struct ProfileFeature {
             }
         }
         .ifLet(\.$alert, action: \.alert)
+    }
+
+    /// Who's signed in as `session`, read: what it says, or why it couldn't be read.
+    private func readMe(as session: Session) -> Effect<Action> {
+        .run { send in
+            do {
+                await send(.meLoaded(try await server.me(session)))
+            } catch {
+                await send(.meFailed(Failure(error)))
+            }
+        }
+    }
+
+    /// Why a change to what's remembered didn't happen, in words: it's as it was.
+    private static func notChanged(_ failure: Failure) -> String {
+        switch failure {
+        case .disconnected: "It wasn't changed: the connection dropped. Try again once it's back."
+        case .screen(let failure): "It wasn't changed: \(failure.words)"
+        }
+    }
+
+    /// Their memory followed while the profile is shown: joined, and read again as it changes.
+    private func followMemory() -> Effect<Action> {
+        .run { send in
+            let heard = await chat.events()
+            do {
+                guard let now = try await chat.join(.memory), case .memory(let summary) = now.payload else {
+                    throw LiveSocketError.refused
+                }
+                await send(.memoryLoaded(summary))
+            } catch {
+                await send(.memoryFailed(Failure(error)))
+            }
+            for await event in heard {
+                if case .memory(let summary) = event.payload { await send(.memoryLoaded(summary)) }
+            }
+            await Task {
+                do {
+                    try await chat.perform(.leave(.memory))
+                } catch {
+                    log.info("Memory not left: \(error, privacy: .public)")
+                }
+            }.value
+        }
+        .cancellable(id: CancelID.memory, cancelInFlight: true)
     }
 }
 

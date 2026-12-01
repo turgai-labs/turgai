@@ -53,10 +53,10 @@ struct ObjectsFeatureTests {
 
         let task = await store.send(.spaceChanged(family)) { $0.space = self.family }
         heard.yield(LiveEvent(payload: .objects(space: family, objects: [listing(mac)])))
-        await store.receive(\.changed) { $0.listing = .live([self.mac]) }
+        await store.receive(\.changed) { $0.listing = .loaded([self.mac]) }
         heard.yield(LiveEvent(payload: .objects(space: SpaceID(rawValue: "work"), objects: [listing(reminders)])))
         heard.yield(LiveEvent(payload: .objects(space: family, objects: [listing(mac), listing(reminders)])))
-        await store.receive(\.changed) { $0.listing = .live([self.mac, self.reminders]) }
+        await store.receive(\.changed) { $0.listing = .loaded([self.mac, self.reminders]) }
         heard.finish()
         await task.finish()
         #expect(asked.value == [.join(.objects(space: family)), .leave(.objects(space: family))])
@@ -87,11 +87,11 @@ struct ObjectsFeatureTests {
 
     @Test
     func aRefusedShareSaysWhoMayShare() async {
-        struct Refused: Error {}
+        let refused = ChatError(code: "not_allowed", message: "Only someone who may change it can share it.")
         let store = TestStore(initialState: ObjectsFeature.State(space: family)) {
             ObjectsFeature()
         } withDependencies: {
-            $0.objects.share = { _, _, _ in throw Refused() }
+            $0.objects.share = { _, _, _ in throw ServerRefusal(error: refused) }
         }
 
         await store.send(.share(MadeObjectID(rawValue: "tally"), .read))
@@ -117,7 +117,7 @@ struct ObjectsFeatureTests {
 
         await store.send(.appeared)
         await store.receive(\.loaded) {
-            $0.content = .shown([
+            $0.content = .loaded([
                 .heading("Mac"), .text("This computer."), .code(language: "yaml", "takes:\n- status()"),
             ])
         }

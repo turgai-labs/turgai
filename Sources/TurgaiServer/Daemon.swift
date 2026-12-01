@@ -14,7 +14,11 @@ struct Daemon: Service {
         try await withTaskCancellationOrGracefulShutdownHandler {
             try await system.terminated
         } onCancelOrGracefulShutdown: {
-            _ = try? system.shutdown()
+            do {
+                try system.shutdown()
+            } catch {
+                system.log.error("The node didn't shut down", metadata: ["error": "\(error)"])
+            }
         }
     }
 }

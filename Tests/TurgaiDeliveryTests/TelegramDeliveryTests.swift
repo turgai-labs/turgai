@@ -1,9 +1,9 @@
 import Foundation
 import Testing
-import TurgaiDomain
+import TurgaiConversations
 import TurgaiTelegram
 
-@testable import TurgaiApplication
+@testable import TurgaiPeople
 @testable import TurgaiSpaces
 
 @Test

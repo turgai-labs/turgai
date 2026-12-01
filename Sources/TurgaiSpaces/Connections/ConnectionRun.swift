@@ -1,12 +1,16 @@
+import AttributedCalls
 import Distributed
 import DistributedCluster
 import Hail
-import TurgaiDomain
+import RunningActors
+import TurgaiCalls
+import TurgaiConversations
 import VirtualActors
 
 /// A space's connection running: one of the space's own, which the space tells how its connection
-/// should run each time that changes, as it starts, and to stop. A run that stops by itself starts
-/// again a while later.
+/// should run each time that changes, and to stop. While it runs, it's kept running: after a
+/// restart the node brings it back, and it asks its space how to run then, which wakes the space.
+/// A run that stops by itself starts again a while later.
 @VirtualActor
 public distributed actor ConnectionRun {
     public typealias ActorSystem = ClusterSystem
@@ -26,11 +30,18 @@ public distributed actor ConnectionRun {
     private var running: (connection: Connection, task: Task<Void, Never>)?
     /// Why it last stopped by itself, until it runs again as set up anew.
     private var stopped: ConnectionStopped?
-    /// How a file of one of its chats is got, while its platform serves it.
-    private var fetch: Fetch?
+    /// How its platform is reached, while it serves it.
+    private var serving: Serving?
 
     /// How a file of one of a connection's chats is got from its platform.
     public typealias Fetch = @Sendable (AttachmentID) async throws -> ToolData
+
+    /// How a connection's platform is reached while it serves it: a file of one of its chats got,
+    /// and what happens in a chat's conversation shown in the chat.
+    public struct Serving: Sendable {
+        public let fetch: Fetch
+        public let show: @Sendable (OutboundEvent, ConversationID) async -> Told
+    }
 
     public init(actorSystem: ClusterSystem, dependency: Config) async throws {
         self.actorSystem = actorSystem
@@ -42,8 +53,27 @@ public distributed actor ConnectionRun {
         -> ConnectionRun
     {
         try await system.virtualActors.getActor(
-            identifiedBy: .owned(by: space, "connection", connection.description),
+            identifiedBy: actorID(of: connection, in: space),
             dependency: Config(space: space, connection: connection))
+    }
+
+    /// How a run kept running is brought back as a node starts: it asks its space how to run now.
+    public static let recovery = RunningActors.Recovery.of(
+        ConnectionRun.self, dependency: Config.self, keptFor: Config.self
+    ) { run, config, _ in
+        // Its own doing, as a space's own actor: no one asked.
+        try await Call.asWork(of: actorID(of: config.connection, in: config.space)) { try await run.recovered() }
+    }
+
+    /// Brought back after a restart: it runs as its space says now, or stops, as when the
+    /// connection is off or removed, or the space is archived.
+    public distributed func recovered() async throws {
+        set(try await Space.identified(by: config.space, on: actorSystem).toRun(config.connection))
+    }
+
+    /// Its id: its space's, then its connection's there.
+    static func actorID(of connection: ConnectionID, in space: SpaceID) -> VirtualActorID {
+        .owned(by: space.address, "connection", connection.description)
     }
 
     /// It stays while it runs.
@@ -67,12 +97,12 @@ public distributed actor ConnectionRun {
     }
 
     /// Whether its chats' attachments can be got now: while its platform serves it.
-    public distributed var servesAttachments: Bool { fetch != nil }
+    public distributed var servesAttachments: Bool { serving != nil }
 
     /// The file `attachment` is, of a message in one of its chats, got from its platform.
     public distributed func attachment(_ attachment: AttachmentID) async throws -> ToolData {
-        guard let fetch else { throw ConnectionNotServing() }
-        return try await fetch(attachment)
+        guard let serving else { throw ConnectionNotServing() }
+        return try await serving.fetch(attachment)
     }
 
     /// Whether it's running, and why it last stopped by itself.
@@ -81,24 +111,33 @@ public distributed actor ConnectionRun {
     }
 
     /// `connection` run on its platform, and run again a while after it stops by itself, until
-    /// it's cancelled. Nothing keeps it across a restart: its space, started again, tells it how to
-    /// run then.
+    /// it's cancelled: kept running, so a restart brings it back.
     private func run(_ connection: Connection) -> Task<Void, Never> {
         let config = config
         let system = actorSystem
-        // How its platform tells it how its chats' files are got, while it serves it.
-        let serving: @Sendable (Fetch?) async -> Void = { [weak self] fetch in
-            await self?.whenLocal { $0.fetch = fetch }
+        let id = Self.actorID(of: config.connection, in: config.space)
+        // How its platform tells it how it's reached, while it serves it.
+        let serving: @Sendable (Serving?) async -> Void = { [weak self] serving in
+            await self?.whenLocal { $0.serving = serving }
         }
-        return Task { [weak self] in
+        return system.runningActors.keep(ConnectionRun.self, id: id, dependency: config, for: config) {
+            [weak self] in
             while !Task.isCancelled {
-                let why =
-                    switch connection.platform {
-                    case .telegram(let access):
-                        await TelegramConnections.run(
-                            connection, access: access, of: config.space, on: system,
-                            serving: serving)
-                    }
+                let why: ConnectionStopped
+                do {
+                    // Itself, wherever and whenever it runs, as its chats' conversations reach it.
+                    let itself: ConnectionRun = try await system.virtualActors.getActor(
+                        identifiedBy: id, dependency: config)
+                    why =
+                        switch connection.platform {
+                        case .telegram(let access):
+                            await TelegramConnections.run(
+                                connection, access: access, of: config.space, on: system, following: itself,
+                                serving: serving)
+                        }
+                } catch {
+                    why = ConnectionStopped("It isn't reached as itself: \(error)")
+                }
                 await serving(nil)
                 guard !Task.isCancelled else { return }
                 await self?.whenLocal { $0.stopped = why }
@@ -125,5 +164,16 @@ public struct ConnectionStatus: Codable, Hashable, Sendable {
     public init(running: Bool, stopped: ConnectionStopped?) {
         self.running = running
         self.stopped = stopped
+    }
+}
+
+extension ConnectionRun: ConversationFollower {
+    /// `event`, in `conversation`, one of its chats': shown in the chat while its platform serves
+    /// it, taken once it's sent there. A conversation that isn't one of its space's isn't one of
+    /// its chats.
+    public distributed func told(_ event: OutboundEvent, in conversation: ConversationAddress) async throws -> Told {
+        guard conversation.space == config.space.address else { return .unfollowed }
+        guard let serving else { return .missed }
+        return await serving.show(event, try ConversationID(conversation))
     }
 }

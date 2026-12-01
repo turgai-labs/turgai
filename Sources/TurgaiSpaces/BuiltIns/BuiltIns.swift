@@ -1,6 +1,6 @@
 import DiscoverableActors
 import DistributedCluster
-import TurgaiDomain
+import TurgaiCalls
 import TurgaiObjects
 
 /// A built-in object every space has: how its objects in a space are reached.
@@ -26,16 +26,15 @@ public struct BuiltIn: Sendable {
         var entries: [ObjectEntry] = []
         for builtIn in all {
             for object in try await builtIn.objects(space, objects, system) {
-                guard let virtual = object.id.virtualActorID, let description = try? await object.describe() else {
-                    continue
-                }
+                guard let virtual = object.id.virtualActorID else { continue }
+                let description = try await object.describe()
                 entries.append(
                     ObjectEntry(
                         id: .virtual(virtual), object: object, type: description.type,
                         description: description.description,
                         actions: description.actions.map { ObjectCatalog.signature($0.key, input: $0.value.input) }
                             .sorted(),
-                        events: description.events.keys.sorted()))
+                        events: description.events.keys.sorted(), conforms: description.conforms))
             }
         }
         return entries

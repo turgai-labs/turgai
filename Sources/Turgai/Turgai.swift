@@ -109,8 +109,14 @@ struct Serve: AsyncParsableCommand {
     private static func secretKey(environment: [String: String]) throws -> SecretKey {
         if let credentials = environment["CREDENTIALS_DIRECTORY"] {
             let file = URL(fileURLWithPath: credentials).appendingPathComponent("turgai-key")
-            guard let written = try? String(contentsOf: file, encoding: .utf8) else {
+            guard FileManager.default.fileExists(atPath: file.path) else {
                 throw ValidationError("Turgai runs under systemd but has no turgai-key credential.")
+            }
+            let written: String
+            do {
+                written = try String(contentsOf: file, encoding: .utf8)
+            } catch {
+                throw ValidationError("Turgai's turgai-key credential couldn't be read: \(error)")
             }
             return try SecretKey(base64: written)
         }

@@ -1,7 +1,8 @@
 import Distributed
 import DistributedCluster
 import EventSourcing
-import TurgaiDomain
+import TurgaiCalls
+import TurgaiConversations
 import VirtualActors
 
 #if canImport(FoundationEssentials)
@@ -23,9 +24,19 @@ public enum TelegramOffset: Codable, Sendable, Equatable, Hashable {
     }
 }
 
-/// That a Telegram connection read its bot's updates up to `offset`.
-public struct TelegramOffsetAdvanced: Codable, Sendable, Equatable {
-    public let offset: Int64
+/// What a Telegram connection keeps: how far it has read, and the chats it has talked in, so what
+/// they do by themselves reaches them after a restart.
+public struct TelegramCursorState: Codable, Sendable, Equatable {
+    public fileprivate(set) var offset: TelegramOffset = .beginning
+    /// Its chats talked in, the first first.
+    public fileprivate(set) var chats: [ConversationID] = []
+}
+
+/// What a Telegram connection keeps happening: it read its bot's updates up to an offset, or one of
+/// its chats was talked in for the first time.
+public enum TelegramCursorEvent: Codable, Sendable, Equatable {
+    case advanced(Int64)
+    case talkedIn(ConversationID)
 }
 
 /// Where a space's Telegram connection keeps how far it has read, so a restart reads on from there:
@@ -34,8 +45,8 @@ public struct TelegramOffsetAdvanced: Codable, Sendable, Equatable {
 @VirtualActor
 public distributed actor TelegramCursor {
     public typealias ActorSystem = ClusterSystem
-    public typealias Event = TelegramOffsetAdvanced
-    public typealias State = TelegramOffset
+    public typealias Event = TelegramCursorEvent
+    public typealias State = TelegramCursorState
     public typealias Dependency = Address
 
     /// Whose cursor it is: a connection of a space.
@@ -44,9 +55,9 @@ public distributed actor TelegramCursor {
         public let connection: ConnectionID
     }
 
-    public var state: TelegramOffset = .beginning
+    public var state = TelegramCursorState()
 
-    public let snapshotting: Snapshotting<TelegramOffsetAdvanced, TelegramOffset> = .every(
+    public let snapshotting: Snapshotting<TelegramCursorEvent, TelegramCursorState> = .every(
         numberOfEvents: 100, retention: .keepLast(1))
 
     public init(actorSystem: ClusterSystem, dependency address: Address) async throws {
@@ -62,22 +73,37 @@ public distributed actor TelegramCursor {
     {
         try await actorSystem.virtualActors.getActor(
             identifiedBy: VirtualActorID(
-                "cursor", "telegram", in: .owned(by: space, "connection", connection.description)),
+                "cursor", "telegram", in: .owned(by: space.address, "connection", connection.description)),
             dependency: Address(space: space, connection: connection))
     }
 
     /// How far it has read.
     public distributed func offset() -> TelegramOffset {
-        state
+        state.offset
+    }
+
+    /// Its chats talked in, the first first.
+    public distributed func chats() -> [ConversationID] {
+        state.chats
     }
 
     /// Read up to `offset`: nothing changes when it's read that far already.
     public distributed func advance(to offset: Int64) async throws {
-        if case .after(let current) = state, current >= offset { return }
-        try await emit(event: TelegramOffsetAdvanced(offset: offset))
+        try await emit { state in
+            if case .after(let current) = state.offset, current >= offset { return ([], ()) }
+            return ([.advanced(offset)], ())
+        }
     }
 
-    public func handleEvent(_ event: TelegramOffsetAdvanced) {
-        state = .after(event.offset)
+    /// `chat` talked in: one of its chats from now on.
+    public distributed func talked(in chat: ConversationID) async throws {
+        try await emit { state in (state.chats.contains(chat) ? [] : [.talkedIn(chat)], ()) }
+    }
+
+    public func handleEvent(_ event: TelegramCursorEvent) {
+        switch event {
+        case .advanced(let offset): state.offset = .after(offset)
+        case .talkedIn(let chat): state.chats.append(chat)
+        }
     }
 }

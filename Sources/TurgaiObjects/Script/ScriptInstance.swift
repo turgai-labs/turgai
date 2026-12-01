@@ -4,6 +4,7 @@ import DoppelRuntime
 import Foundation
 import ScopedEffect
 import Synchronization
+import TurgaiCalls
 
 /// An object's Swift, running: an instance of its actor, live in an interpreter of its own, as an
 /// Erlang process is its module running. What it holds stays in the instance between messages,
@@ -115,7 +116,11 @@ public final class ScriptInstance {
         }
         // Each as Swift says it, with what its notes say under it: what a protocol requires that's
         // missing.
-        let swift = SwiftCheck.problems(in: ObjectModule.objectFile, of: module).map { diagnostic in
+        // What the expansion wrote copies what the code wrote, whose problems are said there.
+        let expansion = ObjectModule.Expansion(source.code, type: source.type)
+        let swift = SwiftCheck.problems(in: ObjectModule.objectFile, of: module).filter {
+            !expansion.wrote(line: $0.line, column: $0.column)
+        }.map { diagnostic in
             CodeProblem(
                 line: diagnostic.line, span: diagnostic.code,
                 ([diagnostic.message] + diagnostic.notes).joined(separator: "; "))
@@ -155,6 +160,23 @@ public final class ScriptInstance {
         ).fields()
     }
 
+    /// Calls `handler` with `values`, in order, as the runtime does with what comes to it: an event
+    /// it follows, or a schedule that's due. It's called through its forwarder, so one that's
+    /// `private` is too. What it printed and announced comes back, as a message's does.
+    public func deliver(_ handler: String, _ values: [JSONValue]) async throws -> ObjectReply {
+        let run = Run()
+        do {
+            _ = try await Run.$current.withValue(run) {
+                try await object.call(
+                    RuntimeMacros.forwarder(of: handler), arguments: values.map { (nil, host.portable($0)) })
+            }
+            try await check()
+            return ObjectReply(reply: .null, printed: run.printed, announced: run.announced)
+        } catch {
+            throw Self.passed(error)
+        }
+    }
+
     /// Runs the `Task { … }` its code started as `id`, and gives back the events it announced.
     /// A refusal of what its scope didn't allow comes back as itself: it isn't its code's problem.
     public func runTask(_ id: Int) async throws -> [Announcement] {
@@ -186,6 +208,67 @@ public final class ScriptInstance {
             return try host.json(try await object.read(name))
         } catch {
             throw Self.problem(error)
+        }
+    }
+
+    /// Its property `name`, as ``read(_:)`` reads it, with the closures in it apart: what it shows
+    /// without them, and each by its place among the `items` it's in, outermost first, `[1, 0]` for
+    /// the first in the second. A layout's buttons are its closures.
+    public func showing(_ name: String) async throws(CodeProblem) -> (
+        shown: JSONValue, actions: [[Int]: DoppelFunction]
+    ) {
+        do {
+            var actions: [[Int]: DoppelFunction] = [:]
+            let shown = try Self.apart(try await object.value(of: name), at: [], into: &actions)
+            return (try host.json(shown), actions)
+        } catch {
+            throw Self.problem(error)
+        }
+    }
+
+    /// `value` without its closures, each kept in `actions` by its place among the items it's in.
+    private static func apart(_ value: DoppelValue, at place: [Int], into actions: inout [[Int]: DoppelFunction])
+        throws -> Portable
+    {
+        switch value {
+        case .function(let function):
+            actions[place] = function
+            return .null
+        case .array(let values):
+            return .array(try values.map { try apart($0, at: place, into: &actions) })
+        case .object(let members):
+            var kept: [(String, Portable)] = []
+            for (name, member) in members {
+                switch member {
+                case .function(let function):
+                    // What it does isn't shown: it's run when it's pressed.
+                    actions[place] = function
+                case .array(let items) where name == "items":
+                    var each: [Portable] = []
+                    for (index, item) in items.enumerated() {
+                        each.append(try apart(item, at: place + [index], into: &actions))
+                    }
+                    kept.append((name, .array(each)))
+                default:
+                    kept.append((name, try apart(member, at: place, into: &actions)))
+                }
+            }
+            return .object(kept)
+        default:
+            return try value.portable()
+        }
+    }
+
+    /// Runs `action`, a closure its code made, as a message's method runs: what it printed and
+    /// announced comes back, and a failure leaves it as a failed message does.
+    public func run(_ action: DoppelFunction) async throws -> ObjectReply {
+        let run = Run()
+        do {
+            _ = try await Run.$current.withValue(run) { try await action.call() }
+            try await check()
+            return ObjectReply(reply: .null, printed: run.printed, announced: run.announced)
+        } catch {
+            throw Self.passed(error)
         }
     }
 
@@ -267,7 +350,12 @@ public final class ScriptInstance {
 
     /// A refusal as itself, and anything else as its code's problem.
     private static func passed(_ error: any Error) -> any Error {
-        error as? EffectDenied ?? problem(error)
+        // What its scope didn't allow, or what it may not use, is itself: not its code's problem.
+        switch error {
+        case let denied as EffectDenied: denied
+        case let refused as NotAllowed: refused
+        default: problem(error)
+        }
     }
 
     private static func problem(_ error: any Error) -> CodeProblem {

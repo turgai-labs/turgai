@@ -104,22 +104,22 @@ Turgai is a set of Swift modules, with dependencies one way, from the domain up 
 
 | Module | What it is |
 | --- | --- |
-| `TurgaiDomain` | The values everything shares: identities, bots, connections, messages |
+| `TurgaiDomain` | The values the contexts share: identities, messages, requests |
 | `TurgaiCalls` | Who a call is on behalf of, and what they may do |
-| `TurgaiPeople` | People, and linking the ways in that are one human |
-| `TurgaiConversations` | Conversations, their people and their agents |
-| `TurgaiAgents` | Where bots' models run, and their keys |
-| `TurgaiSpaces` | Spaces: their people, groups, bots, connections and requests |
+| `TurgaiPeople` | People, linking the ways in that are one human, and what's told when their memory changes |
+| `TurgaiConversations` | Conversations, their people, and their bots' Hail agents |
+| `TurgaiAgents` | Bots, where their models run, and their keys |
+| `TurgaiSpaces` | Spaces: their people, groups, bots and the tools they offer them, requests, and connections, Telegram's among them |
 | `TurgaiMemory` | What's remembered about each person |
 | `TurgaiObjects` | Objects: checking their code, and running it as live actors |
-| `TurgaiHail` | Turgai's side of Hail: conversations' agents, and bots' roles |
-| `TurgaiApplication` | Tools, built-in objects, Telegram connections, authority |
-| `TurgaiTelegram` | Telegram's API |
+| `TurgaiTelegram` | Telegram's API, knowing nothing of Turgai |
+| `TurgaiAccounts` | Accounts, their sessions, and signing in |
 | `TurgaiPersistence` | Turgai's database, and the key secrets are sealed with |
 | `TurgaiModels` | The API's values |
 | `TurgaiWeb` | The web app and the API |
 | `TurgaiServer`, `Turgai` | The server, and its command |
-| `MacApp` | The Mac app |
+| `MacApp` | The Mac app's client: its windows, which ask Turgai what to show |
+| `MacServer` | Turgai inside the Mac app: the whole server, and its key in the Keychain |
 
 Underneath, every space, conversation, object and agent is a virtual actor on a cluster: reached
 by its id, activated when a message arrives, and rebuilt from its own journal. A space's rules are

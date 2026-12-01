@@ -1,6 +1,6 @@
 import DiscoverableActors
 import DistributedCluster
-import TurgaiDomain
+import TurgaiCalls
 import VirtualActors
 
 /// Objects by name, the way models and behaviors refer to them: `shop` or `Shop` for the shop,
@@ -50,7 +50,7 @@ public enum ObjectNames {
     /// offered there, an agent or a built-in object, by the name its id gives it. Two of
     /// one name are refused: neither is the one meant. A virtual actor is one object however many
     /// nodes offered it; this node's reference is the one used.
-    public static func object(named name: String, in space: SpaceID, using system: ClusterSystem) async throws
+    public static func object(named name: String, in space: SpaceAddress, using system: ClusterSystem) async throws
         -> (object: DiscoverableObject, description: ObjectDescription)?
     {
         var offered: [VirtualActorID: DiscoverableObject] = [:]

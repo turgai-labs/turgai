@@ -11,6 +11,7 @@ import TurgaiModels
 struct MainWindow: View {
     let session: Session
     @Bindable var store: StoreOf<AppFeature>
+    @Environment(\.openWindow) private var openWindow
 
     private static let sidebarWidth: CGFloat = 300
     /// Between the panel and the window's edges, and between the panel and the conversation.
@@ -18,57 +19,51 @@ struct MainWindow: View {
 
     var body: some View {
         ZStack {
-            WorkingField(hue: hue)
-            // The conversation keeps clear of the panel; the field runs under it.
-            MainPane(store: store, inset: chatInset, initial: initial, name: name)
-            LeftPanel(store: store, width: Self.sidebarWidth)
-                .padding(Self.gap)
-                // From the window's top, as the system's own sidebars are: the traffic lights sit in it.
-                .ignoresSafeArea(.container, edges: .top)
+            WorkingField(hue: store.sidebar.shownSpaceHue)
+            // What's open: the page opened from the panel, or else the open conversation. It keeps
+            // clear of the panel; the field runs under it.
+            Group {
+                if let page = store.scope(\.openPage, action: \.openPage) {
+                    PageContentView(content: page.content, pressRefused: page.pressRefused) {
+                        page.send(.pressed($0))
+                    }
+                    .navigationTitle(page.address.page.rawValue)
+                } else {
+                    ChatView(title: store.sidebar.openTitle, store: store.scope(\.chat, action: \.chat))
+                }
+            }
+            .safeAreaInset(edge: .top) {
+                if let reason = store.sessionNotKept {
+                    SessionNotKeptNote(reason: reason) { store.send(.sessionNotKeptDismissed) }
+                }
+            }
+            .safeAreaPadding(.leading, store.showsSidebar ? Self.sidebarWidth + Self.gap : 0)
+            .toolbar { WindowToolbar(initial: store.profile.initial, name: store.profile.me.loaded?.name) }
+            // The left panel's glass, as tall as the window and as wide as the panel when shown.
+            GeometryReader { geometry in
+                SidebarGlass(
+                    isShown: store.showsSidebar, size: CGSize(width: Self.sidebarWidth, height: geometry.size.height),
+                    toggle: { withAnimation(.panelMorph) { _ = store.send(.sidebarToggled) } }
+                ) {
+                    SpacesPanel(
+                        store: sidebar, pages: store.scope(\.pages, action: \.pages),
+                        openConversation: { sidebar.send(.selected($0)) }, openPage: { store.send(.pageOpened($0)) },
+                        openPageInWindow: { openWindow(id: WindowID.page, value: $0) })
+                }
+            }
+            .padding(Self.gap)
+            // From the window's top, as the system's own sidebars are: the traffic lights sit in it.
+            .ignoresSafeArea(.container, edges: .top)
         }
         .modifier(SidebarDialogs(store: sidebar))
+        .modifier(
+            RequestAlert(asked: store.requests.asked, problem: store.requests.problem) {
+                store.send(.requests(.answered($0, $1)))
+            })
     }
-
-    /// The shown space's color, the field's.
-    private var hue: SpaceHue { store.sidebar.shownSpaceHue }
-
-    /// Who's signed in: their initial, and their name, once it's read.
-    private var initial: String { store.profile.initial }
-
-    private var name: String? { store.profile.me?.name }
 
     private var sidebar: StoreOf<SidebarFeature> {
         store.scope(\.sidebar, action: \.sidebar)
-    }
-
-    /// How far the conversation keeps from the window's leading edge: the panel's room, when it's
-    /// shown.
-    private var chatInset: CGFloat {
-        store.showsSidebar ? Self.sidebarWidth + Self.gap : 0
-    }
-}
-
-/// What's open: the page opened from the panel, or else the open conversation; `inset` from the
-/// window's leading edge, and the window's toolbar over it.
-private struct MainPane: View {
-    let store: StoreOf<AppFeature>
-    /// The panel's room: what's open keeps its own margins.
-    let inset: CGFloat
-    /// Who's signed in: their initial, and their name, once it's read.
-    let initial: String
-    let name: String?
-
-    var body: some View {
-        Group {
-            if let page = store.scope(\.openPage, action: \.openPage) {
-                PageContentView(content: page.content) { page.send(.pressed($0)) }
-                    .navigationTitle(page.address.page.rawValue)
-            } else {
-                ChatView(title: store.sidebar.openTitle, store: store.scope(\.chat, action: \.chat))
-            }
-        }
-        .safeAreaPadding(.leading, inset)
-        .toolbar { WindowToolbar(initial: initial, name: name) }
     }
 }
 
@@ -83,26 +78,6 @@ private struct WindowToolbar: ToolbarContent {
         ToolbarItem(placement: .primaryAction) { AccountButton(initial: initial, name: name) }
             // A stamp of its own, not on the toolbar's glass.
             .sharedBackgroundVisibility(.hidden)
-    }
-}
-
-/// The left panel's glass, as tall as the window and `width` wide when shown.
-private struct LeftPanel: View {
-    let store: StoreOf<AppFeature>
-    let width: CGFloat
-    @Environment(\.openWindow) private var openWindow
-
-    var body: some View {
-        GeometryReader { geometry in
-            SidebarGlass(
-                isShown: store.showsSidebar, size: CGSize(width: width, height: geometry.size.height),
-                store: store.scope(\.sidebar, action: \.sidebar), pages: store.scope(\.pages, action: \.pages),
-                openPage: { store.send(.pageOpened($0)) },
-                openPageInWindow: { openWindow(id: WindowID.page, value: $0) }
-            ) {
-                withAnimation(.panelMorph) { _ = store.send(.sidebarToggled) }
-            }
-        }
     }
 }
 

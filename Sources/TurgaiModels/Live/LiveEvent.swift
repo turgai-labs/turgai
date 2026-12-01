@@ -16,8 +16,6 @@ public enum LiveEventKind: String, Codable, Sendable {
     case turnPartial = "turn.partial"
     case turnCompleted = "turn.completed"
     case turnFailed = "turn.failed"
-    case accessRequested = "access.requested"
-    case accessAnswered = "access.answered"
     case notice
     case conversations
     case spaces
@@ -35,9 +33,11 @@ public enum LiveEventKind: String, Codable, Sendable {
     case pages
     case page
     case pageFailed = "page.failed"
+    case pageRemoved = "page.removed"
     case tasks
     case taskKept = "task.kept"
     case taskEnded = "task.ended"
+    case requests
 }
 
 public struct LiveEvent: Codable, Equatable, Sendable {
@@ -86,17 +86,6 @@ public struct LiveEvent: Codable, Equatable, Sendable {
             turnID: TurnID?,
             error: ChatError
         )
-        /// Someone asked the conversation's admins for access.
-        case accessRequested(
-            conversationID: ConversationID,
-            request: AccessRequest
-        )
-        /// An admin answered it.
-        case accessAnswered(
-            conversationID: ConversationID,
-            requestID: UUID,
-            answer: AccessAnswer
-        )
         case notice(
             conversationID: ConversationID?,
             turnID: TurnID?,
@@ -142,6 +131,8 @@ public struct LiveEvent: Codable, Equatable, Sendable {
         case page(space: SpaceID, page: MadeObjectID, shown: PageShown)
         /// One of the space's pages can't be shown now, and why: in place of what it shows.
         case pageFailed(space: SpaceID, page: MadeObjectID, reason: String)
+        /// One of the space's pages was removed: wherever it's open, it closes.
+        case pageRemoved(space: SpaceID, page: MadeObjectID)
         /// The tasks of the space with this id the person may change, as they are as a connection
         /// joins ``LiveTopic/tasks(space:)``: each change follows.
         case tasks(space: SpaceID, tasks: [TaskListing])
@@ -149,6 +140,10 @@ public struct LiveEvent: Codable, Equatable, Sendable {
         case taskKept(space: SpaceID, task: TaskListing)
         /// The one with this id isn't due any more.
         case taskEnded(space: SpaceID, id: TaskListing.ID)
+        /// What waits for an answer in the space with this id that the person may give, oldest first:
+        /// to a connection that joined ``LiveTopic/requests(space:)``, as it joins and each time it
+        /// changes.
+        case requests(space: SpaceID, requests: [AccessRequest])
 
         public var type: LiveEventKind {
             switch self {
@@ -161,8 +156,6 @@ public struct LiveEvent: Codable, Equatable, Sendable {
             case .turnPartial: .turnPartial
             case .turnCompleted: .turnCompleted
             case .turnFailed: .turnFailed
-            case .accessRequested: .accessRequested
-            case .accessAnswered: .accessAnswered
             case .notice: .notice
             case .conversations: .conversations
             case .spaces: .spaces
@@ -180,9 +173,11 @@ public struct LiveEvent: Codable, Equatable, Sendable {
             case .pages: .pages
             case .page: .page
             case .pageFailed: .pageFailed
+            case .pageRemoved: .pageRemoved
             case .tasks: .tasks
             case .taskKept: .taskKept
             case .taskEnded: .taskEnded
+            case .requests: .requests
             }
         }
     }
@@ -198,10 +193,9 @@ public struct LiveEvent: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case type, conversationID, botID, turnID, you
         case status, phase, activity, message, messages, error, reply
-        case request, requestID, answer
         case conversation
         case ref, memory, tasks, task, id, space, listing
-        case objects, pages, shown, reason, state, conversations, spaces
+        case objects, pages, shown, reason, state, conversations, spaces, requests
     }
 
     public init(from decoder: Decoder) throws {
@@ -262,17 +256,6 @@ public struct LiveEvent: Codable, Equatable, Sendable {
                 turnID: try values.decodeIfPresent(TurnID.self, forKey: .turnID),
                 error: try values.decode(ChatError.self, forKey: .error)
             )
-        case .accessRequested:
-            payload = .accessRequested(
-                conversationID: try values.decode(ConversationID.self, forKey: .conversationID),
-                request: try values.decode(AccessRequest.self, forKey: .request)
-            )
-        case .accessAnswered:
-            payload = .accessAnswered(
-                conversationID: try values.decode(ConversationID.self, forKey: .conversationID),
-                requestID: try values.decode(UUID.self, forKey: .requestID),
-                answer: try values.decode(AccessAnswer.self, forKey: .answer)
-            )
         case .notice:
             payload = .notice(
                 conversationID: try values.decodeIfPresent(ConversationID.self, forKey: .conversationID),
@@ -314,6 +297,10 @@ public struct LiveEvent: Codable, Equatable, Sendable {
             payload = .reply(ref: try values.decode(PushRef.self, forKey: .ref), reply: reply)
         case .memory:
             payload = .memory(try values.decode(MemorySummary.self, forKey: .memory))
+        case .requests:
+            payload = .requests(
+                space: try values.decode(SpaceID.self, forKey: .space),
+                requests: try values.decode([AccessRequest].self, forKey: .requests))
         case .objects:
             payload = .objects(
                 space: try values.decode(SpaceID.self, forKey: .space),
@@ -332,6 +319,10 @@ public struct LiveEvent: Codable, Equatable, Sendable {
                 space: try values.decode(SpaceID.self, forKey: .space),
                 page: MadeObjectID(rawValue: try values.decode(String.self, forKey: .id)),
                 reason: try values.decode(String.self, forKey: .reason))
+        case .pageRemoved:
+            payload = .pageRemoved(
+                space: try values.decode(SpaceID.self, forKey: .space),
+                page: MadeObjectID(rawValue: try values.decode(String.self, forKey: .id)))
         case .tasks:
             payload = .tasks(
                 space: try values.decode(SpaceID.self, forKey: .space),
@@ -387,13 +378,6 @@ public struct LiveEvent: Codable, Equatable, Sendable {
             try values.encode(conversationID, forKey: .conversationID)
             try values.encodeIfPresent(turnID, forKey: .turnID)
             try values.encode(error, forKey: .error)
-        case .accessRequested(let conversationID, let request):
-            try values.encode(conversationID, forKey: .conversationID)
-            try values.encode(request, forKey: .request)
-        case .accessAnswered(let conversationID, let requestID, let answer):
-            try values.encode(conversationID, forKey: .conversationID)
-            try values.encode(requestID, forKey: .requestID)
-            try values.encode(answer, forKey: .answer)
         case .notice(let conversationID, let turnID, let error):
             try values.encodeIfPresent(conversationID, forKey: .conversationID)
             try values.encodeIfPresent(turnID, forKey: .turnID)
@@ -431,6 +415,9 @@ public struct LiveEvent: Codable, Equatable, Sendable {
         case .objects(let space, let objects):
             try values.encode(space, forKey: .space)
             try values.encode(objects, forKey: .objects)
+        case .requests(let space, let requests):
+            try values.encode(space, forKey: .space)
+            try values.encode(requests, forKey: .requests)
         case .pages(let space, let pages):
             try values.encode(space, forKey: .space)
             try values.encode(pages, forKey: .pages)
@@ -442,6 +429,9 @@ public struct LiveEvent: Codable, Equatable, Sendable {
             try values.encode(space, forKey: .space)
             try values.encode(page.rawValue, forKey: .id)
             try values.encode(reason, forKey: .reason)
+        case .pageRemoved(let space, let page):
+            try values.encode(space, forKey: .space)
+            try values.encode(page.rawValue, forKey: .id)
         case .tasks(let space, let tasks):
             try values.encode(space, forKey: .space)
             try values.encode(tasks, forKey: .tasks)

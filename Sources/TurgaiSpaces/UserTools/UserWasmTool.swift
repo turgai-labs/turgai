@@ -1,0 +1,134 @@
+import AnyLanguageModel
+import Hail
+import HailCore
+import TurgaiEssentials
+
+#if canImport(FoundationEssentials)
+    import FoundationEssentials
+#else
+    import Foundation
+#endif
+
+/// A user-authored WebAssembly tool.
+///
+/// The model input remains ``GeneratedContent`` all the way from Hail's tool
+/// boundary to the effect. The runner receives its JSON representation on
+/// stdin; the Wasm module owns the meaning of that JSON and writes its result
+/// to stdout. The module never becomes a native executable or a shell command.
+public struct UserWasmTool: HailCore.Tool {
+    public typealias Input = GeneratedContent
+    public typealias Effect = ProcessEffect
+
+    public let tool: UserTool
+    public let runnerURL: URL
+    public let workspaceRoot: String
+    public let maximumOutputCharacters: Int
+
+    public init(
+        tool: UserTool,
+        runnerURL: URL,
+        workspaceRoot: String,
+        maximumOutputCharacters: Int = 4096
+    ) {
+        self.tool = tool
+        self.runnerURL = runnerURL
+        self.workspaceRoot = workspaceRoot
+        self.maximumOutputCharacters = max(1, maximumOutputCharacters)
+    }
+
+    public var name: String { tool.name }
+    public var description: String { tool.description }
+    public var schema: ToolDefinition {
+        ToolDefinition(name: name, description: description, parameters: tool.arguments)
+    }
+
+    public func effect(for input: GeneratedContent) throws -> ProcessEffect {
+        guard case .wasm(let wasm) = tool.body else {
+            throw ToolError.invalidArgument("body", value: "not a wasm tool")
+        }
+
+        let moduleURL = try Self.validatedModuleURL(
+            wasm.module,
+            toolDirectory: tool.source.deletingLastPathComponent()
+        )
+        let runner = runnerURL.standardizedFileURL
+        guard FileManager.default.isExecutableFile(atPath: runner.path) else {
+            throw ToolError.notConfigured("TurgaiWasmRunner is not executable: \(runner.path)")
+        }
+
+        return ProcessEffect(
+            executable: runner.path,
+            arguments: ["--module", moduleURL.path],
+            cwd: workspaceRoot,
+            standardInput: Data(input.jsonString.utf8),
+            sandbox: UserProcessSupport.sandboxPolicy(
+                toolDirectory: tool.source.deletingLastPathComponent().path,
+                workspaceRoot: workspaceRoot,
+                executable: runner.path,
+                allowWorkspaceWrite: false
+            ),
+            maximumOutputBytes: UserProcessSupport.maximumOutputBytes
+        )
+    }
+
+    public func run(
+        _ input: GeneratedContent, in scope: borrowing ToolScope<Never>, token: borrowing EffectToken<ProcessEffect>
+    ) async throws -> CallReturn {
+        // A spec or module can be removed after the tool was offered: re-check the data boundary
+        // immediately before the process starts.
+        guard FileManager.default.fileExists(atPath: tool.source.path) else {
+            return .text("The user tool \(name) is no longer available.")
+        }
+        let module: URL? = token.withConfiguration { effect in
+            guard effect.arguments.count == 2, effect.arguments[0] == "--module" else { return nil }
+            return URL(fileURLWithPath: effect.arguments[1])
+        }
+        guard let module, FileManager.default.fileExists(atPath: module.path) else {
+            return .text("The WebAssembly module for \(name) is no longer available.")
+        }
+        // Checked again as it runs: one that's gone, or moved out of its tool's folder, says why.
+        _ = try Self.validatedModuleURL(module, toolDirectory: tool.source.deletingLastPathComponent())
+
+        let result = try await ProcessEffect.run(in: token)
+        return .text(Self.present(result, maximumCharacters: maximumOutputCharacters))
+    }
+
+    public static func present(_ result: ProcessResult, maximumCharacters: Int) -> String {
+        var parts: [String] = []
+        let stdout = String(decoding: result.standardOutput, as: UTF8.self)
+            .trimmed(while: \.isNewline)
+        parts.append(stdout.isEmpty ? "(no output)" : Self.cap(stdout, maximumCharacters))
+        if result.exitCode != 0 {
+            parts.append("(exit code \(result.exitCode))")
+        }
+        let stderr = String(decoding: result.standardError, as: UTF8.self)
+            .trimmed(while: \.isNewline)
+        if !stderr.isEmpty {
+            parts.append("stderr: \(Self.cap(stderr, maximumCharacters))")
+        }
+        return parts.joined(separator: "\n")
+    }
+
+    private static func validatedModuleURL(
+        _ moduleURL: URL,
+        toolDirectory: URL
+    ) throws -> URL {
+        let root = toolDirectory.standardizedFileURL.resolvingSymlinksInPath()
+        let candidate = moduleURL.standardizedFileURL.resolvingSymlinksInPath()
+        let rootPath = root.path.hasSuffix("/") ? root.path : root.path + "/"
+        guard candidate.path.hasPrefix(rootPath) else {
+            throw ToolError.notConfigured("WebAssembly module is outside the tool directory")
+        }
+        guard candidate.pathExtension.lowercased() == "wasm" else {
+            throw ToolError.notConfigured("WebAssembly module must have a .wasm extension")
+        }
+        guard FileManager.default.isReadableFile(atPath: candidate.path) else {
+            throw ToolError.notConfigured("WebAssembly module is not readable: \(candidate.path)")
+        }
+        return candidate
+    }
+
+    private static func cap(_ text: String, _ maximum: Int) -> String {
+        text.count > maximum ? String(text.prefix(maximum)) + "… (truncated)" : text
+    }
+}

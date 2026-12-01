@@ -2,7 +2,7 @@ import Distributed
 import DistributedCluster
 import EventSourcing
 import TurgaiCalls
-import TurgaiDomain
+import TurgaiConversations
 import TurgaiMemory
 import VirtualActors
 
@@ -20,8 +20,13 @@ import VirtualActors
 public struct UserRecord: Codable, Sendable, Equatable {
     public let userID: UserID
     public private(set) var memory: Memory
+    /// The spaces they're in, the first joined first.
+    public private(set) var spaces: [SpaceAddress] = []
+    /// The conversations they're in, the one something was last said in first.
+    public private(set) var conversations: [ConversationAddress] = []
 
-    /// What a new person has: nothing remembered, and remembering on, unless they're a guest.
+    /// What a new person has: nothing remembered, and remembering on, unless they're a guest; in no
+    /// space and no conversation.
     public init(userID: UserID) {
         self.userID = userID
         self.memory = Memory(remembering: userID.isGuest ? .off : .on)
@@ -31,14 +36,34 @@ public struct UserRecord: Codable, Sendable, Equatable {
         switch event {
         case .memory(let event):
             memory.apply(event)
+        case .joined(let space):
+            if !spaces.contains(space) { spaces.append(space) }
+        case .left(let space):
+            spaces.removeAll { $0 == space }
+        case .inConversation(let conversation), .saidIn(let conversation):
+            conversations.removeAll { $0 == conversation }
+            conversations.insert(conversation, at: 0)
+        case .outOfConversation(let conversation):
+            conversations.removeAll { $0 == conversation }
         }
     }
-}
 
-extension EventTag {
-    /// What's kept of what a person said, and what's read of it: what's unread in each of their
-    /// conversations is kept from it.
-    public static let memory = EventTag("memory")
+    /// What they're told of a space they're `in` or not: nothing when that's so already.
+    func being(_ in: Bool, in space: SpaceAddress) -> [UserEvent] {
+        spaces.contains(space) == `in` ? [] : [`in` ? .joined(space) : .left(space)]
+    }
+
+    /// What they're told of a conversation they're `in` or not: nothing when that's so already.
+    func being(_ in: Bool, in conversation: ConversationAddress) -> [UserEvent] {
+        conversations.contains(conversation) == `in`
+            ? [] : [`in` ? .inConversation(conversation) : .outOfConversation(conversation)]
+    }
+
+    /// Something said in `conversation`, one of theirs: it's first in their list. Nothing for one
+    /// that's first already, or not theirs.
+    func said(in conversation: ConversationAddress) -> [UserEvent] {
+        conversations.first == conversation || !conversations.contains(conversation) ? [] : [.saidIn(conversation)]
+    }
 }
 
 /// What one pass reads of one of their conversations, and its latest exchange when it was taken.
@@ -55,9 +80,37 @@ public enum ExtractionOutcome: Codable, Sendable, Equatable {
     case alreadyHandled
 }
 
-/// Events in one person's journal: what they remember.
+/// What a person does with what's remembered about them.
+public enum MemoryCommand: Codable, Sendable, Equatable {
+    /// One remembered fact forgotten.
+    case forget(MemoryFactID)
+    /// Everything remembered forgotten.
+    case forgetEverything
+    /// What they say kept for their memory from now on, or not.
+    case remember(Remembering)
+}
+
+/// What a memory command changed.
+public enum MemoryChange: Codable, Sendable, Equatable {
+    /// So many remembered facts forgotten: none when there was nothing to forget.
+    case forgot(facts: Int)
+    /// Whether what they say is kept, now.
+    case remembering(Remembering)
+}
+
+/// Events in one person's journal: what they remember, and the spaces and conversations they're in.
 public enum UserEvent: Codable, Sendable, Equatable {
     case memory(MemoryEvent)
+    /// They're in `space` now.
+    case joined(SpaceAddress)
+    /// They're no longer in `space`.
+    case left(SpaceAddress)
+    /// They're in `conversation` now.
+    case inConversation(ConversationAddress)
+    /// Something was said in `conversation`, one of theirs.
+    case saidIn(ConversationAddress)
+    /// They're no longer in `conversation`, or it was deleted.
+    case outOfConversation(ConversationAddress)
 }
 
 /// A durable user aggregate. The actor is deliberately provider-neutral: a
@@ -86,10 +139,12 @@ public distributed actor User {
         retention: .keepLast(2)
     )
 
-    /// Tagged for the memory read sides: what's unread, and who's told when their memory changes.
-    public let tagging: Tagging<UserEvent> = .always(.memory)
-
     private let userID: UserID
+    /// Their live connections, one each place they're connected, as swift-chat's participants
+    /// are, each with what it follows: told each change of that.
+    private var connections: [UserConnection: Set<UserTopic>] = [:]
+    /// The last change going out to them, each next one told after it.
+    private var telling: Task<Void, Never>?
 
     public init(actorSystem: ClusterSystem, dependency: Config) async throws {
         self.actorSystem = actorSystem
@@ -102,17 +157,11 @@ public distributed actor User {
     }
 
     public static func actorID(for userID: UserID) -> VirtualActorID {
-        .user(userID)
+        userID.actor.id
     }
 
     public static func persistenceID(for userID: UserID) -> String {
         persistencePrefix + userID.key
-    }
-
-    /// The person whose journal `persistenceID` is: none for anything else's.
-    public static func userID(persistenceID: PersistenceID) -> UserID? {
-        guard persistenceID.hasPrefix(persistencePrefix) else { return nil }
-        return try? UserID(key: String(persistenceID.dropFirst(persistencePrefix.count)))
     }
 
     private static let persistencePrefix = "turgai-user-"
@@ -153,6 +202,7 @@ public distributed actor User {
             return .alreadyHandled
         case .read(let commit, let rejected):
             try await emit(event: .memory(.extractionCommitted(commit)))
+            if !commit.changes.isEmpty { tell(.memory) }
             // `emit` persists and applies the event, but it suspends. A
             // reentrant `/forget` may therefore have established a newer
             // generation before this method resumes. Do not report a commit
@@ -168,7 +218,7 @@ public distributed actor User {
 
     /// What a pass reads of `conversation`: its exchanges past its cursor, the last few before as
     /// context, and its latest exchange, to tell whether something new was said meanwhile.
-    public distributed func extractionSnapshot(of conversation: ConversationID) -> MemoryExtractionSnapshot {
+    public distributed func extractionSnapshot(of conversation: MemoryConversation) -> MemoryExtractionSnapshot {
         MemoryExtractionSnapshot(
             input: ExtractionInput(
                 conversation: conversation,
@@ -194,11 +244,28 @@ public distributed actor User {
         state.memory.remembered
     }
 
-    /// Forgets the fact `id`: whether it was remembered.
-    public distributed func forgetFact(_ id: MemoryFactID) async throws -> Bool {
-        guard state.memory.currentFacts().contains(where: { $0.id == id }) else { return false }
-        try await emit(event: .memory(.factForgotten(id)))
-        return true
+    /// `command`, given by the person: what it changed.
+    @discardableResult
+    public distributed func handle(_ command: MemoryCommand) async throws -> MemoryChange {
+        switch command {
+        case .forget(let id):
+            guard state.memory.currentFacts().contains(where: { $0.id == id }) else { return .forgot(facts: 0) }
+            try await emit(event: .memory(.factForgotten(id)))
+            tell(.memory)
+            return .forgot(facts: 1)
+        case .forgetEverything:
+            // The journal remains intact: replay sees the clear boundary and starts a new generation.
+            let count = state.memory.currentFacts().count
+            try await emit(event: .memory(.cleared(at: Date())))
+            tell(.memory)
+            return .forgot(facts: count)
+        case .remember(let remembering):
+            if state.memory.remembering != remembering {
+                try await emit(event: .memory(.rememberingChanged(remembering)))
+                tell(.memory)
+            }
+            return .remembering(remembering)
+        }
     }
 
     /// Whether what they say is kept for their memory.
@@ -206,23 +273,8 @@ public distributed actor User {
         state.memory.remembering
     }
 
-    /// Turns keeping what they say for their memory on or off.
-    public distributed func setRemembering(_ remembering: Remembering) async throws {
-        guard state.memory.remembering != remembering else { return }
-        try await emit(event: .memory(.rememberingChanged(remembering)))
-    }
-
     public distributed func memoryGeneration() -> MemoryGeneration {
         state.memory.generation
-    }
-
-    /// Logically forgets all active memory and provenance retained by the
-    /// projection. The journal remains intact; replay sees the clear boundary
-    /// and starts a new generation.
-    public distributed func forgetMemory() async throws -> Int {
-        let count = state.memory.currentFacts().count
-        try await emit(event: .memory(.cleared(at: Date())))
-        return count
     }
 
     public distributed func currentRecord() -> UserRecord {
@@ -231,5 +283,218 @@ public distributed actor User {
 
     public func handleEvent(_ event: UserEvent) {
         state.apply(event)
+    }
+}
+
+// MARK: Their spaces and conversations, and who follows them
+
+extension User {
+    /// `connection`, one of theirs, following `topic` from now on, told each change: what it is
+    /// now, for one of their own; a space's or a conversation's, that one says. Followed again,
+    /// it's what it is now again.
+    public distributed func follow(_ topic: UserTopic, from connection: UserConnection) -> UserChange? {
+        connections[connection, default: []].insert(topic)
+        return switch topic {
+        case .spaces: .spaces(state.spaces)
+        case .conversations: .conversations(state.conversations)
+        case .memory: .memory
+        case .space, .conversation: nil
+        }
+    }
+
+    /// `connection` no longer following `topic`: whether another of their connections still does.
+    @discardableResult
+    public distributed func unfollow(_ topic: UserTopic, from connection: UserConnection) -> Bool {
+        connections[connection]?.remove(topic)
+        return follows(topic)
+    }
+
+    /// The spaces they're in, the first joined first.
+    public distributed func spaces() -> [SpaceAddress] {
+        state.spaces
+    }
+
+    /// The conversations they're in, the one something was last said in first.
+    public distributed func conversations() -> [ConversationAddress] {
+        state.conversations
+    }
+
+    /// `connection` closed: it follows nothing of theirs any more. What it followed that no other
+    /// of their connections does.
+    @discardableResult
+    public distributed func disconnect(_ connection: UserConnection) -> Set<UserTopic> {
+        let followed = connections.removeValue(forKey: connection) ?? []
+        return followed.filter { !follows($0) }
+    }
+
+    /// Whether any of their connections follows `topic`.
+    private func follows(_ topic: UserTopic) -> Bool {
+        connections.values.contains { $0.contains(topic) }
+    }
+
+    /// It stays while anyone follows it.
+    public func shouldDeactivate() async -> Bool { connections.isEmpty }
+
+    /// They're in `space` now, or not, as the space says: those following their spaces are told.
+    public distributed func inSpace(_ space: SpaceAddress, _ in: Bool) async throws {
+        try await emit { state in (state.being(`in`, in: space), ()) }
+        tell(`in` ? .joined(space) : .left(space))
+    }
+
+    /// `space`, one of theirs, is listed differently, as it says: those following their spaces are
+    /// told, and read it again.
+    public distributed func relisted(_ space: SpaceAddress) async {
+        tell(.relisted(space))
+    }
+
+    /// They're in `conversation` now, or not, as it says: those following their conversations are
+    /// told.
+    public distributed func inConversation(_ conversation: ConversationAddress, _ in: Bool) async throws {
+        try await emit { state in (state.being(`in`, in: conversation), ()) }
+        tell(`in` ? .joinedConversation(conversation) : .leftConversation(conversation))
+    }
+
+    /// Something was said in `conversation`, one of theirs: it's first in their list.
+    public distributed func said(in conversation: ConversationAddress) async throws {
+        try await emit { state in (state.said(in: conversation), ()) }
+        tell(.said(conversation))
+    }
+
+    /// `conversation`, one of theirs, was deleted: it's no longer theirs.
+    public distributed func deleted(_ conversation: ConversationAddress) async throws {
+        try await emit { state in (state.being(false, in: conversation), ()) }
+        tell(.deletedConversation(conversation))
+    }
+
+    /// `conversation`, one of theirs, is called something else: those following them read it again.
+    public distributed func retitled(_ conversation: ConversationAddress) async {
+        tell(.retitled(conversation))
+    }
+
+    /// `topic` of `space`, one of theirs, changed, as the space says: their connections that follow
+    /// it are told. Whether any does: when none does, the space no longer tells them.
+    public distributed func changed(_ topic: SpaceTopic, in space: SpaceAddress) -> Bool {
+        guard follows(.space(space, topic)) else { return false }
+        tell(.space(space, topic))
+        return true
+    }
+
+    /// Their connections following what `change` is about told it, after what they were told
+    /// before, and all at once: one that can't be told any more is gone. Whoever told it doesn't
+    /// wait.
+    func tell(_ change: UserChange) {
+        let told = connections.filter { $0.value.contains(change.topic) }.map(\.key)
+        guard !told.isEmpty else { return }
+        let before = telling
+        telling = Task {
+            await before?.value
+            let gone = await withTaskGroup(of: UserConnection?.self) { group in
+                for connection in told {
+                    group.addTask {
+                        do {
+                            try await connection.receive(change)
+                            return nil
+                        } catch {
+                            return connection
+                        }
+                    }
+                }
+                var gone: [UserConnection] = []
+                for await connection in group { if let connection { gone.append(connection) } }
+                return gone
+            }
+            for connection in gone {
+                connections[connection] = nil
+                actorSystem.log.debug("A connection is gone", metadata: ["person": "\(userID)"])
+            }
+        }
+    }
+}
+
+/// What one of a person's connections follows: their spaces, their conversations, what's
+/// remembered, or something of one of their spaces.
+public enum UserTopic: Hashable, Codable, Sendable {
+    case spaces
+    case conversations
+    case memory
+    /// What it follows of one of their spaces.
+    case space(SpaceAddress, SpaceTopic)
+    /// One of their conversations: what happens in it as it happens.
+    case conversation(ConversationAddress)
+}
+
+/// What a follower of a person is told: what it follows is now, and then each change.
+public enum UserChange: Hashable, Codable, Sendable {
+    /// Their spaces now, the first joined first.
+    case spaces([SpaceAddress])
+    case joined(SpaceAddress)
+    case left(SpaceAddress)
+    /// One of theirs is listed differently: its name, whether it's archived, what they may do in it.
+    case relisted(SpaceAddress)
+    /// Their conversations now, the one something was last said in first.
+    case conversations([ConversationAddress])
+    case joinedConversation(ConversationAddress)
+    case leftConversation(ConversationAddress)
+    case deletedConversation(ConversationAddress)
+    case said(ConversationAddress)
+    case retitled(ConversationAddress)
+    /// What's remembered about them: now, or changed.
+    case memory
+    /// What they follow of one of their spaces changed: they read it again.
+    case space(SpaceAddress, SpaceTopic)
+    /// Something happened in one of their conversations they follow.
+    case conversation(ConversationAddress, OutboundEvent)
+
+    /// What it's about.
+    public var topic: UserTopic {
+        switch self {
+        case .spaces, .joined, .left, .relisted: .spaces
+        case .conversations, .joinedConversation, .leftConversation, .deletedConversation, .said, .retitled:
+            .conversations
+        case .memory: .memory
+        case .space(let space, let topic): .space(space, topic)
+        case .conversation(let conversation, _): .conversation(conversation)
+        }
+    }
+}
+
+/// One of a person's live connections, as swift-chat's participant is: made as it opens, it follows
+/// what it shows through the person, and what it's told it hands to `reply`, which writes to where
+/// it's open. Only the person holds it.
+public distributed actor UserConnection {
+    public typealias ActorSystem = ClusterSystem
+    public typealias Reply = @Sendable (UserChange) async throws -> Void
+
+    private let reply: Reply
+
+    public init(actorSystem: ClusterSystem, reply: @escaping Reply) {
+        self.actorSystem = actorSystem
+        self.reply = reply
+    }
+
+    /// `change`, from the person it follows.
+    distributed func receive(_ change: UserChange) async throws {
+        try await reply(change)
+    }
+}
+
+/// They follow their conversations as a room's participant does: told what happens in one while one
+/// of their connections follows it.
+extension User: ConversationParticipant {
+    /// Who they are, as their conversations know them.
+    public distributed var participant: Participant { .person(Person(userID)) }
+
+    /// `message` sent to `conversation`, as swift-chat's participant sends its room: from them, as
+    /// whoever reaches them, wherever and whenever they run, so it reaches them again.
+    public distributed func send(_ message: ConversationMessage, to conversation: Conversation) async throws {
+        try await conversation.receive(message, from: try await User.identified(by: userID, on: actorSystem))
+    }
+
+    /// `event`, in `conversation`: their connections that follow it are told, and it's taken. When
+    /// none of theirs follows it, they no longer do.
+    public distributed func told(_ event: OutboundEvent, in conversation: ConversationAddress) -> Told {
+        guard follows(.conversation(conversation)) else { return .unfollowed }
+        tell(.conversation(conversation, event))
+        return .taken
     }
 }

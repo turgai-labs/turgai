@@ -35,7 +35,9 @@ public enum Schedule: Codable, Sendable, Equatable {
     public func rule() throws(ScheduleProblem) -> Calendar.RecurrenceRule {
         switch self {
         case .every(let minutes):
-            guard minutes > 0 else { throw ScheduleProblem("`every(minutes: \(minutes))` is due every 1 minute or more.") }
+            guard minutes > 0 else {
+                throw ScheduleProblem("`every(minutes: \(minutes))` is due every 1 minute or more.")
+            }
             return Calendar.RecurrenceRule(
                 calendar: Calendar(identifier: .gregorian), frequency: .minutely, interval: minutes)
         case .daily(let hour, let minute, let timeZone):

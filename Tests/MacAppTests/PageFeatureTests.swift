@@ -40,16 +40,16 @@ struct PageFeatureTests {
 
         let task = await store.send(.follow)
         heard.yield(LiveEvent(payload: .page(space: address.space, page: address.page, shown: first)))
-        await store.receive(\.shown) { $0.content = .shown(first) }
+        await store.receive(\.shown) { $0.content = .loaded(.shown(first)) }
         let order = try #require(PiecePath("page/order"))
         await store.send(.pressed(order))
         heard.yield(LiveEvent(payload: .page(space: address.space, page: address.page, shown: second)))
-        await store.receive(\.shown) { $0.content = .shown(second) }
+        await store.receive(\.shown) { $0.content = .loaded(.shown(second)) }
         // Another page's isn't taken.
         heard.yield(
             LiveEvent(payload: .page(space: address.space, page: MadeObjectID(rawValue: "other"), shown: first)))
         heard.yield(LiveEvent(payload: .pageFailed(space: address.space, page: address.page, reason: "broken")))
-        await store.receive(\.failed) { $0.content = .failed("broken") }
+        await store.receive(\.notShown) { $0.content = .loaded(.notShown("broken")) }
         heard.finish()
         await task.finish()
         #expect(
@@ -58,6 +58,50 @@ struct PageFeatureTests {
                 .pressPage(space: address.space, page: address.page, path: order, version: 7),
                 .leave(.page(space: address.space, page: address.page)),
             ])
+    }
+
+    /// A page whose object was removed closes: told so, or answered so as it joins, it's removed and
+    /// followed no more.
+    @Test
+    func aRemovedPageCloses() async throws {
+        let (events, heard) = AsyncStream.makeStream(of: LiveEvent.self)
+        let asked = LockIsolated<[LiveAsk]>([])
+        let first = try shown(0, version: 7)
+        let store = TestStore(initialState: PageFeature.State(address: address)) {
+            PageFeature()
+        } withDependencies: {
+            $0.chat.events = { events }
+            $0.chat.ask = { ask in
+                asked.withValue { $0.append(ask) }
+                return .ok
+            }
+        }
+
+        await store.send(.follow)
+        heard.yield(LiveEvent(payload: .page(space: address.space, page: address.page, shown: first)))
+        await store.receive(\.shown) { $0.content = .loaded(.shown(first)) }
+        heard.yield(LiveEvent(payload: .pageRemoved(space: address.space, page: address.page)))
+        await store.receive(\.removed) { $0.isRemoved = true }
+        await store.finish()
+        #expect(
+            asked.value == [
+                .join(.page(space: address.space, page: address.page)),
+                .leave(.page(space: address.space, page: address.page)),
+            ])
+
+        let address = address
+        let joining = TestStore(initialState: PageFeature.State(address: address)) {
+            PageFeature()
+        } withDependencies: {
+            $0.chat.events = { .never }
+            $0.chat.ask = { ask in
+                guard case .join = ask else { return .ok }
+                return .joined(LiveEvent(payload: .pageRemoved(space: address.space, page: address.page)))
+            }
+        }
+        await joining.send(.follow)
+        await joining.receive(\.removed) { $0.isRemoved = true }
+        await joining.finish()
     }
 
     /// The page shows what its join answers it shows now, as the chat shows the history its open
@@ -77,7 +121,7 @@ struct PageFeatureTests {
         }
 
         let task = await store.send(.follow)
-        await store.receive(\.shown) { $0.content = .shown(first) }
+        await store.receive(\.shown) { $0.content = .loaded(.shown(first)) }
         await task.cancel()
     }
 
@@ -94,7 +138,7 @@ struct PageFeatureTests {
             page("timer", .small(widget)), page("notes", .small(widget)),
         ]
         var state = PagesFeature.State(space: address.space)
-        state.listing = .live(IdentifiedArray(uniqueElements: pages))
+        state.listing = .loaded(IdentifiedArray(uniqueElements: pages))
         let tile = { (page: PageListing) in Tile(page: page, preview: page.preview) }
         #expect(
             state.rows == [
@@ -126,7 +170,7 @@ struct PageFeatureTests {
         let task = await store.send(.spaceChanged(address.space)) { $0.space = self.address.space }
         heard.yield(LiveEvent(payload: .pages(space: address.space, pages: [menu])))
         await store.receive(\.listed) {
-            $0.listing = .live([menu])
+            $0.listing = .loaded([menu])
             $0.followed = [menu.id]
         }
         heard.yield(LiveEvent(payload: .page(space: address.space, page: address.page, shown: first)))

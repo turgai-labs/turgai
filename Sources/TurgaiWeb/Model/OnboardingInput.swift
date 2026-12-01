@@ -1,9 +1,8 @@
 import Hail
 import TurgaiAgents
-import TurgaiApplication
-import TurgaiDomain
-import TurgaiHail
+import TurgaiEssentials
 import TurgaiPersistence
+import TurgaiSpaces
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials

@@ -2,8 +2,8 @@ import Hummingbird
 import HummingbirdWebSocket
 import Logging
 import ServiceLifecycle
+import TurgaiAccounts
 import TurgaiAgents
-import TurgaiApplication
 import TurgaiConversations
 import TurgaiObjects
 import TurgaiPeople
@@ -82,9 +82,6 @@ public struct TurgaiServer: Sendable {
             channelSecrets: channelSecrets,
             linking: linking,
             auth: auth,
-            spaceDirectory: try await .live(in: persistence),
-            conversationDirectory: try await .live(in: persistence),
-            memoryNotices: try await .live(named: "memory-notices", in: persistence),
             setup: setup,
             web: web,
             api: api,
@@ -122,7 +119,11 @@ private struct Database: Service {
 
     func run() async throws {
         // Ended by a graceful shutdown or by cancellation: either way, the database closes.
-        try? await gracefulShutdown()
+        do {
+            try await gracefulShutdown()
+        } catch is CancellationError {
+            // Cancelled: it closes all the same.
+        }
         try await persistence.close()
     }
 }

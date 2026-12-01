@@ -1,5 +1,4 @@
 import Hail
-import TurgaiDomain
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials

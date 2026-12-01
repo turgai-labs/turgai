@@ -40,6 +40,19 @@ struct PhoneFeatureTests {
         await store.receive(\.app.pageClosed) { $0.app.openPage = nil }
     }
 
+    /// A page over the spaces whose object was removed closes, and the spaces show again.
+    @Test
+    func aRemovedPageGoesBackToTheSpaces() async {
+        let store = store()
+        let page = PageAddress(space: space, page: MadeObjectID(rawValue: "menu"))
+        await store.send(.pageTapped(page)) { $0.showsOpen = true }
+        await store.receive(\.app.pageOpened) { $0.app.openPage = PageFeature.State(address: page) }
+        await store.send(.app(.openPage(.removed))) {
+            $0.showsOpen = false
+            $0.app.openPage = nil
+        }
+    }
+
     /// The account's sheet follows what's remembered while it's up.
     @Test
     func theAccountFollowsTheirMemoryWhileItsUp() async {

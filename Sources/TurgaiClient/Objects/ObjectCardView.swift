@@ -21,27 +21,28 @@ package struct ObjectCardWindow: View {
 }
 
 private struct ObjectCardView: View {
-    package let content: ObjectCardFeature.State.Content
+    package let content: Screen<[ObjectCardFeature.CardBlock]>
 
     package var body: some View {
         switch content {
         case .loading:
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .missing:
-            Text("This object's card can't be shown.")
-                .font(.callout)
-                .foregroundStyle(Color.turgaiMuted)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .shown(let blocks):
+        case .failed(let failure):
+            ScreenFailureView(failure, what: "This object's card can't be shown")
+        case .loaded(let blocks):
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(blocks.indices, id: \.self) { index in
-                        CardBlockView(block: blocks[index])
+                        CardBlockView(block: blocks[index]).transition(.opacity)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
+                // What it holds changes smoothly as it's told.
+                .contentTransition(.opacity)
+                .animation(.smooth, value: blocks)
             }
+            .transition(.opacity)
         }
     }
 }

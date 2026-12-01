@@ -1,6 +1,7 @@
 import Testing
 import TurgaiCalls
-import TurgaiDomain
+import TurgaiPeople
+import TurgaiSpaces
 
 @testable import TurgaiObjects
 
@@ -26,8 +27,8 @@ struct AccessTests {
     @Test
     func sharedWithTheMembersTheyReadAndItsDecidersWrite() {
         let access = Access(madeBy: dad.asker)
-            .sharing(with: .group(family, .members), .read)
-            .sharing(with: .deciders(of: family), .write)
+            .sharing(with: .group(family.address, .members), .read)
+            .sharing(with: .deciders(of: family.address), .write)
 
         #expect(access.allows(kid, .read))
         #expect(!access.allows(kid, .write))
@@ -51,10 +52,10 @@ struct AccessTests {
                 by: reached(dad)))
 
         #expect(throws: NotAllowed(.write)) {
-            try object.live.sharing(with: .group(family, .members), .read, by: reached(kid))
+            try object.live.sharing(with: .group(family.address, .members), .read, by: reached(kid))
         }
         object = object.applying(
-            try object.live.sharing(with: .group(family, .members), .read, by: reached(dad)))
+            try object.live.sharing(with: .group(family.address, .members), .read, by: reached(dad)))
         #expect(try object.live.access.allows(kid, .read))
     }
 

@@ -1,7 +1,8 @@
 import Testing
 import TurgaiCalls
-import TurgaiDomain
 import TurgaiObjects
+import TurgaiPeople
+import TurgaiSpaces
 
 /// A test's calls, made as one person, in a group of their own: every call is on behalf of
 /// someone.

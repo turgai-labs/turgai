@@ -1,7 +1,7 @@
 import Distributed
 import DistributedCluster
-import TurgaiDomain
 import TurgaiObjects
+import TurgaiPeople
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials
@@ -26,14 +26,18 @@ extension Space {
         return space.connections.values.sorted { $0.label.rawValue < $1.label.rawValue }
     }
 
-    /// Tells its connection `id`'s run how it should run now: as it's set up, or to stop when
-    /// it's off, removed, or the space isn't active.
-    func tellRun(of id: ConnectionID) async throws {
-        var wanted: Connection?
-        if case .active(let space) = state, let connection = space.connections[id], connection.enabled {
-            wanted = connection
+    /// How its connection `id` should run now: as it's set up; none, to stop, when it's off,
+    /// removed, or the space isn't active. What a run asks as it comes back after a restart.
+    public distributed func toRun(_ id: ConnectionID) -> Connection? {
+        guard case .active(let space) = state, let connection = space.connections[id], connection.enabled else {
+            return nil
         }
-        try await ConnectionRun.of(id, in: state.id, on: actorSystem).set(wanted)
+        return connection
+    }
+
+    /// Tells its connection `id`'s run how it should run now.
+    func tellRun(of id: ConnectionID) async throws {
+        try await ConnectionRun.of(id, in: state.id, on: actorSystem).set(toRun(id))
     }
 
     /// Tells each of its connections' runs how it should run now: all stop while it's archived.

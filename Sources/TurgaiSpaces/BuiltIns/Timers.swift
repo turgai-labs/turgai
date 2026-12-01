@@ -2,7 +2,8 @@ import DiscoverableActors
 import DistributedCluster
 import DurableWorkflows
 import TurgaiCalls
-import TurgaiDomain
+import TurgaiConversations
+import TurgaiEssentials
 import TurgaiObjects
 import TurgaiTimers
 import VirtualActors
@@ -56,12 +57,23 @@ public distributed actor Timers {
 
     /// The id of `space`'s timers.
     static func virtualID(of space: SpaceID) -> VirtualActorID {
-        .owned(by: space, "builtin", "timers")
+        .owned(by: space.address, "builtin", "timers")
     }
 
     public init(actorSystem: ActorSystem, dependency space: SpaceID) async throws {
         self.actorSystem = actorSystem
         self.space = space
+    }
+
+    /// Its space told one of its tasks was kept, changed or ended: it tells those of its people who
+    /// follow them.
+    private func tellTasksChanged() async {
+        do {
+            try await Space.identified(by: space, on: actorSystem).changed(.tasks)
+        } catch {
+            actorSystem.log.warning(
+                "Its space wasn't told its tasks changed", metadata: ["space": "\(space)", "error": "\(error)"])
+        }
     }
 
     /// Sets the timer `name` in this chat for `date`, in place of the one of that name: due once
@@ -96,8 +108,8 @@ public distributed actor Timers {
             TimerInChat(name: reminder.name, date: date, then: reminder.then)
         }
         let objects = try await TimerKeeper(on: actorSystem).timers().compactMap { now -> ObjectTimerInChat? in
-            guard let object = now.firing.about(as: ObjectTimerAbout.self), object.space == chain.scope.space,
-                object.place == chat, case .timer(let timer) = now.firing.due
+            guard let object = now.firing.about(as: ObjectTimerAbout.self), object.place == chain.place,
+                case .timer(let timer) = now.firing.due
             else { return nil }
             return ObjectTimerInChat(object: object.object.rawValue, property: now.firing.name, date: timer.date)
         }
@@ -109,14 +121,14 @@ public distributed actor Timers {
     /// - Parameter name: The timer's name in this chat.
     @DiscoverableAction
     public distributed func cancel(name written: String) async throws -> TimerInChat {
-        let (chain, chat) = try DueInChatError.chat()
+        let (_, chat) = try DueInChatError.chat()
         let name = ObjectNames.handle(for: written)
         let running = try await running(in: chat)
         guard let (id, reminder, date) = running.first(where: { $0.reminder.name == name }) else {
             throw DueInChatError.none(kind: "timer", written, named: running.map(\.reminder.name).sorted())
         }
         try await TimerKeeper(on: actorSystem).cancel(id)
-        await actorSystem.tellTasks(in: chain.scope.space, .ended(id))
+        await tellTasksChanged()
         return TimerInChat(name: reminder.name, date: date, then: reminder.then)
     }
 
@@ -129,15 +141,13 @@ public distributed actor Timers {
         let keeper = TimerKeeper(on: actorSystem)
         let me = try await Self.of(space, on: actorSystem)
         let timerName = ChatReminder.timerName(name, in: chat)
-        for ended in try await keeper.cancel(timerName, of: me) {
-            await actorSystem.tellTasks(in: chain.scope.space, .ended(ended))
-        }
+        let ended = try await keeper.cancel(timerName, of: me)
+        if !ended.isEmpty { await tellTasksChanged() }
         let reminder = ChatReminder(
-            name: name, then: then, askedBy: chain.scope.asker, in: chain.scope.space, conversationID: chat)
-        let id = try await keeper.set(timerName, at: .at(date), of: me, about: reminder)
-        await actorSystem.tellTasks(
-            in: chain.scope.space,
-            .kept(KeptTask(id: id, of: .chat(chat, name: name, does: then.described), due: .timer(.at(date)), paused: false)))
+            name: name, then: then, askedBy: chain.scope.asker, in: try SpaceID(chain.scope.space), conversationID: chat
+        )
+        _ = try await keeper.set(timerName, at: .at(date), of: me, about: reminder)
+        await tellTasksChanged()
         return TimerInChat(name: name, date: date, then: then)
     }
 
@@ -158,7 +168,7 @@ extension Timers: TimerOwner {
     public distributed func timerFired(_ firing: Firing, run: WorkflowID) async throws {
         guard let reminder = firing.about(as: ChatReminder.self) else { return }
         try await reminder.doing(run: run, on: actorSystem)
-        await actorSystem.tellTasks(in: reminder.space, .ended(firing.id))
+        await tellTasksChanged()
     }
 }
 

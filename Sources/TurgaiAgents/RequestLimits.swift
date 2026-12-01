@@ -2,7 +2,6 @@ import AnyLanguageModel
 import Foundation
 import Hail
 import SQLiteNIO
-import TurgaiDomain
 import TurgaiPersistence
 
 extension AgentProviderConfiguration {

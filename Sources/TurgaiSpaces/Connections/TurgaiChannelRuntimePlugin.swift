@@ -1,6 +1,5 @@
 import DistributedCluster
 import EventSourcing
-import TurgaiDomain
 import TurgaiObjects
 import TurgaiPeople
 

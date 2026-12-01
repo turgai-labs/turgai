@@ -15,14 +15,8 @@ package struct ObjectCardFeature {
 
     @ObservableState
     package struct State: Equatable {
-        package enum Content: Equatable {
-            case loading
-            case shown([CardBlock])
-            case missing
-        }
-
         package let address: ObjectCardAddress
-        package var content = Content.loading
+        package var content: Screen<[CardBlock]> = .loading
 
         package init(address: ObjectCardAddress) {
             self.address = address
@@ -40,7 +34,9 @@ package struct ObjectCardFeature {
         /// The window appeared: its card is asked for.
         case appeared
         case loaded(ObjectCard)
-        case missing
+        /// It can't be had, and why: none when the connection dropped, as it's asked again when the
+        /// window appears again.
+        case failed(Failure)
     }
 
     @Dependency(\.objects) package var objects
@@ -54,16 +50,19 @@ package struct ObjectCardFeature {
                     do {
                         await send(.loaded(try await objects.card(address.space, address.handle)))
                     } catch {
-                        await send(.missing)
+                        await send(.failed(Failure(error)))
                     }
                 }
 
             case .loaded(let card):
-                state.content = .shown(Self.blocks(of: card.markdown))
+                state.content = .loaded(Self.blocks(of: card.markdown))
                 return .none
 
-            case .missing:
-                state.content = .missing
+            case .failed(.screen(let failure)):
+                state.content = .failed(failure)
+                return .none
+
+            case .failed(.disconnected):
                 return .none
             }
         }

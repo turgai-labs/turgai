@@ -3,12 +3,12 @@ import Hail
 import Hummingbird
 import HummingbirdElementary
 import HummingbirdWebSocket
+import Logging
 import NIOCore
-import TurgaiApplication
-import TurgaiDomain
-import TurgaiHail
+import TurgaiAgents
+import TurgaiPeople
 import TurgaiPersistence
-import TurgaiTelegram
+import TurgaiSpaces
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials
@@ -17,6 +17,9 @@ import TurgaiTelegram
 #endif
 
 extension TurgaiOnboardingWebApp {
+    /// What onboarding says it left behind: it runs before there's a node to say it through.
+    static let onboardingLog = Logger(label: "turgai.onboarding")
+
     func registerOnboardingRoutes(on router: Router<BasicWebSocketRequestContext>) {
         let onboarding = router.group("onboarding")
         registerWelcome(on: onboarding)
@@ -100,7 +103,7 @@ extension TurgaiOnboardingWebApp {
         let setup = self.setup
         let agentCredentials = self.agentCredentials
         step.get { request, context in
-            guard await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) != nil else {
+            guard try await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) != nil else {
                 return TurgaiWebSupport.redirect(to: try await auth.hasAdmin() ? "/login" : "/onboarding")
             }
             let first = await setup.firstSpace
@@ -113,7 +116,7 @@ extension TurgaiOnboardingWebApp {
         }
 
         step.post { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) else {
                 return TurgaiWebSupport.redirect(to: try await auth.hasAdmin() ? "/login" : "/onboarding")
             }
             let form = try await TurgaiWebSupport.decodeForm(from: request, context: context)
@@ -142,11 +145,17 @@ extension TurgaiOnboardingWebApp {
                 if let old = existing?.model.location.credentialReference,
                     old != bot.model.location.credentialReference
                 {
-                    try? await agentCredentials.remove(old)
+                    await TurgaiWebSupport.cleaningUp("a bot's model key", logging: Self.onboardingLog) {
+                        try await agentCredentials.remove(old)
+                    }
                 }
                 return Response(status: .seeOther, headers: [.location: "/onboarding/finish"])
             } catch {
-                if let pendingCredential { try? await agentCredentials.remove(pendingCredential) }
+                if let pendingCredential {
+                    await TurgaiWebSupport.cleaningUp("a bot's model key", logging: Self.onboardingLog) {
+                        try await agentCredentials.remove(pendingCredential)
+                    }
+                }
                 return HTMLResponse {
                     ModelPage(
                         spaceName: written, draft: draft, profileID: existing?.id.description,
@@ -173,7 +182,7 @@ extension TurgaiOnboardingWebApp {
             return first.model.location
         }
         step.post("models") { request, context in
-            guard await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) != nil else {
+            guard try await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) != nil else {
                 return Response(status: .unauthorized)
             }
             let form = try await TurgaiWebSupport.decodeForm(from: request, context: context)
@@ -183,7 +192,7 @@ extension TurgaiOnboardingWebApp {
             return HTMLResponse { ModelSearchAnswer(outcome: outcome) }.response(from: request, context: context)
         }
         step.post("models/window") { request, context in
-            guard await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) != nil else {
+            guard try await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) != nil else {
                 return Response(status: .unauthorized)
             }
             let form = try await TurgaiWebSupport.decodeForm(from: request, context: context)
@@ -204,7 +213,7 @@ extension TurgaiOnboardingWebApp {
         let setup = self.setup
         let directory = self.directory
         step.get { request, context in
-            guard await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) != nil else {
+            guard try await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) != nil else {
                 return TurgaiWebSupport.redirect(to: try await auth.hasAdmin() ? "/login" : "/onboarding")
             }
             let storage = await setup.storageConfiguration
@@ -217,7 +226,7 @@ extension TurgaiOnboardingWebApp {
         }
 
         step.post { request, context in
-            guard await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) != nil else {
+            guard try await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) != nil else {
                 return TurgaiWebSupport.redirect(to: try await auth.hasAdmin() ? "/login" : "/onboarding")
             }
             let form = try await TurgaiWebSupport.decodeForm(from: request, context: context)
@@ -245,7 +254,7 @@ extension TurgaiOnboardingWebApp {
         let auth = self.auth
         let setup = self.setup
         step.get { request, context in
-            guard await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) != nil else {
+            guard try await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) != nil else {
                 return TurgaiWebSupport.redirect(to: try await auth.hasAdmin() ? "/login" : "/onboarding")
             }
             guard await setup.isReady else {
@@ -260,7 +269,7 @@ extension TurgaiOnboardingWebApp {
         }
 
         step.post { request, context in
-            guard await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) != nil else {
+            guard try await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) != nil else {
                 return TurgaiWebSupport.redirect(to: try await auth.hasAdmin() ? "/login" : "/onboarding")
             }
             guard await setup.isReady else {
@@ -280,7 +289,7 @@ extension TurgaiOnboardingWebApp {
         let auth = self.auth
         welcome.get { request, context in
             if try await auth.hasAdmin() {
-                guard await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) != nil else {
+                guard try await TurgaiWebSupport.authenticatedAdminUser(from: request, auth: auth) != nil else {
                     return TurgaiWebSupport.redirect(to: "/login")
                 }
                 return TurgaiWebSupport.redirect(to: "/onboarding/storage")

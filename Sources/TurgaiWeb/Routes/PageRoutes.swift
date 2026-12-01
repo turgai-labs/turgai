@@ -4,9 +4,7 @@ import HummingbirdWebSocket
 import Mosaic
 import MosaicHTML
 import NIOCore
-import TurgaiApplication
 import TurgaiCalls
-import TurgaiDomain
 import TurgaiObjects
 import TurgaiPeople
 import TurgaiSpaces
@@ -37,20 +35,25 @@ extension TurgaiMainWebApp {
         @Sendable func asking(_ request: Request, _ context: BasicWebSocketRequestContext) async throws -> Asking? {
             guard
                 let space = context.parameters.get("space").flatMap(UUID.init(uuidString:)).map(
-                    TurgaiDomain.SpaceID.init(rawValue:)),
+                    TurgaiSpaces.SpaceID.init(rawValue:)),
                 let name = context.parameters.get("name"), !name.isEmpty
             else { return nil }
-            let page = try await DynamicObject.identified(by: ObjectIdentity(rawValue: name), in: space, on: system)
-            if let account = await TurgaiWebSupport.authenticatedAccount(from: request, auth: auth) {
+            let page = try await DynamicObject.identified(
+                by: ObjectIdentity(rawValue: name), reachedBy: try await space.reference(on: system), on: system)
+            if let account = try await TurgaiWebSupport.authenticatedAccount(from: request, auth: auth) {
                 return Asking(
                     space: space, page: page, person: .account(account.id), guest: nil)
             }
-            if let token = request.cookies[TurgaiWebSupport.guestCookieName]?.value,
-                let guest = await auth.guest(from: token)
-            {
-                return Asking(space: space, page: page, person: guest, guest: (guest, nil))
+            if let token = request.cookies[TurgaiWebSupport.guestCookieName]?.value {
+                do {
+                    let guest = TurgaiPeople.UserID(try await auth.guest(from: token))
+                    return Asking(space: space, page: page, person: guest, guest: (guest, nil))
+                } catch {
+                    // A cookie Turgai didn't sign for a guest: they come in as a new one.
+                }
             }
-            let (guest, token) = try await auth.newGuest()
+            let (new, token) = try await auth.newGuest()
+            let guest = TurgaiPeople.UserID(new)
             return Asking(space: space, page: page, person: guest, guest: (guest, token))
         }
 
@@ -111,7 +114,7 @@ extension TurgaiMainWebApp {
         router.get("/spaces/:space/objects/:name/live") { request, context in
             // Its changes are followed from a layout someone opened, so by someone known already.
             guard let asking = try await asking(request, context), asking.guest?.newToken == nil,
-                let changes = try await answer(asking, { try await $0.subscribe(to: ObjectChanged.self) }),
+                let observed = try await answer(asking, { try await $0.observeProperties() }),
                 let first = try await shown(asking), let chain = try await chain(of: asking)
             else { return Response(status: .notFound) }
             let page = asking.page
@@ -121,13 +124,13 @@ extension TurgaiMainWebApp {
                 body: ResponseBody { writer in
                     // Read for whoever opened it, as their space said they may then.
                     try await CallChain.$current.withValue(chain) {
+                        // The layout as it is now, then each other one it shows after a change,
+                        // until it's removed or the browser goes away. Observed before it was
+                        // first read, so no change after that is missed.
                         do {
-                            // The layout as it is now, then each other one it shows after a change.
                             try await writer.write(ByteBuffer(string: try Self.liveEvent(first)))
                             var last = first
-                            // Until its subscription ends, as when its code changes, and the
-                            // browser opens it again.
-                            for try await _ in changes {
+                            for try await _ in observed {
                                 let shown = try await Page.shown(by: page)
                                 guard shown != last else { continue }
                                 last = shown
@@ -135,10 +138,9 @@ extension TurgaiMainWebApp {
                             }
                         } catch {
                             // The browser went away, or it's no page any more.
-                            await changes.cancel()
+                            await observed.cancel()
                             throw error
                         }
-                        await changes.cancel()
                         try await writer.finish(nil)
                     }
                 }
@@ -191,8 +193,8 @@ extension TurgaiMainWebApp {
 /// Who asks about a page, and which: its space, the object, and the person. A guest is said with
 /// their id, and the token to keep when they're new.
 private struct Asking: Sendable {
-    let space: TurgaiDomain.SpaceID
+    let space: TurgaiSpaces.SpaceID
     let page: DynamicObject
-    let person: TurgaiDomain.UserID
-    let guest: (id: TurgaiDomain.UserID, newToken: String?)?
+    let person: TurgaiPeople.UserID
+    let guest: (id: TurgaiPeople.UserID, newToken: String?)?
 }

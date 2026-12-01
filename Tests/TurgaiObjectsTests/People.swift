@@ -1,4 +1,6 @@
-import TurgaiDomain
+import TurgaiCalls
+import TurgaiPeople
+import TurgaiSpaces
 
 /// The people the tests are about, each a Telegram user of their own.
 extension UserID {
@@ -14,12 +16,12 @@ extension UserID {
 /// Whom a test's calls are on behalf of, as a space settles it.
 extension CallScope {
     /// `person` in `space` as one of its members: in its members group, with what that may.
-    static func member(_ person: UserID, in space: SpaceID, allowed: Set<ExactRequest> = []) -> CallScope {
-        CallScope(person, in: space, may: .members, groups: [.members], allowed: allowed)
+    static func member(_ person: UserID, in space: SpaceID, granted: Set<Grant> = []) -> CallScope {
+        CallScope(person.actor, in: space.address, may: .members, groups: [.members], granted: granted, allowedOnce: [])
     }
 
     /// `person` in `space` as one of its admins: they may everything, and are in every group.
-    static func admin(_ person: UserID, in space: SpaceID, allowed: Set<ExactRequest> = []) -> CallScope {
-        CallScope(person, in: space, may: .all, groups: [.members], allowed: allowed)
+    static func admin(_ person: UserID, in space: SpaceID, granted: Set<Grant> = []) -> CallScope {
+        CallScope(person.actor, in: space.address, may: .all, groups: [.members], granted: granted, allowedOnce: [])
     }
 }

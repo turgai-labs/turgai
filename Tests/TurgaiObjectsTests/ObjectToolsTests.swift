@@ -4,11 +4,10 @@ import EventSourcing
 import Foundation
 import Hail
 import Testing
-import TurgaiDomain
 import VirtualActors
 
-@testable import TurgaiApplication
 @testable import TurgaiObjects
+@testable import TurgaiPeople
 @testable import TurgaiSpaces
 
 /// Objects live on the first node, which also hosts the objects made here, as a runtime's does;
@@ -83,10 +82,10 @@ struct ObjectToolsTests {
                 id: .virtual(try #require(board.id.virtualActorID)), object: boardObject, type: boardDescribed.type,
                 description: boardDescribed.description,
                 actions: boardDescribed.actions.map { ObjectCatalog.signature($0.key, input: $0.value.input) }.sorted(),
-                events: boardDescribed.events.keys.sorted())
+                events: boardDescribed.events.keys.sorted(), conforms: boardDescribed.conforms)
 
             let session = ObjectSession(
-                in: AsAPerson.person.space,
+                in: try SpaceID(AsAPerson.person.space),
                 objects: try await DynamicObjects.of(AsAPerson.person.space, on: sessionNode), actorSystem: sessionNode,
                 builtIns: [boardEntry])
             _ = try await waitForRoots(1, in: session)
@@ -112,12 +111,12 @@ struct ObjectToolsTests {
                 id: .virtual(try #require(board.id.virtualActorID)), object: boardObject, type: boardDescribed.type,
                 description: boardDescribed.description,
                 actions: boardDescribed.actions.map { ObjectCatalog.signature($0.key, input: $0.value.input) }.sorted(),
-                events: boardDescribed.events.keys.sorted())
+                events: boardDescribed.events.keys.sorted(), conforms: boardDescribed.conforms)
 
             // The objects page says what objects are for, lists the roots by handle, and links them
             // directly.
             let listing = ObjectSession(
-                in: AsAPerson.person.space,
+                in: try SpaceID(AsAPerson.person.space),
                 objects: try await DynamicObjects.of(AsAPerson.person.space, on: sessionNode), actorSystem: sessionNode,
                 builtIns: [boardEntry])
             var lines: [String] = []
@@ -140,7 +139,7 @@ struct ObjectToolsTests {
 
             // A new session, as a later turn gets: the listed handle works straight away.
             let session = ObjectSession(
-                in: AsAPerson.person.space,
+                in: try SpaceID(AsAPerson.person.space),
                 objects: try await DynamicObjects.of(AsAPerson.person.space, on: sessionNode), actorSystem: sessionNode,
                 builtIns: [boardEntry])
             #expect(try await session.describe(try await session.id(written: "board"))["type"] == "Board")
@@ -153,7 +152,7 @@ struct ObjectToolsTests {
         await #expect(throws: ObjectToolError.unknownHandle("h9")) {
             try await withObjectNodes { _, sessionNode in
                 let session = ObjectSession(
-                    in: AsAPerson.person.space,
+                    in: try SpaceID(AsAPerson.person.space),
                     objects: try await DynamicObjects.of(AsAPerson.person.space, on: sessionNode),
                     actorSystem: sessionNode)
                 _ = try await session.describe(try await session.id(written: "h9"))

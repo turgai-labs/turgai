@@ -37,7 +37,6 @@ See <doc:WritingObjects> for what object code can do.
 
 - ``Page``
 - ``Layout``
-- ``ButtonPressed``
 
 ### Calls
 

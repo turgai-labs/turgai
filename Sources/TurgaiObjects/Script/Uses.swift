@@ -73,8 +73,7 @@ extension Uses {
     {
         // The runtime's own values, which any object's code can hold: when something's due.
         var schemas: [JSONValue] = [
-            Schedule.jsonSchema, TurgaiTimers.Timer.jsonSchema, Layout.jsonSchema, Preview.jsonSchema,
-            ButtonPressed.jsonSchema,
+            Schedule.jsonSchema, TurgaiTimers.Timer.jsonSchema, Page.layoutSchema, Preview.jsonSchema,
         ]
         // The events, each declared in its actor, `Player.TrackChanged`, and among the values no more.
         var events: Set<String> = []
@@ -376,10 +375,12 @@ extension Uses {
     static func declaration(of schema: JSONValue, named name: String) -> String? {
         var lines = documented(schema["description"], indent: "")
         // An enumeration with associated values: one option per case, as `Codable` writes it.
+        // What holds a closure isn't `Codable`, as Swift has it: a closure is no data.
+        let codable = schema.holdsFunctions ? "" : ": Codable"
         if case .array(let options)? = schema["oneOf"],
             options.allSatisfy({ $0["properties"]?.objectValue?.count == 1 && $0["const"] == nil })
         {
-            lines.append("enum \(name): Codable {")
+            lines.append("enum \(name)\(codable) {")
             for option in options {
                 guard let (caseName, values) = option["properties"]?.objectValue?.first else { continue }
                 lines += documented(values["description"], indent: "    ")
@@ -422,7 +423,7 @@ extension Uses {
         }
         // A structure: its fields, in the order they're declared.
         guard schema["properties"] != nil else { return nil }
-        lines.append("struct \(name): Codable {")
+        lines.append("struct \(name)\(codable) {")
         for (field, fieldSchema) in ordered(schema) {
             guard let type = fieldSchema.declaredType(optional: !required(schema).contains(field)) else { return nil }
             lines += documented(fieldSchema["description"], indent: "    ")
@@ -488,6 +489,12 @@ extension JSONValue {
         if case .array(let options)? = self["anyOf"] { children += options }
         if case .array(let options)? = self["oneOf"] { children += options }
         return children
+    }
+
+    /// Whether a value of it holds a closure, itself or in what it holds.
+    var holdsFunctions: Bool {
+        if let type = self[Discovery.swiftTypeKey]?.stringValue, type.contains("->") { return true }
+        return children.contains(where: \.holdsFunctions)
     }
 
     /// The name of the type this schema describes, when it's a type's: its `title`.

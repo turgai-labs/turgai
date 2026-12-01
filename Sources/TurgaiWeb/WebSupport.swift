@@ -5,9 +5,9 @@ import HummingbirdElementary
 import Logging
 import NIOCore
 import ServiceLifecycle
-import TurgaiApplication
-import TurgaiDomain
-import TurgaiHail
+import TurgaiAccounts
+import TurgaiAgents
+import TurgaiPeople
 import TurgaiPersistence
 import TurgaiSpaces
 import TurgaiTelegram
@@ -134,31 +134,41 @@ enum TurgaiWebSupport {
         )
     }
 
-    static func authenticatedAdminUser(from request: Request, auth: TurgaiAuth) async -> AuthenticatedUser? {
-        guard let account = await authenticatedAccount(from: request, auth: auth),
+    static func authenticatedAdminUser(from request: Request, auth: TurgaiAuth) async throws -> AuthenticatedUser? {
+        guard let account = try await authenticatedAccount(from: request, auth: auth),
             account.role == .administrator
         else { return nil }
         return Self.userInfo(from: account)
     }
 
-    static func authenticatedUser(from request: Request, auth: TurgaiAuth) async -> AuthenticatedUser? {
-        guard let account = await authenticatedAccount(from: request, auth: auth) else { return nil }
+    static func authenticatedUser(from request: Request, auth: TurgaiAuth) async throws -> AuthenticatedUser? {
+        guard let account = try await authenticatedAccount(from: request, auth: auth) else { return nil }
         return Self.userInfo(from: account)
     }
 
-    static func authenticatedDashboardUser(from request: Request, auth: TurgaiAuth) async -> AuthenticatedUser? {
-        guard let user = await authenticatedUser(from: request, auth: auth) else { return nil }
+    static func authenticatedDashboardUser(from request: Request, auth: TurgaiAuth) async throws -> AuthenticatedUser? {
+        guard let user = try await authenticatedUser(from: request, auth: auth) else { return nil }
         switch user {
         case .user: return nil
         case .member, .administrator: return user
         }
     }
 
-    static func authenticatedAccount(from request: Request, auth: TurgaiAuth) async -> Account? {
-        guard let cookie = request.cookies[sessionCookieName],
-            let account = try? await auth.authenticate(cookie.value)
-        else { return nil }
-        return account
+    /// `work`, cleaning up after what came before it: one that fails leaves `what` behind, which is
+    /// said, so nothing it leaves is unknown, without hiding why what came before failed.
+    static func cleaningUp(_ what: String, logging log: Logger, _ work: () async throws -> Void) async {
+        do {
+            try await work()
+        } catch {
+            log.warning("Left behind: \(what)", metadata: ["error": "\(error)"])
+        }
+    }
+
+    /// The account whose session the request's cookie is: none when it has none, or one that isn't
+    /// a session. Refused when accounts can't be read, so no one is signed out by it.
+    static func authenticatedAccount(from request: Request, auth: TurgaiAuth) async throws -> Account? {
+        guard let cookie = request.cookies[sessionCookieName] else { return nil }
+        return try await auth.session(cookie.value)
     }
 
     static func userInfo(from account: Account) -> AuthenticatedUser {
@@ -272,5 +282,12 @@ enum TurgaiWebSupport {
         return components.queryItems?.reduce(into: [String: [String]]()) { result, item in
             result[item.name, default: []].append(item.value ?? "")
         } ?? [:]
+    }
+}
+
+extension TurgaiPeople.UserID {
+    /// The guest `guest` is, as people know them.
+    init(_ guest: GuestID) {
+        self = .guest(guest.rawValue)
     }
 }

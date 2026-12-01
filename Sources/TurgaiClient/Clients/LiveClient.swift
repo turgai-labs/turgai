@@ -40,6 +40,12 @@ package enum LiveSocketError: Error, Equatable {
     case unreadable
 }
 
+/// The server doesn't take the session the connection was opened with, as when its account is
+/// gone: signing in again is the only way on, so it isn't connected again.
+package struct SessionRefused: Error, Equatable {
+    package init() {}
+}
+
 /// What the connection heard, read: an event, or what couldn't be read, which is skipped, and,
 /// when it was a reply, fails only the push it answers. One thing that can't be read never ends
 /// the connection.
@@ -86,8 +92,12 @@ extension LiveClient {
 
     /// `topic` followed while `listen` hears it: what it is now, as its join answers, then each
     /// change as the connection hears it, listened to before it's joined, so none goes unheard.
-    /// Left once `listen` ends, also when it's cancelled, as it is when another space is shown.
-    package func following(_ topic: LiveTopic, _ listen: (AsyncStream<LiveEvent>) async -> Void) async {
+    /// Left once `listen` ends, also when it's cancelled, as it is when another space is shown. A
+    /// join the connection dropped is joined again as it's back, which tells what it is then; one
+    /// the server refused is left, and refused here.
+    package func following(
+        _ topic: LiveTopic, _ listen: (AsyncStream<LiveEvent>) async -> Void
+    ) async throws(ScreenFailure) {
         let heard = await events()
         let (told, telling) = AsyncStream.makeStream(of: LiveEvent.self)
         do {
@@ -97,7 +107,14 @@ extension LiveClient {
             )
             if let now { telling.yield(now) }
         } catch {
-            log.error("Not joined \(String(describing: topic), privacy: .public): \(error, privacy: .public)")
+            switch Failure(error) {
+            case .disconnected:
+                log.info("Joined again once the connection is back: \(String(describing: topic), privacy: .public)")
+            case .screen(let failure):
+                log.error("Not joined \(String(describing: topic), privacy: .public): \(error, privacy: .public)")
+                await leave(topic)
+                throw failure
+            }
         }
         let forwarding = Task {
             for await event in heard { telling.yield(event) }
@@ -108,7 +125,16 @@ extension LiveClient {
             "Following \(String(describing: topic), privacy: .public) ended, cancelled: \(Task.isCancelled, privacy: .public)"
         )
         forwarding.cancel()
-        await Task { try? await perform(.leave(topic)) }.value
+        await Task { await leave(topic) }.value
+    }
+
+    /// `topic` left: one that isn't is said, as nothing waits for it.
+    private func leave(_ topic: LiveTopic) async {
+        do {
+            try await perform(.leave(topic))
+        } catch {
+            log.info("Not left \(String(describing: topic), privacy: .public): \(error, privacy: .public)")
+        }
     }
 }
 
@@ -169,7 +195,14 @@ private actor LiveSocket {
             for _ in 0..<joins {
                 let ref = PushRef()
                 rejoins.insert(ref)
-                try? await send(.push(ref: ref, ask: .join(topic)))
+                do {
+                    try await send(.push(ref: ref, ask: .join(topic)))
+                } catch {
+                    // The connection didn't take it: it ends, and the next one joins again.
+                    rejoins.remove(ref)
+                    log.error(
+                        "Not joined again \(String(describing: topic), privacy: .public): \(error, privacy: .public)")
+                }
             }
         }
 
@@ -202,7 +235,10 @@ private actor LiveSocket {
                     group.cancelAll()
                     return why
                 }
-                if let why {
+                if task.closeCode == .policyViolation {
+                    log.error("Connection ended: the session isn't taken")
+                    continuation.finish(throwing: SessionRefused())
+                } else if let why {
                     log.error("Connection ended: \(why, privacy: .public)")
                     continuation.finish(throwing: why)
                 } else {
@@ -313,7 +349,7 @@ private actor LiveSocket {
             joined[topic, default: 0] -= 1
             if joined[topic] ?? 0 <= 0 { joined[topic] = nil }
         case .memory, .forgetMemory, .setRemembering, .archiveSpace, .unarchiveSpace, .leaveConversation,
-            .deleteConversation, .stopConversation, .changeSchedule, .cancelReminder, .pressPage:
+            .deleteConversation, .stopConversation, .changeSchedule, .cancelReminder, .pressPage, .answerRequest:
             break
         }
         let ref = PushRef()

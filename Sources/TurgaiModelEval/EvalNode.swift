@@ -6,11 +6,9 @@ import Foundation
 import Hail
 import RunningActors
 import TurgaiAgents
-import TurgaiApplication
 import TurgaiCalls
-import TurgaiDomain
-import TurgaiHail
 import TurgaiObjects
+import TurgaiPeople
 import TurgaiPersistence
 import TurgaiSpaces
 import VirtualActors
@@ -76,8 +74,9 @@ struct EvalNode: Sendable {
             settings.plugins.install(plugin: virtualActors)
             settings.plugins.install(plugin: DiscoveryPlugin())
             settings.propagateCallChain()
-            settings.checkObjectAccess(
-                deciding: ObjectCallDecisions(decide: ObjectCallDecisions.default.decide, opening: Space.opens))
+            // Decided by the space, as on the server: what isn't allowed asks its admin, whom
+            // the eval answers for, as a person does between messages.
+            settings.checkObjectAccess(deciding: ObjectCallDecisions(decide: Space.decides, opening: Space.opens))
             settings.plugins.install(plugin: ClusterJournalPlugin { _ in store })
             settings.plugins.install(plugin: plugin)
             settings.plugins.install(plugin: ToolsAPIPlugin(Self.nodeTools.api))
@@ -110,24 +109,23 @@ struct EvalNode: Sendable {
         ]
         var builtIns: [ObjectEntry] = []
         for object in offeredObjects {
-            await actorSystem.receptionist.checkIn(object, with: .virtualObjects(in: Self.space))
-            guard let virtual = object.id.virtualActorID, let description = try? await object.describe() else {
-                continue
-            }
+            await actorSystem.receptionist.checkIn(object, with: .virtualObjects(in: Self.space.address))
+            guard let virtual = object.id.virtualActorID else { continue }
+            let description = try await object.describe()
             builtIns.append(
                 ObjectEntry(
                     id: .virtual(virtual), object: object, type: description.type,
                     description: description.description,
                     actions: description.actions.map { ObjectCatalog.signature($0.key, input: $0.value.input) }
                         .sorted(),
-                    events: description.events.keys.sorted()))
+                    events: description.events.keys.sorted(), conforms: description.conforms))
         }
         let session = try await ObjectSession(
             in: Self.space, actorSystem: actorSystem, agents: offered, builtIns: builtIns)
         let roots: [any HailCore.Tool] = try await ObjectTools(session: session).offered()
         // The node's own tools, for a task that sends requests: as every conversation has them.
         let tools: [any HailCore.Tool] =
-            roots + (await session.objectTools()) + (sendsRequests ? Self.nodeTools.turn : [])
+            roots + (try await session.objectTools()) + (sendsRequests ? Self.nodeTools.turn : [])
         return TurnTools(tools: tools, pages: EvalPages(base: session, introduction: objectsPageDescription))
     }
 
@@ -145,7 +143,7 @@ struct EvalNode: Sendable {
     }
 
     /// Who the eval asks as: one person, the admin of a space of their own.
-    static let askerID = TurgaiDomain.UserID.account(UUID())
+    static let askerID = TurgaiPeople.UserID.account(UUID())
     static let space = SpaceID()
 
     /// The asker's scope, as their space settles it.
@@ -154,18 +152,37 @@ struct EvalNode: Sendable {
         if try await space.status() == nil {
             try await space.make(named: SpaceName("Eval")!, admins: NonEmptySet(Self.askerID), bot: bot)
         }
-        return try await space.opening(scopeOf: .person(Self.askerID))
+        return try await space.opening(scopeOf: .person(Self.askerID.actor))
     }
 
-    /// An agent no one has talked to.
+    /// `text` said to `agent`, and then, as a person would between messages, what its space asked
+    /// the asker for allowed from now on.
+    func send(_ text: String, to agent: Agent) async throws -> RecordedTurn {
+        let turn = await RecordedTurn.send(text, to: agent, on: system)
+        let space = try await Space.identified(by: Self.space, on: system)
+        for request in try await space.waiting(answerableBy: Self.askerID) {
+            try await space.answer(request.id, .always, by: Self.askerID)
+        }
+        return turn
+    }
+
+    /// An agent no one has talked to, in no space: Hail's own, by its id.
     func freshAgent() async throws -> Agent {
-        try await Agent.identified(
-            by: AgentID(role: Role("eval"), contextID: AgentContextID(UUID().uuidString)), on: system)
+        try await system.agent(AgentID(role: Role("eval"), contextID: AgentContextID(UUID().uuidString)))
     }
 
     func stop() {
-        _ = try? system.shutdown()
-        try? FileManager.default.removeItem(at: workspace)
+        do {
+            try system.shutdown()
+        } catch {
+            system.log.warning("The eval's node didn't shut down", metadata: ["error": "\(error)"])
+        }
+        do {
+            try FileManager.default.removeItem(at: workspace)
+        } catch {
+            system.log.warning(
+                "The eval's workspace is left", metadata: ["path": "\(workspace.path)", "error": "\(error)"])
+        }
     }
 }
 

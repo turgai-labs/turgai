@@ -1,5 +1,3 @@
-import TurgaiDomain
-
 /// How far someone may go with a thing, an object or an exact request: writing includes reading.
 public enum AccessLevel: Int, Codable, Sendable, Comparable {
     /// Using it: calling an object's actions, or running an exact request.
@@ -17,11 +15,11 @@ public enum Audience: Hashable, Codable, Sendable {
     /// Anyone at all.
     case everyone
     /// Whoever a call says is in a group of the space.
-    case group(SpaceID, GroupID)
+    case group(SpaceAddress, GroupID)
     /// Whoever a call says may answer what's asked of the space: who decides for it.
-    case deciders(of: SpaceID)
+    case deciders(of: SpaceAddress)
     /// One person, in whichever space they come in through.
-    case person(UserID)
+    case person(UserAddress)
     /// An actor: when it's the one calling directly, or the one that asked.
     case actor(CallActor)
 
@@ -52,7 +50,7 @@ public struct Access: Hashable, Codable, Sendable {
 
     /// What a space decides for: whoever may answer what's asked of it, which no one else uses
     /// until they share it.
-    public init(decidedBy space: SpaceID) {
+    public init(decidedBy space: SpaceAddress) {
         levels = [.deciders(of: space): .write]
     }
 
@@ -106,12 +104,15 @@ public struct Access: Hashable, Codable, Sendable {
     }
 }
 
-/// A call that may not go as far as it asked with a thing: reading it, or writing it.
+/// A call that may not go as far as it asked with a thing: reading it, or writing it. While whoever
+/// decides is asked, with the request that waits for them.
 public struct NotAllowed: Error, Codable, Equatable, Sendable, CustomStringConvertible {
     public let level: AccessLevel
+    public let pending: PendingRequest?
 
-    public init(_ level: AccessLevel) {
+    public init(_ level: AccessLevel, pending: PendingRequest? = nil) {
         self.level = level
+        self.pending = pending
     }
 
     public var description: String {

@@ -4,11 +4,10 @@ import Hail
 import Hummingbird
 import HummingbirdElementary
 import NIOCore
-import TurgaiApplication
-import TurgaiHail
+import TurgaiEssentials
+import TurgaiPeople
 import TurgaiPersistence
-import TurgaiTelegram
-import TurgaiDomain
+import TurgaiSpaces
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials
@@ -36,7 +35,9 @@ struct TurgaiWorkflowStageRow: HTML, Sendable {
         switch kind {
         case .template: return row + [.init(name: "data-builder-template", value: "stages"), .hidden]
         case .visible:
-            return row + [.init(name: "data-builder-visible", value: "true"), .init(name: "data-visible", value: "true")]
+            return row + [
+                .init(name: "data-builder-visible", value: "true"), .init(name: "data-visible", value: "true"),
+            ]
         }
     }
 

@@ -1,6 +1,6 @@
 import AnyLanguageModel
 import Hail
-import TurgaiDomain
+import TurgaiConversations
 import TurgaiTelegram
 
 #if canImport(FoundationEssentials)

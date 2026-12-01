@@ -3,11 +3,11 @@ import DistributedCluster
 import Foundation
 import Hail
 import Testing
-import TurgaiDomain
-import TurgaiHail
+import TurgaiAgents
+import TurgaiConversations
 import TurgaiObjects
 
-@testable import TurgaiApplication
+@testable import TurgaiPeople
 @testable import TurgaiSpaces
 
 /// The space the agents are asked in.
@@ -22,10 +22,11 @@ struct AskedAgentTests {
     func agentsAreListedAndFoundByTheirIds() async throws {
         let started = StartedAgents()
         try await withAgentNodes(started) { objects, sessionNode in
-            _ = try await Agent.offered([Role("conversation")], in: askedIn, on: objects)
-            let offered = try await Agent.offered([Role("planner"), Role("chef")], in: askedIn, on: sessionNode)
+            _ = try await Agent.offered([Role("conversation")], in: try SpaceID(askedIn), on: objects)
+            let offered = try await Agent.offered(
+                [Role("planner"), Role("chef")], in: try SpaceID(askedIn), on: sessionNode)
             let session = ObjectSession(
-                in: AsAPerson.person.space,
+                in: try SpaceID(AsAPerson.person.space),
                 objects: try await DynamicObjects.of(AsAPerson.person.space, on: sessionNode), actorSystem: sessionNode,
                 agents: offered)
 
@@ -53,7 +54,7 @@ struct AskedAgentTests {
                 try await ObjectNames.object(named: "chef", in: AsAPerson.person.space, using: sessionNode))
             #expect(
                 found.object.id.virtualActorID.map { ObjectID.virtual($0) }
-                    == Agent.objectID(of: Agent.asked(Role("chef"), in: askedIn)))
+                    == Agent.objectID(of: Role("chef"), in: try SpaceID(askedIn)))
             #expect(await started.roles == ["chef"])
         }
     }
@@ -65,8 +66,8 @@ extension AskedAgentTests {
     @Test(.timeLimit(.minutes(1)))
     func anAgentOfferedFromTwoNodesIsOneObject() async throws {
         try await withAgentNodes(StartedAgents()) { objects, sessionNode in
-            _ = try await Agent.offered([Role("planner")], in: askedIn, on: objects)
-            _ = try await Agent.offered([Role("planner")], in: askedIn, on: sessionNode)
+            _ = try await Agent.offered([Role("planner")], in: try SpaceID(askedIn), on: objects)
+            _ = try await Agent.offered([Role("planner")], in: try SpaceID(askedIn), on: sessionNode)
             for node in [objects, sessionNode] {
                 for _ in 0..<50
                 where await node.receptionist.lookup(.virtualObjects(in: AsAPerson.person.space)).count < 2 {
@@ -78,7 +79,7 @@ extension AskedAgentTests {
                     try await ObjectNames.object(named: "planner", in: AsAPerson.person.space, using: node))
                 #expect(
                     found.object.id.virtualActorID.map { ObjectID.virtual($0) }
-                        == Agent.objectID(of: Agent.asked(Role("planner"), in: askedIn)))
+                        == Agent.objectID(of: Role("planner"), in: try SpaceID(askedIn)))
                 #expect(found.object.id.node == node.cluster.node)
             }
         }

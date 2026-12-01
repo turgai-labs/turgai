@@ -3,6 +3,7 @@ import Crypto
 import Distributed
 import DistributedCluster
 import DurableWorkflows
+import TurgaiCalls
 import VirtualActors
 
 #if canImport(FoundationEssentials)
@@ -57,29 +58,6 @@ public enum TimerRefusal: Error, Sendable, Equatable {
     case notVirtual
 }
 
-/// A reference to an actor as the cluster keeps it: read back with the cluster, it reaches the
-/// actor again, a virtual one wherever and whenever it runs.
-struct StoredReference: Codable, Sendable, Equatable {
-    /// Which serializer wrote it, and what type it says it holds: its manifest's parts.
-    let serializer: UInt32
-    let hint: String?
-    let bytes: Data
-
-    init(_ id: ClusterSystem.ActorID, on system: ClusterSystem) throws {
-        let serialized = try system.serialization.serialize(id)
-        serializer = serialized.manifest.serializerID.value
-        hint = serialized.manifest.hint
-        bytes = serialized.buffer.readData()
-    }
-
-    func id(on system: ClusterSystem) throws -> ClusterSystem.ActorID {
-        let manifest = Serialization.Manifest(
-            serializerID: Serialization.SerializerID(integerLiteral: serializer), hint: hint)
-        return try system.serialization.deserialize(
-            as: ClusterSystem.ActorID.self, from: .data(bytes), using: manifest)
-    }
-}
-
 /// What's due, set, changed and read for whoever sets it: each kept by its durable workflow, which
 /// tells its owner when it's due.
 public struct TimerKeeper: Sendable {
@@ -110,7 +88,8 @@ public struct TimerKeeper: Sendable {
         for now in try await timers(of: virtual) where now.firing.name == name {
             try await cancel(now.firing.id)
         }
-        let id = WorkflowID(rawValue: "turgai-timer-" + Self.uuid(virtual.rawValue, name, "\(timer.date.timeIntervalSince1970)"))
+        let id = WorkflowID(
+            rawValue: "turgai-timer-" + Self.uuid(virtual.rawValue, name, "\(timer.date.timeIntervalSince1970)"))
         let firing = Firing(
             id: .timer(id), owner: virtual, reached: try StoredReference(owner.id, on: system), name: name,
             due: .timer(timer), about: try JSONEncoder().encode(about))
@@ -180,9 +159,10 @@ public struct TimerKeeper: Sendable {
 
     /// The schedule `id` as it is now, while it's due.
     public func now(_ id: ScheduleID) async throws -> Kept? {
-        guard let description = try await system.workflows.describeSchedule(id: id, workflow: ScheduleWorkflow.self),
-            let firing = try? JSONDecoder().decode(Firing.self, from: description.inputData)
+        guard let description = try await system.workflows.describeSchedule(id: id, workflow: ScheduleWorkflow.self)
         else { return nil }
+        // Its input is what it was set with: one that doesn't read is broken, not missing.
+        let firing = try JSONDecoder().decode(Firing.self, from: description.inputData)
         return Kept(firing: firing, next: description.nextFireAt, paused: description.paused)
     }
 
@@ -190,9 +170,9 @@ public struct TimerKeeper: Sendable {
     public func schedules(of owner: VirtualActorID? = nil) async throws -> [Kept] {
         let decoder = JSONDecoder()
         return try await system.workflows.listSchedules(workflow: ScheduleWorkflow.self).compactMap { description in
-            guard let firing = try? decoder.decode(Firing.self, from: description.inputData),
-                owner == nil || firing.owner == owner
-            else { return nil }
+            // One that doesn't read is broken, not someone else's: left out, it would fire forever.
+            let firing = try decoder.decode(Firing.self, from: description.inputData)
+            guard owner == nil || firing.owner == owner else { return nil }
             return Kept(firing: firing, next: description.nextFireAt, paused: description.paused)
         }
     }
@@ -201,10 +181,10 @@ public struct TimerKeeper: Sendable {
     public func timers(of owner: VirtualActorID? = nil) async throws -> [Kept] {
         let decoder = JSONDecoder()
         return try await system.workflows.listWorkflows(workflow: TimerWorkflow.self).compactMap { description in
-            guard case .running = description.status, let data = description.inputData,
-                let firing = try? decoder.decode(Firing.self, from: data), owner == nil || firing.owner == owner,
-                case .timer(let timer) = firing.due
-            else { return nil }
+            guard case .running = description.status, let data = description.inputData else { return nil }
+            // One that doesn't read is broken, not someone else's.
+            let firing = try decoder.decode(Firing.self, from: data)
+            guard owner == nil || firing.owner == owner, case .timer(let timer) = firing.due else { return nil }
             return Kept(firing: firing, next: timer.date, paused: false)
         }
     }

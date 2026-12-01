@@ -2,15 +2,14 @@ import ComposableArchitecture
 import SwiftUI
 import TurgaiModels
 
-#if os(macOS)
-    import AppKit
-#endif
-
 /// The open conversation, its name in the window's toolbar.
 package struct ChatView: View {
     /// What it's called.
     let title: String
     @Bindable var store: StoreOf<ChatFeature>
+    /// Whether the end of the messages is in view: what's new keeps it there; scrolled back, the
+    /// messages stay where they are as more come.
+    @State private var atEnd = true
 
     package init(title: String, store: StoreOf<ChatFeature>) {
         self.title = title
@@ -18,26 +17,56 @@ package struct ChatView: View {
     }
 
     package var body: some View {
-        ScrollView {
-            MessageList(store: store)
+        Group {
+            switch store.pane {
+            case .opening:
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .refused(let failure):
+                ScreenFailureView(failure, what: "This conversation can't be opened")
+            case .empty:
+                ContentUnavailableView("No messages yet", systemImage: "bubble.left.and.bubble.right")
+            case .nothingOpen, .messages:
+                ScrollView {
+                    MessageList(
+                        presentation: store.messageList,
+                        actions: .init(
+                            turnTapped: { store.send(.turnTapped($0)) }, turnDismissed: { store.send(.turnDismissed) }))
+                }
+                // It opens at its end, and a short conversation sits at the bottom.
+                .defaultScrollAnchor(.bottom, for: .initialOffset)
+                .defaultScrollAnchor(.bottom, for: .alignment)
+                // What's new keeps the end in view while it's in view; scrolled back, nothing moves.
+                .defaultScrollAnchor(atEnd ? .bottom : .top, for: .sizeChanges)
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.visibleRect.maxY >= geometry.contentSize.height - 24
+                } action: { _, isAtEnd in
+                    atEnd = isAtEnd
+                }
+                // Scrolling back puts the keyboard away, following the finger.
+                .scrollDismissesKeyboard(.interactively)
+            }
         }
-        // What's new keeps the end in view, and a short conversation sits at the bottom.
-        .defaultScrollAnchor(.bottom)
-        // Scrolling back puts the keyboard away, following the finger.
-        .scrollDismissesKeyboard(.interactively)
-        // The messages run under the floating composer.
+        // The messages run under the floating composer; with no conversation open, or one that can't
+        // be opened, there's nothing to say in.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            BottomBar(store: store)
+            switch store.pane {
+            case .nothingOpen, .refused: EmptyView()
+            case .opening, .empty, .messages:
+                BottomBar(error: store.error?.message, writing: store.writing) {
+                    Composer(
+                        draft: $store.draft, selection: $store.draftSelection, presentation: store.composer,
+                        actions: .init(
+                            submit: { store.send(.submitted) }, newLine: { store.send(.newLineTyped) },
+                            moveMark: { store.send(.markMoved(by: $0)) }, pick: { store.send(.mentioned($0)) },
+                            send: { store.send(.sendTapped) }, stop: { store.send(.stopTapped) }))
+                }
+            }
         }
         .toolbar {
             ToolbarItem(placement: .principal) {
                 ConversationHeader(title: title, participants: store.participantsLine, notice: store.connectionNotice)
             }
         }
-        .modifier(
-            AccessRequestAlert(request: store.accessRequests.first) { request, answer in
-                store.send(.accessAnswered(request.id, answer))
-            })
     }
 }
 
@@ -162,48 +191,65 @@ private struct Working: View {
 
 /// The message field and its send button; above them, while an `@` is typed, who it could be.
 private struct Composer: View {
-    @Bindable var store: StoreOf<ChatFeature>
+    struct Presentation: Equatable {
+        let suggestions: [ShownSuggestion]
+        /// The arrow keys and Tab go to the suggestions.
+        let keysPickSuggestions: Bool
+        let button: ChatFeature.ComposerButton
+        let canSend: Bool
+    }
+
+    struct Actions {
+        /// Return: picks the suggestion marked, or sends.
+        let submit: () -> Void
+        /// Shift-Return.
+        let newLine: () -> Void
+        /// ↑ or ↓ among the suggestions.
+        let moveMark: (Int) -> Void
+        let pick: (ParticipantSummary) -> Void
+        let send: () -> Void
+        let stop: () -> Void
+    }
+
+    @Binding var draft: String
+    @Binding var selection: TextSelection?
+    let presentation: Presentation
+    let actions: Actions
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !store.shownSuggestions.isEmpty {
-                Suggestions(suggestions: store.shownSuggestions) { store.send(.mentioned($0)) }
+            if !presentation.suggestions.isEmpty {
+                Suggestions(suggestions: presentation.suggestions, pick: actions.pick)
             }
             HStack(alignment: .bottom, spacing: 12) {
-                TextField(
-                    "Message · @ to mention", text: $store.draft, selection: $store.draftSelection, axis: .vertical
-                )
-                .textFieldStyle(.plain)
-                .lineLimit(1...8)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .glassEffect(.regular, in: .rect(cornerRadius: 22))
-                // Return sends; Shift-Return starts a new line.
-                .onSubmit { store.send(.submitted) }
-                .onKeyPress(.return, phases: .down) { returnKey($0) }
-                // The keys are the suggestions' while there are some, the field's otherwise.
-                .onKeyPress(.downArrow) { suggestionsKey(.markMoved(by: 1)) }
-                .onKeyPress(.upArrow) { suggestionsKey(.markMoved(by: -1)) }
-                .onKeyPress(.tab) { suggestionsKey(.submitted) }
-                switch store.composerButton {
+                TextField("Message · @ to mention", text: $draft, selection: $selection, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .lineLimit(1...8)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .glassEffect(.regular, in: .rect(cornerRadius: 22))
+                    // Return sends; Shift-Return starts a new line.
+                    .onSubmit(actions.submit)
+                    .onKeyPress(.return, phases: .down) { returnKey($0) }
+                    // The keys are the suggestions' while there are some, the field's otherwise.
+                    .onKeyPress(.downArrow) { suggestionsKey { actions.moveMark(1) } }
+                    .onKeyPress(.upArrow) { suggestionsKey { actions.moveMark(-1) } }
+                    .onKeyPress(.tab) { suggestionsKey(actions.submit) }
+                switch presentation.button {
                 case .stop:
-                    Button {
-                        store.send(.stopTapped)
-                    } label: {
+                    Button(action: actions.stop) {
                         Image(systemName: "stop.fill").font(.title3.weight(.bold))
                     }
                     .buttonStyle(SendStampStyle())
                     .keyboardShortcut(.cancelAction)
                     .help("Stop the reply")
                 case .send:
-                    Button {
-                        store.send(.sendTapped)
-                    } label: {
+                    Button(action: actions.send) {
                         Image(systemName: "arrow.up").font(.title3.weight(.bold))
                     }
                     .buttonStyle(SendStampStyle())
                     .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(!store.canSend)
+                    .disabled(!presentation.canSend)
                 }
             }
         }
@@ -212,13 +258,13 @@ private struct Composer: View {
     /// Return with Shift held: a new line; without it, the field submits.
     private func returnKey(_ press: KeyPress) -> KeyPress.Result {
         guard press.modifiers.contains(.shift) else { return .ignored }
-        store.send(.newLineTyped)
+        actions.newLine()
         return .handled
     }
 
-    private func suggestionsKey(_ action: ChatFeature.Action) -> KeyPress.Result {
-        guard store.picked != nil else { return .ignored }
-        store.send(action)
+    private func suggestionsKey(_ action: () -> Void) -> KeyPress.Result {
+        guard presentation.keysPickSuggestions else { return .ignored }
+        action()
         return .handled
     }
 }
@@ -276,7 +322,7 @@ private struct Suggestions: View {
     }
 }
 
-/// The skylark for an agent, a figure for a person.
+/// The skylark for an agent, a figure for a person, a cube for an object.
 private struct ParticipantIcon: View {
     let kind: ParticipantSummary.Kind
 
@@ -285,6 +331,7 @@ private struct ParticipantIcon: View {
             switch kind {
             case .agent: Image.skylark.resizable().scaledToFit()
             case .person: Image(systemName: "person.fill")
+            case .object: Image(systemName: "cube.fill")
             }
         }
         .frame(width: 16, height: 16)
@@ -293,85 +340,62 @@ private struct ParticipantIcon: View {
 }
 
 /// The conversation: what was said, the reply being typed, what's sent but not yet taken, and what
-/// the agent is doing before it types. Each part reads only its own: a word typed redraws only the
-/// reply it's in.
+/// the agent is doing before it types.
 private struct MessageList: View {
-    let store: StoreOf<ChatFeature>
+    struct Presentation: Equatable {
+        /// What was said, then the reply being typed, then what's sent but not yet taken.
+        let messages: [ShownMessage]
+        /// What the agent is doing before it types, while it is.
+        let working: String?
+        /// The steps of the reply's turn that's open beside it, as they're read.
+        let steps: OpenTurn.Steps?
+    }
+
+    struct Actions {
+        let turnTapped: (MessageID) -> Void
+        let turnDismissed: () -> Void
+    }
+
+    let presentation: Presentation
+    let actions: Actions
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 14) {
-            SaidRows(store: store)
-            TypingRow(store: store)
-            SendingRows(store: store)
-            WorkingRow(store: store)
+            ForEach(presentation.messages) { (shown: ShownMessage) in
+                MessageRow(
+                    shown: shown, steps: presentation.steps, turnTapped: { actions.turnTapped(shown.id) },
+                    turnDismissed: actions.turnDismissed)
+            }
+            if let working = presentation.working {
+                Working(activity: working)
+            }
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 12)
     }
 }
 
-/// What was said: read alone, so nothing typed redraws it.
-private struct SaidRows: View {
-    let store: StoreOf<ChatFeature>
-
-    var body: some View {
-        ForEach(store.said) { (shown: ShownMessage) in
-            MessageRow(shown: shown, store: store).id(shown.id)
-        }
-    }
-}
-
-/// The reply being typed, while it is.
-private struct TypingRow: View {
-    let store: StoreOf<ChatFeature>
-
-    var body: some View {
-        if let typing = store.typing {
-            MessageRow(shown: typing, store: store).id(typing.id)
-        }
-    }
-}
-
-/// What you've sent that isn't taken yet.
-private struct SendingRows: View {
-    let store: StoreOf<ChatFeature>
-
-    var body: some View {
-        ForEach(store.sending) { (shown: ShownMessage) in
-            MessageRow(shown: shown, store: store).id(shown.id)
-        }
-    }
-}
-
-/// What the agent is doing before it types, while it is.
-private struct WorkingRow: View {
-    let store: StoreOf<ChatFeature>
-
-    var body: some View {
-        if let working = store.working {
-            Working(activity: working)
-        }
-    }
-}
-
 /// The composer, and what went wrong above it if something did; or, where nothing new is said,
-/// why. Typing changes only this.
-private struct BottomBar: View {
-    let store: StoreOf<ChatFeature>
+/// why.
+private struct BottomBar<Composer: View>: View {
+    /// What went wrong last, when something did.
+    let error: String?
+    let writing: Writing
+    @ViewBuilder let composer: Composer
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let error = store.error {
-                Text(error.message)
+            if let error {
+                Text(error)
                     .font(.callout)
                     .foregroundStyle(Color.turgaiAccent)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
                     .glassEffect(.regular, in: .capsule)
             }
-            switch store.writing {
+            switch writing {
             case .composer:
-                Composer(store: store)
+                composer
             case .closed(let why):
                 Text(why)
                     .font(.callout)
@@ -388,38 +412,14 @@ private struct BottomBar: View {
     }
 }
 
-/// Asks about the oldest access request waiting for an answer, bringing the app forward to ask: a
-/// menu bar app sits behind the others. Only an admin's answer counts.
-private struct AccessRequestAlert: ViewModifier {
-    let request: AccessRequest?
-    let answer: (AccessRequest, AccessAnswer) -> Void
-
-    func body(content: Content) -> some View {
-        content
-            .alert("Allow this?", isPresented: .constant(request != nil), presenting: request) {
-                (request: AccessRequest) in
-                Button("No", role: .cancel) { answer(request, .no) }
-                Button("Once") { answer(request, .once) }
-                Button("Always") { answer(request, .always) }
-                Button("Everyone") { answer(request, .everyone) }
-            } message: { (request: AccessRequest) in
-                Text(request.request)
-            }
-            .onChange(of: request?.id) { _, id in
-                // On a Mac, a question waiting for an answer brings the app forward.
-                #if os(macOS)
-                    if id != nil { NSApplication.shared.activate() }
-                #endif
-            }
-    }
-}
-
 /// A message, and for a reply of the agent's, ⓘ just after it that shows the turn that made it:
-/// one view, stamping in as it comes. It reads nothing of the store's, only sends to it, so a row
-/// whose message is the same isn't drawn again.
+/// one view, stamping in as it comes.
 private struct MessageRow: View {
     let shown: ShownMessage
-    let store: StoreOf<ChatFeature>
+    /// The steps of the turn that's open, shown beside the reply it made.
+    let steps: OpenTurn.Steps?
+    let turnTapped: () -> Void
+    let turnDismissed: () -> Void
 
     var body: some View {
         Bubble(
@@ -427,9 +427,7 @@ private struct MessageRow: View {
             delivery: shown.delivery
         ) {
             if shown.hasTurn {
-                Button {
-                    store.send(.turnTapped(shown.id))
-                } label: {
+                Button(action: turnTapped) {
                     Image(systemName: "info.circle")
                         // A finger's worth to press, around the glyph, taking no more room.
                         .padding(12)
@@ -441,10 +439,10 @@ private struct MessageRow: View {
                 .help("What the agent did for this")
                 // Only closing it changes it from here.
                 .popover(
-                    isPresented: Binding(get: { shown.showsTurn }, set: { _ in store.send(.turnDismissed) }),
+                    isPresented: Binding(get: { shown.showsTurn }, set: { _ in turnDismissed() }),
                     arrowEdge: .trailing
                 ) {
-                    TurnPopover(store: store)
+                    TurnPopover(steps: steps)
                 }
             }
         }
@@ -455,10 +453,10 @@ private struct MessageRow: View {
 /// The open turn's steps, as they're read: a moment while they are, then them, or why they
 /// couldn't be.
 private struct TurnPopover: View {
-    let store: StoreOf<ChatFeature>
+    let steps: OpenTurn.Steps?
 
     var body: some View {
-        switch store.openTurn?.steps {
+        switch steps {
         case .read(let turn)?:
             TurnStepsView(turn: turn)
         case .failed(let why)?:
@@ -466,5 +464,19 @@ private struct TurnPopover: View {
         case .reading?, nil:
             ProgressView().padding()
         }
+    }
+}
+
+// What the conversation's views show, as its state has it.
+extension ChatFeature.State {
+    fileprivate var messageList: MessageList.Presentation {
+        MessageList.Presentation(
+            messages: said + (typing.map { [$0] } ?? []) + sending, working: working, steps: openTurn?.steps)
+    }
+
+    fileprivate var composer: Composer.Presentation {
+        Composer.Presentation(
+            suggestions: shownSuggestions, keysPickSuggestions: keysPickSuggestions, button: composerButton,
+            canSend: canSend)
     }
 }

@@ -3,11 +3,8 @@ import Hummingbird
 import HummingbirdElementary
 import HummingbirdWebSocket
 import TurgaiAgents
-import TurgaiApplication
 import TurgaiConversations
-import TurgaiDomain
-import TurgaiHail
-import TurgaiObjects
+import TurgaiPeople
 import TurgaiSpaces
 
 #if canImport(FoundationEssentials)
@@ -36,7 +33,7 @@ extension TurgaiMainWebApp {
         let system = dependencies.system
 
         new.get { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
                 return TurgaiWebSupport.redirect(to: "/login")
             }
             return HTMLResponse {
@@ -45,7 +42,7 @@ extension TurgaiMainWebApp {
         }
 
         new.post { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
                 return TurgaiWebSupport.redirect(to: "/login")
             }
             let form = try await TurgaiWebSupport.decodeForm(from: request, context: context)
@@ -70,7 +67,11 @@ extension TurgaiMainWebApp {
                 pendingCredential = nil
                 return TurgaiWebSupport.redirect(to: "/spaces/\(id.rawValue.uuidString)")
             } catch {
-                if let pendingCredential { try? await agentCredentials.remove(pendingCredential) }
+                if let pendingCredential {
+                    await TurgaiWebSupport.cleaningUp("a bot's model key", logging: dependencies.system.log) {
+                        try await agentCredentials.remove(pendingCredential)
+                    }
+                }
                 return HTMLResponse {
                     NewSpacePage(
                         user: user, name: written, draft: draft, error: TurgaiWebSupport.profileErrorMessage(error))
@@ -80,7 +81,7 @@ extension TurgaiMainWebApp {
 
         // The chosen provider's models, as the new space's form has it: no key is saved yet.
         new.post("models") { request, context in
-            guard await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) != nil else {
+            guard try await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) != nil else {
                 return Response(status: .unauthorized)
             }
             let form = try await TurgaiWebSupport.decodeForm(from: request, context: context)
@@ -90,7 +91,7 @@ extension TurgaiMainWebApp {
         }
 
         new.post("models/window") { request, context in
-            guard await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) != nil else {
+            guard try await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) != nil else {
                 return Response(status: .unauthorized)
             }
             let form = try await TurgaiWebSupport.decodeForm(from: request, context: context)
@@ -162,13 +163,13 @@ extension TurgaiMainWebApp {
         }
 
         space.get { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
                 return TurgaiWebSupport.redirect(to: "/login")
             }
             guard let (reached, listing) = try await reached(context, by: user) else {
                 return TurgaiWebSupport.redirect(to: "/")
             }
-            let bots = (try? await reached.bots(for: .account(user.id))) ?? []
+            let bots = try await reached.bots(for: .account(user.id))
             let runtime = await dependencies.runtimeSnapshots(of: listing.id, for: .account(user.id))
             return HTMLResponse {
                 SpacePage(user: user, space: listing, profiles: bots.map(TurgaiWebSupport.botCard), runtime: runtime)
@@ -177,13 +178,13 @@ extension TurgaiMainWebApp {
 
         // What each of its bots is doing now, for its page to refresh.
         space.get("runtime") { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
                 return Response(status: .unauthorized)
             }
             guard let (reached, listing) = try await reached(context, by: user) else {
                 return Response(status: .notFound)
             }
-            let bots = (try? await reached.bots(for: .account(user.id))) ?? []
+            let bots = try await reached.bots(for: .account(user.id))
             let runtime = await dependencies.runtimeSnapshots(of: listing.id, for: .account(user.id))
             return try TurgaiWebSupport.jsonResponse(
                 TurgaiDashboardSnapshot(
@@ -194,7 +195,7 @@ extension TurgaiMainWebApp {
         }
 
         space.get("bots/new") { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
                 return TurgaiWebSupport.redirect(to: "/login")
             }
             guard let (_, listing) = try await reached(context, by: user) else {
@@ -209,7 +210,7 @@ extension TurgaiMainWebApp {
         }
 
         space.get("bots/:id") { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
                 return TurgaiWebSupport.redirect(to: "/login")
             }
             guard let (reached, listing) = try await reached(context, by: user) else {
@@ -226,7 +227,7 @@ extension TurgaiMainWebApp {
         // The chosen provider's models, as the form has it, while it's filled in: answered under the
         // model field, its models in place of the field's suggestions.
         space.post("bots/models") { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
                 return Response(status: .unauthorized)
             }
             guard let (reached, listing) = try await reached(context, by: user), listing.permissions.bots == .configure
@@ -241,7 +242,7 @@ extension TurgaiMainWebApp {
         // The chosen model's window, as the form has it: in place of its provider's context window
         // field.
         space.post("bots/models/window") { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
                 return Response(status: .unauthorized)
             }
             guard let (reached, listing) = try await reached(context, by: user), listing.permissions.bots == .configure
@@ -257,7 +258,7 @@ extension TurgaiMainWebApp {
         }
 
         space.post("bots/update") { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
                 return TurgaiWebSupport.redirect(to: "/login")
             }
             guard let (reached, listing) = try await reached(context, by: user) else {
@@ -282,11 +283,17 @@ extension TurgaiMainWebApp {
                 if let old = existing.model.location.credentialReference,
                     old != bot.model.location.credentialReference
                 {
-                    try? await agentCredentials.remove(old)
+                    await TurgaiWebSupport.cleaningUp("a bot's model key", logging: dependencies.system.log) {
+                        try await agentCredentials.remove(old)
+                    }
                 }
                 return TurgaiWebSupport.redirect(to: path(of: listing) + "/bots/\(bot.id)")
             } catch {
-                if let pendingCredential { try? await agentCredentials.remove(pendingCredential) }
+                if let pendingCredential {
+                    await TurgaiWebSupport.cleaningUp("a bot's model key", logging: dependencies.system.log) {
+                        try await agentCredentials.remove(pendingCredential)
+                    }
+                }
                 return try await detail(
                     existing, of: (reached, listing), for: user, draft: draft,
                     error: TurgaiWebSupport.profileErrorMessage(error), request, context)
@@ -295,7 +302,7 @@ extension TurgaiMainWebApp {
 
         // The bot the form names, the main one from now on.
         space.post("bots/main") { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
                 return TurgaiWebSupport.redirect(to: "/login")
             }
             guard let (reached, listing) = try await reached(context, by: user) else {
@@ -316,7 +323,7 @@ extension TurgaiMainWebApp {
         }
 
         space.post("bots/create") { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
                 return TurgaiWebSupport.redirect(to: "/login")
             }
             guard let (reached, listing) = try await reached(context, by: user) else {
@@ -336,7 +343,11 @@ extension TurgaiMainWebApp {
                 pendingCredential = nil
                 return TurgaiWebSupport.redirect(to: path(of: listing) + "/bots/\(bot.id)")
             } catch {
-                if let pendingCredential { try? await agentCredentials.remove(pendingCredential) }
+                if let pendingCredential {
+                    await TurgaiWebSupport.cleaningUp("a bot's model key", logging: dependencies.system.log) {
+                        try await agentCredentials.remove(pendingCredential)
+                    }
+                }
                 return HTMLResponse {
                     NewAgentPage(
                         user: user, space: listing, draft: draft, error: TurgaiWebSupport.profileErrorMessage(error))
@@ -345,7 +356,7 @@ extension TurgaiMainWebApp {
         }
 
         space.post("bots/delete") { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
                 return TurgaiWebSupport.redirect(to: "/login")
             }
             guard let (reached, listing) = try await reached(context, by: user) else {
@@ -358,7 +369,9 @@ extension TurgaiMainWebApp {
             do {
                 try await reached.removeBot(bot.id, by: .account(user.id))
                 if let reference = bot.model.location.credentialReference {
-                    try? await agentCredentials.remove(reference)
+                    await TurgaiWebSupport.cleaningUp("a bot's model key", logging: dependencies.system.log) {
+                        try await agentCredentials.remove(reference)
+                    }
                 }
                 return TurgaiWebSupport.redirect(to: path(of: listing))
             } catch {
@@ -382,9 +395,9 @@ extension TurgaiMainWebApp {
         /// main.
         @Sendable func page(
             _ request: Request, _ context: BasicWebSocketRequestContext, for user: AuthenticatedUser,
-            bot written: BotID?, at path: String
+            bot written: TurgaiAgents.BotID?, at path: String
         ) async throws -> Response {
-            let person = TurgaiDomain.UserID.account(user.id)
+            let person = TurgaiPeople.UserID.account(user.id)
             guard let id = context.parameters.get("space").flatMap(UUID.init(uuidString:)).map(SpaceID.init) else {
                 return TurgaiWebSupport.redirect(to: "/")
             }
@@ -398,25 +411,28 @@ extension TurgaiMainWebApp {
                 bot = nil
             }
             guard let conversationAddress = request.uri.queryParameters["conversation"].map(String.init) else {
-                let directory = try await system.singleton
-                    .proxy(ConversationDirectory.self, name: ConversationDirectory.singletonName)
-                let listed: [ConversationListing] = try await directory.conversations(of: person)
-                let latest = listed.first { (listing: ConversationListing) -> Bool in
-                    guard listing.space == id, listing.id.channel == turgaiChannel, let answering = listing.bot
-                    else { return false }
-                    return bot.map { $0.id == answering } ?? true
+                // Their latest conversation here in Turgai's apps, with that bot when one's asked for.
+                var latest: ConversationListing?
+                for address in try await User.identified(by: person, on: system).conversations()
+                where address.space == id.address {
+                    let conversation = try TurgaiConversations.ConversationID(address)
+                    guard conversation.channel == turgaiChannel else { continue }
+                    let listing = try await space.listing(of: conversation, for: person)
+                    guard let answering = listing.bot, bot.map({ $0.id == answering }) ?? true else { continue }
+                    latest = listing
+                    break
                 }
                 if let latest {
                     return TurgaiWebSupport.redirect(to: "\(path)?conversation=\(latest.id.externalAddress.rawValue)")
                 }
                 let answering = if let bot { bot } else { try await space.mainBot() }
-                let started = TurgaiDomain.ConversationID(
+                let started = TurgaiConversations.ConversationID(
                     channel: turgaiChannel, externalAddress: .init(UUID().uuidString))
                 try await space.start(started, with: answering.id, by: person)
                 return TurgaiWebSupport.redirect(to: "\(path)?conversation=\(started.externalAddress.rawValue)")
             }
             guard let minted = UUID(uuidString: conversationAddress) else { return TurgaiWebSupport.redirect(to: path) }
-            let conversation = TurgaiDomain.ConversationID(
+            let conversation = TurgaiConversations.ConversationID(
                 channel: turgaiChannel, externalAddress: .init(minted.uuidString))
             do {
                 _ = try await space.reading(conversation, by: person)
@@ -435,14 +451,14 @@ extension TurgaiMainWebApp {
         }
 
         chat.get { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
                 return TurgaiWebSupport.redirect(to: "/login")
             }
             return try await page(request, context, for: user, bot: nil, at: request.uri.path)
         }
 
         chat.get(":bot") { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
                 return TurgaiWebSupport.redirect(to: "/login")
             }
             guard let bot = context.parameters.get("bot").flatMap({ BotID($0) }) else {

@@ -8,6 +8,14 @@ package struct TasksSection: View {
     package let store: StoreOf<TasksFeature>
 
     package var body: some View {
+        Group {
+            rows
+        }
+        // A task coming, going or moving up fades and moves into its place.
+        .animation(.smooth(duration: 0.25), value: store.rows.ids)
+    }
+
+    @ViewBuilder private var rows: some View {
         if !store.rows.isEmpty {
             TasksHeading(collapsed: store.collapsed) {
                 withAnimation(.smooth(duration: 0.25)) { _ = store.send(.headingTapped) }

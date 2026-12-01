@@ -4,9 +4,9 @@ import EventSourcing
 import Foundation
 import ScopedEffect
 import Testing
-import TurgaiApplication
 import TurgaiCalls
-import TurgaiDomain
+import TurgaiConversations
+import TurgaiPeople
 import TurgaiSpaces
 
 @testable import TurgaiObjects
@@ -42,7 +42,7 @@ struct ToolsAPITests {
                 ) { input, _ in
                     // It runs in the chain of the call its code is handling.
                     let words = try JSONDecoder().decode(Words.self, from: try JSONEncoder().encode(input))
-                    let heard = CallChain.current?.scope.person?.key ?? "no one"
+                    let heard = CallChain.current?.scope.person?.name ?? "no one"
                     let echoed = Echoed(bytes: Data(words.text.utf8), heard: heard)
                     return try JSONDecoder().decode(JSONValue.self, from: try JSONEncoder().encode(echoed))
                 }
@@ -66,7 +66,7 @@ struct ToolsAPITests {
             "tools", store: MemoryEventStore(), hostsVirtualActors: true, people: [ann],
             installing: { $0.plugins.install(plugin: ToolsAPIPlugin(api)) }
         ) { node in
-            let objects = try await DynamicObjects.of(family, on: node)
+            let objects = try await DynamicObjects.of(family.address, on: node)
             let ann = self.ann
             try await CallChain.$current.withValue(.start(ann, in: nil)) {
                 let id = try await objects.create(
@@ -116,7 +116,7 @@ struct ToolsAPITests {
             "tools", store: MemoryEventStore(), hostsVirtualActors: true, people: [ann],
             installing: { $0.plugins.install(plugin: ToolsAPIPlugin(api)) }
         ) { node in
-            let objects = try await DynamicObjects.of(family, on: node)
+            let objects = try await DynamicObjects.of(family.address, on: node)
             let id = try await CallChain.$current.withValue(.start(ann, in: nil)) {
                 try await objects.create(name: "Reader", spec: .new(try Script(code: code, type: "Reader", uses: uses)))
             }
@@ -137,7 +137,7 @@ struct ToolsAPITests {
                 }
                 Issue.record("a refused get read anyway")
             } catch let refused as EffectDenied {
-                #expect(ExactRequest(refusal: refused.refusal) == Self.forecast)
+                #expect(try ExactRequest(refusal: refused.refusal) == Self.forecast)
             }
             #expect(
                 try await CallChain.$current.withValue(.start(ann, in: nil)) { try await reader.health } == .working)
@@ -160,7 +160,7 @@ struct ToolsAPITests {
                 if waiting.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
             }
             #expect(waiting.map(\.request) == [Self.forecast])
-            let itself = try Party(DynamicObject.actorID(for: ObjectIdentity(rawValue: "reader"), in: family))
+            let itself = try Party(DynamicObject.actorID(for: ObjectIdentity(rawValue: "reader"), in: family.address))
             #expect(waiting.map(\.by) == [itself])
         }
     }
@@ -189,7 +189,7 @@ struct ToolsAPITests {
                         name: "now", description: "Where it happens.", input: Words.jsonSchema,
                         output: Echoed.jsonSchema
                     ) { _, _ in
-                        let place = CallChain.current?.place?.stableKey ?? "nowhere"
+                        let place = CallChain.current?.place?.name ?? "nowhere"
                         await places.add(place)
                         let echoed = Echoed(bytes: Data(), heard: place)
                         return try JSONDecoder().decode(JSONValue.self, from: try JSONEncoder().encode(echoed))
@@ -212,23 +212,23 @@ struct ToolsAPITests {
             "tools", store: MemoryEventStore(), hostsVirtualActors: true, people: [ann],
             installing: { $0.plugins.install(plugin: ToolsAPIPlugin(here)) }
         ) { node in
-            let objects = try await DynamicObjects.of(family, on: node)
+            let objects = try await DynamicObjects.of(family.address, on: node)
             let ann = self.ann
             // Made in chat C.
-            let id = try await CallChain.$current.withValue(.start(ann, in: Self.chatC)) {
+            let id = try await CallChain.$current.withValue(.start(ann, in: Self.chatC.address(in: ann.space))) {
                 try await objects.create(
                     name: "Watcher", spec: .new(try Script(code: code, type: "Watcher", uses: uses)))
             }
-            let watcher = try await CallChain.$current.withValue(.start(ann, in: Self.chatC)) {
+            let watcher = try await CallChain.$current.withValue(.start(ann, in: Self.chatC.address(in: ann.space))) {
                 try await objects.held(id)
             }
             // Called from chat D: the call happens in D.
-            let reply = try await CallChain.$current.withValue(.start(ann, in: Self.chatD)) {
+            let reply = try await CallChain.$current.withValue(.start(ann, in: Self.chatD.address(in: ann.space))) {
                 try await watcher.respond("here", arguments: [:]).reply
             }
             #expect(reply == .string(Self.chatD.stableKey))
             // Its own task, started from D, happens where it was made: C.
-            _ = try await CallChain.$current.withValue(.start(ann, in: Self.chatD)) {
+            _ = try await CallChain.$current.withValue(.start(ann, in: Self.chatD.address(in: ann.space))) {
                 try await watcher.respond("watch", arguments: [:])
             }
             for _ in 0..<100 where await places.seen.count < 2 { try await Task.sleep(for: .milliseconds(50)) }

@@ -13,21 +13,21 @@ import RunningActors
 import SQLiteEventStore
 import SQLiteNIO
 import ServiceLifecycle
+import TurgaiAccounts
 import TurgaiAgents
-import TurgaiApplication
+import TurgaiBots
 import TurgaiCalls
 import TurgaiConversations
-import TurgaiDomain
-import TurgaiHail
+import TurgaiEssentials
 import TurgaiMemory
 import TurgaiObjects
 import TurgaiPeople
 import TurgaiPersistence
 import TurgaiSpaces
 import TurgaiTelegram
+import TurgaiTimers
 import TurgaiWeb
 import VirtualActors
-import TurgaiTimers
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials
@@ -42,7 +42,7 @@ private enum AgentBotError: Error, Sendable, CustomStringConvertible {
     /// It answers for nothing in a space.
     case inNoSpace(AgentID)
     /// Its space no longer has the bot.
-    case noSuchBot(BotID, in: SpaceID)
+    case noSuchBot(TurgaiAgents.BotID, in: SpaceID)
 
     var description: String {
         switch self {
@@ -67,11 +67,8 @@ struct TurgaiAppService: Service, Sendable {
     /// The accounts.
     private let auth: TurgaiAuth
     /// Where the space directory is kept: the spaces each person is in.
-    private let spaceDirectory: SpaceDirectoryStorage
     /// Where the conversation directory is kept: the conversations each person is in.
-    private let conversationDirectory: ConversationDirectoryStorage
     /// How far the memory notices have read people's memory events.
-    private let memoryNotices: ProjectionOffset
     private let setup: TurgaiSetupStore
     /// Where the main web app is served, once the cluster runs.
     /// The web server Turgai's routes are handed to once it has started.
@@ -90,9 +87,6 @@ struct TurgaiAppService: Service, Sendable {
         channelSecrets: ChannelSecretStore,
         linking: PersonLinking,
         auth: TurgaiAuth,
-        spaceDirectory: SpaceDirectoryStorage,
-        conversationDirectory: ConversationDirectoryStorage,
-        memoryNotices: ProjectionOffset,
         setup: TurgaiSetupStore,
         web: TurgaiWebServer,
         api: APIConfiguration,
@@ -107,9 +101,6 @@ struct TurgaiAppService: Service, Sendable {
         self.channelSecrets = channelSecrets
         self.linking = linking
         self.auth = auth
-        self.spaceDirectory = spaceDirectory
-        self.conversationDirectory = conversationDirectory
-        self.memoryNotices = memoryNotices
         self.setup = setup
         self.web = web
         self.api = api
@@ -128,7 +119,8 @@ struct TurgaiAppService: Service, Sendable {
             credentials: agentCredentials, transports: requestLimits.transports)
         let modelEndpointProvider: AgentRuntimePlugin.ModelEndpointProvider = { request, system in
             let bot = try await Self.bot(of: request.agentID, on: system)
-            guard let model = try? AgentModel(request.model), try bot.model.agentModel == model else { return nil }
+            // What the runtime asks for is the model it was given, its bot's: another bot's isn't.
+            guard try bot.model.agentModel == AgentModel(request.model) else { return nil }
             return try await endpointFactory.endpoint(
                 for: bot.model,
                 temperature: runtimeConfiguration.temperature,
@@ -237,26 +229,16 @@ struct TurgaiAppService: Service, Sendable {
                 // What runs by itself, kept going by its node, and how each kind comes back after a
                 // restart: a connection's run is told by its space how to run now; an object comes
                 // back as its own work, which may what its space says then.
-                settings.plugins.install(plugin: RunningActors(recovering: [DynamicObject.recovery]))
+                settings.plugins.install(
+                    plugin: RunningActors(recovering: [
+                        DynamicObject.recovery, ConnectionRun.recovery, ConversationBot.recovery,
+                        SpaceRequests.recovery,
+                    ]))
                 settings.plugins.install(plugin: channelRuntimePlugin)
                 settings.plugins.install(plugin: ToolsAPIPlugin(nodeTools.api))
             }
 
             try await system.cluster.joined(endpoint: system.cluster.endpoint, within: .seconds(10))
-            // The space and conversation directories and the memory passes, one of each in the
-            // cluster, run here, beside the journal they read.
-            let spaceDirectory = spaceDirectory
-            _ = try await system.singleton.host(SpaceDirectory.self, name: SpaceDirectory.singletonName) {
-                SpaceDirectory(actorSystem: $0, storage: spaceDirectory, journal: eventStore)
-            }
-            let conversationDirectory = conversationDirectory
-            _ = try await system.singleton.host(ConversationDirectory.self, name: ConversationDirectory.singletonName) {
-                ConversationDirectory(actorSystem: $0, storage: conversationDirectory, journal: eventStore)
-            }
-            let memoryNotices = memoryNotices
-            _ = try await system.singleton.host(MemoryNotices.self, name: MemoryNotices.singletonName) {
-                MemoryNotices(actorSystem: $0, storage: memoryNotices, journal: eventStore)
-            }
             // The shared production dependency facade for tool effects. The
             // generic parameter is only a carrier; the stored virtual-actor
             // actions serve every effect type.
@@ -322,7 +304,7 @@ struct TurgaiAppService: Service, Sendable {
             let webApp = try TurgaiMainWebApp(
                 auth: auth, directory: turgaiDirectory,
                 agentCredentials: agentCredentials, requestLimits: requestLimits, channelSecrets: channelSecrets,
-                setup: setup, system: system, journal: eventStore,
+                setup: setup, system: system,
                 linking: linking, apiConfiguration: api)
             let router = Router(context: BasicWebSocketRequestContext.self)
             router.addMiddleware { FileMiddleware(TurgaiWebAssets.publicRoot, searchForIndexHtml: false) }
@@ -433,7 +415,11 @@ struct TurgaiClusterService: Service {
                         try system.shutdown()
                     }
                 } catch {
-                    _ = try? system.shutdown()
+                    do {
+                        try system.shutdown()
+                    } catch let shutdown {
+                        system.log.error("The node didn't shut down", metadata: ["error": "\(shutdown)"])
+                    }
                     throw error
                 }
                 // ClusterSystem.terminated does not respond to task
@@ -453,11 +439,19 @@ extension TurgaiAppService {
     /// The bot an agent runs as, as its space has it now: the bot its role names, in the space its
     /// context is in; a user's tool thinks as the bot that called it.
     static func bot(of agentID: AgentID, on system: ClusterSystem) async throws -> Bot {
-        // A user's tool thinks with the bot that called it, in its space.
-        let context = AgentContext(agentID.contextID)
-        let role = if case .toolRun(_, let caller, _, _)? = context { caller } else { agentID.role }
-        guard let id = BotID(role: role.rawValue) else { throw AgentBotError.notABot(role) }
-        guard let space = context?.space else { throw AgentBotError.inNoSpace(agentID) }
+        // A user's tool thinks with the bot that called it, in its space; a bot in a conversation,
+        // or asked as an object, is itself. Each reads its own kind of agent.
+        let (space, role): (SpaceID, Role)
+        if let run = ToolRun.read(agentID) {
+            (space, role) = (run.space, run.caller)
+        } else if let place = ConversationBot.place(ofAgent: agentID) {
+            (space, role) = (try SpaceID(place.space), agentID.role)
+        } else if let asked = Agent.asked(agentID) {
+            (space, role) = (asked.space, asked.role)
+        } else {
+            throw AgentBotError.inNoSpace(agentID)
+        }
+        guard let id = TurgaiAgents.BotID(role: role.rawValue) else { throw AgentBotError.notABot(role) }
         guard let bot = try await Space.identified(by: space, on: system).bot(id) else {
             throw AgentBotError.noSuchBot(id, in: space)
         }
@@ -485,9 +479,9 @@ extension TurgaiAppService {
         case .toolRun:
             AgentSpawnConfig(agentID: agentID, interruptedTurns: .close, snapshotPolicy: .disabled)
         default:
-            // Profile agents: their Conversation owns recovery and
-            // starts exactly one model run after its own journal
-            // replays; Hail resuming too would be a second driver.
+            // Bots' agents: the bot in each conversation owns going on
+            // with a turn, and starts exactly one model run after its own
+            // journal replays; Hail resuming too would be a second driver.
             AgentSpawnConfig(agentID: agentID, interruptedTurns: .close)
         }
     }

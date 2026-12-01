@@ -6,13 +6,12 @@ import Foundation
 import Hail
 import Testing
 import TurgaiCalls
-import TurgaiDomain
 import VirtualActors
 
 import struct AnyLanguageModel.GeneratedContent
 
-@testable import TurgaiApplication
 @testable import TurgaiObjects
+@testable import TurgaiPeople
 @testable import TurgaiSpaces
 
 @Suite(.serialized, .asAPerson)
@@ -140,6 +139,8 @@ struct DynamicObjectTests {
                 // whoever made both doesn't make one the other's.
                 try await coffee.share(
                     with: Audience(try Party(DynamicObject.actorID(for: loggerID, in: AsAPerson.person.space))), .read)
+                // Told it's allowed, as approving what it asked for tells it.
+                try await log.allowed()
 
                 #expect(try await coffee.describe().events.keys.sorted() == ["CupAdded"])
                 // The logger follows once it has subscribed; until then an event isn't missed, but
@@ -157,8 +158,88 @@ struct DynamicObjectTests {
         }
     }
 
+    /// An object that may not read what it follows says it waits to, while its space asks; once
+    /// it's shared with it, it follows, gets its events, and says so no longer.
+    @Test(.timeLimit(.minutes(2)))
+    func anObjectSaysWhatItMayNotFollow() async throws {
+        let store = MemoryEventStore()
+        try await withShopNodes(store: store) { shop, _ in
+            try await withDynamicNode(joining: shop, store: store) { node in
+                let objects = try await DynamicObjects.of(AsAPerson.person.space, on: node)
+                let counter =
+                    "actor CoffeeCounter {\n    var count = 0\n\n    @Event\n    struct CupAdded {\n        var count: Int\n    }\n\n    func addCup() {\n        count += 1\n        announce(CupAdded(count: count))\n    }\n}"
+                let counterID = try await objects.create(
+                    name: "CoffeeCounter", spec: .new(try Script(code: counter, type: "CoffeeCounter")))
+                let coffee = try await DynamicObjects.of(AsAPerson.person.space, on: node).held(counterID)
+                let spec = Uses.interface(of: [Uses.Object(description: try await coffee.describe(), publishes: true)])
+                let logger =
+                    "actor CupLogger {\n    @Subscribed var counter = CoffeeCounter(id: \"coffee-counter\")\n    var lastCount = 0\n\n    func onCupAdded(_ cupAdded: CoffeeCounter.CupAdded) {\n        lastCount = cupAdded.count\n    }\n}"
+                let loggerID = try await objects.create(
+                    name: "CupLogger",
+                    spec: .new(
+                        try Script(
+                            code: logger, type: "CupLogger",
+                            uses: Uses(interface: spec, objects: [:], lasting: ["CoffeeCounter"]))))
+                let log = try await DynamicObjects.of(AsAPerson.person.space, on: node).held(loggerID)
+
+                try await eventually { try await log.notFollowing == [NotFollowing(field: "counter", why: .waiting)] }
+
+                try await coffee.share(
+                    with: Audience(try Party(DynamicObject.actorID(for: loggerID, in: AsAPerson.person.space))), .read)
+                try await eventually { try await log.notFollowing.isEmpty }
+                try await Task.sleep(for: .seconds(2))
+                _ = try await coffee.respond("addCup", arguments: [:])
+                try await eventually { try await log.read(property: "lastCount") == .integer(1) }
+            }
+        }
+    }
+
+    /// New code on the object followed doesn't end following: its follower goes on hearing what it
+    /// still announces, and what it announces now that it has a method for.
+    @Test(.timeLimit(.minutes(2)))
+    func followingGoesOnAfterNewCode() async throws {
+        let store = MemoryEventStore()
+        try await withShopNodes(store: store) { shop, _ in
+            try await withDynamicNode(joining: shop, store: store) { node in
+                let space = AsAPerson.person.space
+                let objects = try await DynamicObjects.of(space, on: node)
+                let counter =
+                    "actor CoffeeCounter {\n    var count = 0\n\n    @Event\n    struct CupAdded {\n        var count: Int\n    }\n\n    func addCup() {\n        count += 1\n        announce(CupAdded(count: count))\n    }\n}"
+                let counterID = try await objects.create(
+                    name: "CoffeeCounter", spec: .new(try Script(code: counter, type: "CoffeeCounter")))
+                let coffee = try await DynamicObjects.of(space, on: node).held(counterID)
+                let spec = Uses.interface(of: [Uses.Object(description: try await coffee.describe(), publishes: true)])
+                let logger =
+                    "actor CupLogger {\n    @Subscribed var counter = CoffeeCounter(id: \"coffee-counter\")\n    var lastCount = 0\n\n    func onCupAdded(_ cupAdded: CoffeeCounter.CupAdded) {\n        lastCount = cupAdded.count\n    }\n}"
+                let loggerID = try await objects.create(
+                    name: "CupLogger",
+                    spec: .new(
+                        try Script(
+                            code: logger, type: "CupLogger",
+                            uses: Uses(interface: spec, objects: [:], lasting: ["CoffeeCounter"]))))
+                let log = try await DynamicObjects.of(space, on: node).held(loggerID)
+                try await coffee.share(
+                    with: Audience(try Party(DynamicObject.actorID(for: loggerID, in: space))), .read)
+                try await log.allowed()
+                try await eventually { try await log.notFollowing.isEmpty }
+                try await Task.sleep(for: .seconds(1))
+                _ = try await coffee.respond("addCup", arguments: [:])
+                try await eventually { try await log.read(property: "lastCount") == .integer(1) }
+
+                let withReset = counter.replacingOccurrences(
+                    of: "    func addCup() {",
+                    with:
+                        "    @Event\n    struct Reset {}\n\n    func reset() {\n        count = 0\n        announce(Reset())\n    }\n\n    func addCup() {"
+                )
+                try await objects.update(counterID, source: try Script(code: withReset, type: "CoffeeCounter"))
+                _ = try await coffee.respond("addCup", arguments: [:])
+                try await eventually { try await log.read(property: "lastCount") == .integer(2) }
+            }
+        }
+    }
+
     /// An event can be an enum: its follower is given the case announced, with its values, and
-    /// switches over it, as Swift does.
+    /// switches over it, as Swift does. Its handler can be `private`: it's the runtime that calls it.
     @Test(.timeLimit(.minutes(2)))
     func anEnumEventReachesItsFollowerAsItsCase() async throws {
         let store = MemoryEventStore()
@@ -171,7 +252,7 @@ struct DynamicObjectTests {
                 let ringing = try await DynamicObjects.of(AsAPerson.person.space, on: node).held(bellID)
                 let spec = Uses.interface(of: [Uses.Object(description: try await ringing.describe(), publishes: true)])
                 let listener =
-                    "actor Listener {\n    @Subscribed var bell = Bell(id: \"bell\")\n    var heard = \"\"\n\n    func onRang(_ rang: Bell.Rang) {\n        switch rang {\n        case .once: heard = \"once\"\n        case .twice(let loud): heard = loud ? \"loud\" : \"soft\"\n        }\n    }\n}"
+                    "actor Listener {\n    @Subscribed var bell = Bell(id: \"bell\")\n    var heard = \"\"\n\n    private func onRang(_ rang: Bell.Rang) {\n        switch rang {\n        case .once: heard = \"once\"\n        case .twice(let loud): heard = loud ? \"loud\" : \"soft\"\n        }\n    }\n}"
                 let script = try Script(
                     code: listener, type: "Listener", uses: Uses(interface: spec, objects: [:], lasting: ["Bell"]))
                 #expect(await ScriptInstance.problems(in: script).isEmpty)
@@ -181,6 +262,7 @@ struct DynamicObjectTests {
                 try await ringing.share(
                     with: Audience(try Party(DynamicObject.actorID(for: listenerID, in: AsAPerson.person.space))), .read
                 )
+                try await listening.allowed()
                 try await eventually { try await listening.read(property: "heard") == "" }
                 try await Task.sleep(for: .seconds(2))
                 _ = try await ringing.respond("ring", arguments: ["loud": true])
@@ -380,7 +462,7 @@ struct DynamicObjectTests {
                     description: playerDescribed.description,
                     actions: playerDescribed.actions.map { ObjectCatalog.signature($0.key, input: $0.value.input) }
                         .sorted(),
-                    events: playerDescribed.events.keys.sorted())
+                    events: playerDescribed.events.keys.sorted(), conforms: playerDescribed.conforms)
                 let boardObject = try DiscoverableObject.resolve(id: board.id, using: node)
                 let boardDescribed = try await boardObject.describe()
                 let boardEntry = ObjectEntry(
@@ -388,14 +470,14 @@ struct DynamicObjectTests {
                     description: boardDescribed.description,
                     actions: boardDescribed.actions.map { ObjectCatalog.signature($0.key, input: $0.value.input) }
                         .sorted(),
-                    events: boardDescribed.events.keys.sorted())
+                    events: boardDescribed.events.keys.sorted(), conforms: boardDescribed.conforms)
                 let session = ObjectSession(
-                    in: AsAPerson.person.space,
+                    in: try SpaceID(AsAPerson.person.space),
                     objects: try await DynamicObjects.of(AsAPerson.person.space, on: node), actorSystem: node,
                     builtIns: [playerEntry, boardEntry])
                 try await eventually { (try await session.list().arrayValue?.count ?? 0) >= 2 }
 
-                let others = await session.others(except: "Bridge")
+                let others = try await session.others(except: "Bridge")
                 let shown = others.declarations.joined(separator: "\n")
                 #expect(shown.contains("playing: Track?"))
                 #expect(
@@ -529,6 +611,24 @@ struct DynamicObjectTests {
         #expect(notAnEvent.contains { $0.contains("announce") }, "\(notAnEvent)")
     }
 
+    /// A handler the runtime calls through a function of its own: a problem with what it takes is
+    /// said once, on its own line, and one on the actor's line is still said.
+    @Test
+    func aHandlersProblemIsSaidOnceWhereItsWritten() async throws {
+        func problems(_ code: String) async throws -> [String] {
+            await ScriptInstance.problems(in: try Script(code: code, type: "Bell")).map {
+                "\($0.line ?? 0) \($0.message)"
+            }
+        }
+        #expect(
+            try await problems(
+                "actor Bell {\n    private func onRang(_ rang: Nope) {}\n    func onTold(at when: Missing) async throws -> Int { 1 }\n}"
+            ) == ["2 cannot find type 'Nope' in scope", "3 cannot find type 'Missing' in scope"])
+        #expect(
+            try await problems("actor Bell { var loudness: Nope = 1\n    private func onRang(_ rang: Int) {}\n}")
+                == ["1 cannot find type 'Nope' in scope"])
+    }
+
     /// What an object says it is can run over lines: in the spec other code is checked against,
     /// it stays a comment, and the objects after it are still there to be followed and checked.
     @Test
@@ -653,9 +753,9 @@ struct DynamicObjectTests {
                     """
                 let annID = try await objects.create(name: "Ann", spec: .new(try Script(code: ann, type: "Ann")))
                 let session = ObjectSession(
-                    in: AsAPerson.person.space,
+                    in: try SpaceID(AsAPerson.person.space),
                     objects: try await DynamicObjects.of(AsAPerson.person.space, on: node), actorSystem: node)
-                let others = await session.others(except: "Bob")
+                let others = try await session.others(except: "Bob")
                 let bob = """
                     actor Bob {
                         private(set) var pay = 3000
@@ -686,7 +786,7 @@ struct DynamicObjectTests {
                 // Each one's card, as `/objects` shows it, shows its own Swift: the followed one's and
                 // the follower's.
                 let shown = ObjectSession(
-                    in: AsAPerson.person.space,
+                    in: try SpaceID(AsAPerson.person.space),
                     objects: try await DynamicObjects.of(AsAPerson.person.space, on: node), actorSystem: node)
                 for (object, code) in zip(try await shown.yourObjects(), [ann, bob]) {
                     guard case .markdown(let card) = try await shown.card(object) else { continue }
@@ -988,7 +1088,7 @@ struct DynamicObjectTests {
             try await withDynamicNode(joining: shop, store: store) { node in
                 let objects = try await DynamicObjects.of(AsAPerson.person.space, on: node)
                 let session = ObjectSession(
-                    in: AsAPerson.person.space,
+                    in: try SpaceID(AsAPerson.person.space),
                     objects: try await DynamicObjects.of(AsAPerson.person.space, on: node), actorSystem: node)
                 let desk = """
                     actor Desk {
@@ -1010,7 +1110,7 @@ struct DynamicObjectTests {
                     }
                     """
                 let deskID = try await objects.create(name: "Desk", spec: .new(try Script(code: desk, type: "Desk")))
-                let others = await session.others(except: "Ann")
+                let others = try await session.others(except: "Ann")
                 // Ann's writer is told what the protocol takes.
                 let listed = others.declarations.joined(separator: "\n")
                 #expect(
@@ -1032,7 +1132,7 @@ struct DynamicObjectTests {
 
                 // Only Ann conforms: she's what the shift's argument offers.
                 #expect(
-                    await session.conforming(to: ObjectProtocolName(rawValue: "Desk.RefundManager")) == [
+                    try await session.conforming(to: ObjectProtocolName(rawValue: "Desk.RefundManager")) == [
                         try await session.id(written: "ann")
                     ])
 
@@ -1069,9 +1169,9 @@ struct DynamicObjectTests {
                     "actor Ann {\n    var budget = 1000\n\n    func approve(amount: Int) -> Bool {\n        amount < 100\n    }\n}"
                 _ = try await objects.create(name: "Ann", spec: .new(try Script(code: ann, type: "Ann")))
                 let session = ObjectSession(
-                    in: AsAPerson.person.space,
+                    in: try SpaceID(AsAPerson.person.space),
                     objects: try await DynamicObjects.of(AsAPerson.person.space, on: node), actorSystem: node)
-                let others = await session.others(except: "Bob")
+                let others = try await session.others(except: "Bob")
                 let bob = """
                     actor Bob {
                         private var manager: Ann?

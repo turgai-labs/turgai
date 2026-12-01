@@ -1,5 +1,3 @@
-import TurgaiDomain
-
 #if canImport(FoundationEssentials)
     import FoundationEssentials
 #else
@@ -24,14 +22,14 @@ public struct Memory: Codable, Sendable, Equatable {
     public private(set) var lastClearedAt: Date?
     public private(set) var observations: [MemoryObservation] = []
     /// Each conversation's cursor: the last of its exchanges read.
-    public private(set) var readThrough: [ConversationID: MemorySourceID] = [:]
+    public private(set) var readThrough: [MemoryConversation: MemorySourceID] = [:]
     public private(set) var facts: [MemoryFact] = []
     /// Whether what they say is remembered.
     public private(set) var remembering: Remembering = .on
 
     /// The latest exchange in `conversation`: the last kept, since turns can finish out of the order
     /// their messages were sent in.
-    public func latestObservation(in conversation: ConversationID) -> MemoryObservation? {
+    public func latestObservation(in conversation: MemoryConversation) -> MemoryObservation? {
         observations.last { $0.conversation == conversation }
     }
 
@@ -68,7 +66,7 @@ public struct Memory: Codable, Sendable, Equatable {
             ) ?? []
         readThrough =
             try container.decodeIfPresent(
-                [ConversationID: MemorySourceID].self,
+                [MemoryConversation: MemorySourceID].self,
                 forKey: .readThrough
             ) ?? [:]
         facts =
@@ -150,13 +148,13 @@ public struct Memory: Codable, Sendable, Equatable {
     }
 
     /// The exchanges in `conversation` past its cursor: all of them, before any is read.
-    public func unread(in conversation: ConversationID) -> [MemoryObservation] {
+    public func unread(in conversation: MemoryConversation) -> [MemoryObservation] {
         let (theirs, cursor) = exchanges(in: conversation)
         return Array(theirs[(cursor.map { $0 + 1 } ?? theirs.startIndex)...])
     }
 
     /// The last `limit` exchanges in `conversation` up to its cursor: none before any is read.
-    public func read(in conversation: ConversationID, last limit: Int) -> [MemoryObservation] {
+    public func read(in conversation: MemoryConversation, last limit: Int) -> [MemoryObservation] {
         let (theirs, cursor) = exchanges(in: conversation)
         guard let cursor else { return [] }
         return Array(theirs[...cursor].suffix(limit))
@@ -164,7 +162,7 @@ public struct Memory: Codable, Sendable, Equatable {
 
     /// The exchanges kept in `conversation`, and where its cursor is among them: none when nothing's
     /// read, or what was is no longer kept.
-    private func exchanges(in conversation: ConversationID) -> (theirs: [MemoryObservation], cursor: Int?) {
+    private func exchanges(in conversation: MemoryConversation) -> (theirs: [MemoryObservation], cursor: Int?) {
         let theirs = observations.filter { $0.conversation == conversation }
         let cursor = readThrough[conversation].flatMap { read in theirs.firstIndex { $0.sourceID == read } }
         return (theirs, cursor)

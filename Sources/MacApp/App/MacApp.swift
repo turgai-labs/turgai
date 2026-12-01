@@ -3,30 +3,34 @@ import ComposableArchitecture
 import SwiftUI
 import TurgaiClient
 
-/// The Mac app: a skylark in the menu bar that runs all of Turgai in this process,
-/// with a window for the person's conversations and the live objects beside them. The app bundle and its
-/// `@main` entry point live in `Clients/Mac`.
-public struct TurgaiScenes: Scene {
-    @State private var runtime: Runtime
-    /// The app's state: the window's sidebar, its conversation on the one connection, and the
-    /// runtime's objects.
-    @State private var app: StoreOf<AppFeature>
+/// The Mac app's client: the store its windows show, which asks Turgai on this Mac what to show.
+/// The app bundle runs it beside that Turgai, and tells it when Turgai listens.
+@MainActor
+public final class MacClient {
+    let store = AppFeature.store(server: .own(.onThisMac))
 
-    public init() {
-        let app = AppFeature.store(server: .own(.onThisMac))
-        // The app asks this Mac's Turgai again once it listens, instead of asking until it does.
-        let runtime = Runtime { await app.send(.serverListening) }
-        _runtime = State(initialValue: runtime)
-        _app = State(initialValue: app)
+    /// The port of this Mac that Turgai listens on, for the client.
+    public static let port = ServerAddress.onThisMac.url.port ?? 3333
+
+    public init() {}
+
+    /// Turgai on this Mac listens now: the client asks it again, instead of asking until it does.
+    public func serverListening() async {
+        await store.send(.serverListening).finish()
+    }
+}
+
+/// The Mac app's windows: the conversations and live objects, each page and card in its own, and
+/// the profile.
+public struct TurgaiWindows: Scene {
+    let client: MacClient
+
+    public init(_ client: MacClient) {
+        self.client = client
     }
 
     public var body: some Scene {
-        MenuBarExtra {
-            MenuContent(runtime: runtime)
-        } label: {
-            Image(nsImage: .menuBarSkylark)
-        }
-
+        let app = client.store
         // Open as the app starts, in front, with the app in the Dock while it is.
         Window("Turgai", id: WindowID.chat) {
             RootView(store: app)
@@ -74,6 +78,15 @@ public struct TurgaiScenes: Scene {
     }
 }
 
+/// The skylark the menu bar item shows, tinted by the system like any status item.
+public struct MenuBarSkylark: View {
+    public init() {}
+
+    public var body: some View {
+        Image(nsImage: .menuBarSkylark)
+    }
+}
+
 enum WindowID {
     static let chat = "chat"
     static let objects = "objects"
@@ -82,27 +95,15 @@ enum WindowID {
     static let page = "page"
 }
 
-private struct MenuContent: View {
-    let runtime: Runtime
+/// The menu bar item's Open Chat: the conversations window, in front.
+public struct OpenChatButton: View {
     @Environment(\.openWindow) private var openWindow
 
-    var body: some View {
-        Text(status)
-        Divider()
+    public init() {}
+
+    public var body: some View {
         Button("Open Chat") { open(WindowID.chat) }
             .keyboardShortcut("o")
-        Divider()
-        Button("Quit Turgai") { runtime.quit() }
-            .keyboardShortcut("q")
-            .disabled(runtime.status == .stopping)
-    }
-
-    private var status: String {
-        switch runtime.status {
-        case .running: "Turgai is running"
-        case .stopping: "Turgai is stopping…"
-        case .stopped(let reason): "Turgai stopped: \(reason)"
-        }
     }
 
     private func open(_ id: String) {

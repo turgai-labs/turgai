@@ -1,10 +1,14 @@
 import ComposableArchitecture
 import Foundation
+import OSLog
 import SwiftUI
 import TurgaiModels
 
 /// The open conversation, over the app's one connection: its history, live turns, and sending; and
 /// what the connection says about the person's other conversations, passed on.
+/// What the chat does that no one sees, as Console shows it.
+private let log = Logger(subsystem: "Turgai", category: "chat")
+
 @Reducer
 package struct ChatFeature {
     package init() {}
@@ -32,55 +36,116 @@ package struct ChatFeature {
         package var partial: ReplySoFar?
     }
 
+    /// What was said in a conversation, as it was told, and when that was: what its times are said
+    /// against.
+    package struct History: Equatable {
+        package var messages: [Message]
+        package var today: Date
+
+        package init(messages: [Message], today: Date) {
+            self.messages = messages
+            self.today = today
+        }
+    }
+
+    /// The conversation shown: what was said in it, once it's told, or why it couldn't be opened;
+    /// who's in it, and what's going on in it now.
+    package struct OpenConversation: Equatable {
+        package let id: ConversationID
+        package var history: Screen<History> = .loading
+        /// Who's in it: its agent and its people.
+        package var participants: [ParticipantSummary] = []
+        /// The people in its space: who `@` can bring in.
+        package var spacePeople: [SpacePerson] = []
+        /// The id of the person this app is, as the conversation says: their own messages are theirs.
+        package var you: String?
+        /// Sent, but not yet accepted by the conversation.
+        package var pending: [SendMessageRequest] = []
+        package var turn: Turn?
+        /// What went wrong in it last, as its banner says.
+        package var error: ChatError?
+        /// The reply whose turn is open beside it, its steps as they're read: none while none is.
+        package var openTurn: OpenTurn?
+
+        package init(id: ConversationID) {
+            self.id = id
+        }
+
+        package var messages: [Message] { history.loaded?.messages ?? [] }
+    }
+
+    /// What the conversation's pane shows.
+    package enum Pane: Equatable {
+        /// No conversation is open.
+        case nothingOpen
+        /// One is opening: what was said in it isn't told yet.
+        case opening
+        /// It couldn't be opened, and why.
+        case refused(ScreenFailure)
+        /// Nothing's been said in it yet.
+        case empty
+        case messages
+    }
+
     @ObservableState
     package struct State: Equatable {
         package var connection = Connection.connecting
         /// Who it's for, once it connects.
         package var session: Session?
-        /// The conversation it shows: none until the window opens one.
-        package var conversationID: ConversationID?
         /// The space it's in, as it was when it was opened, and as it's changed since.
         package var space: SpaceSummary?
-        /// Who's in it: its agent and its people.
-        package var participants: [ParticipantSummary] = []
-        /// The people in its space: who `@` can bring in.
-        package var spacePeople: [SpacePerson] = []
-        /// Who the draft is said to, as picked from `@`'s suggestions: none for no one in particular.
-        package var to: [ParticipantSummary] = []
-        /// The id of the person this app is, as the conversation says: their own messages are theirs.
-        package var you: String?
-        package var messages: [Message] = []
-        /// Sent, but not yet accepted by the conversation.
-        package var pending: [SendMessageRequest] = []
-        package var turn: Turn?
-        /// Actions waiting for the user's consent, oldest first.
-        package var accessRequests: IdentifiedArrayOf<AccessRequest> = []
+        /// The conversation it shows: none until the window opens one.
+        package var open: OpenConversation?
+        /// What's typed to say in it.
         package var draft = ""
         /// Where the cursor is in the draft, or what's selected: none until the field says, or
         /// after the draft is changed here.
         package var draftSelection: TextSelection?
-        package var error: ChatError?
-
+        /// Who the draft is said to, as picked from `@`'s suggestions: none for no one in particular.
+        package var to: [ParticipantSummary] = []
         /// The suggestion ↑ or ↓ last marked: none until one does.
         package var marked: ParticipantSummary?
-        /// The reply whose turn is open beside it, its steps as they're read: none while none is.
-        package var openTurn: OpenTurn?
+
+        /// The conversation's pane: nothing, a moment while it opens, why it couldn't, that nothing's
+        /// said in it yet, or what's said.
+        package var pane: Pane {
+            switch open?.history {
+            case nil: .nothingOpen
+            case .loading?: .opening
+            case .failed(let failure)?: .refused(failure)
+            case .loaded(let history)? where history.messages.isEmpty && typing == nil && sending.isEmpty: .empty
+            case .loaded?: .messages
+            }
+        }
+
+        private var messages: [Message] { open?.messages ?? [] }
+        private var participants: [ParticipantSummary] { open?.participants ?? [] }
+        private var you: String? { open?.you }
+        private var turn: Turn? { open?.turn }
         /// When its messages last changed: what their times are said against.
-        package var today = Date.distantPast
+        private var today: Date { open?.history.loaded?.today ?? .distantPast }
+
+        /// What went wrong in the open conversation last.
+        package var error: ChatError? { open?.error }
+        /// The reply whose turn is open beside it.
+        package var openTurn: OpenTurn? { open?.openTurn }
 
         // As seamless-llms' conversation keeps them: what was said, then the reply being typed on
         // its own, then what's still sending, each read by its own part of the list, so a word
         // typed redraws only the reply it's in.
 
         /// What was said, each saying when, and who said it while more than one person is in it, or
-        /// has said something in it.
+        /// has said something in it. What an object posted always says which object, and has no
+        /// turn to open.
         package var said: [ShownMessage] {
             messages.map { message in
                 let whose = whose(message)
+                let posted = message.author?.kind == .object
                 return shown(
                     message.id, whose: whose, text: message.text,
-                    name: named ? (whose == .yours ? "You" : message.author?.name) : nil,
-                    when: Self.when(message.at, today: today), delivery: .said)
+                    name: posted
+                        ? message.author?.name : named ? (whose == .yours ? "You" : message.author?.name) : nil,
+                    when: Self.when(message.at, today: today), delivery: .said, hasTurn: whose == .agent && !posted)
             }
         }
 
@@ -97,7 +162,7 @@ package struct ChatFeature {
 
         /// What you've sent that isn't taken yet.
         package var sending: [ShownMessage] {
-            pending.filter { request in !messages.contains { $0.id == request.id } }.map { request in
+            (open?.pending ?? []).filter { request in !messages.contains { $0.id == request.id } }.map { request in
                 shown(
                     request.id, whose: .yours, text: request.text, name: named ? "You" : nil, when: "sending…",
                     delivery: .sending)
@@ -121,11 +186,13 @@ package struct ChatFeature {
 
         /// The message `id`: a reply of the agent's has the turn that made it, to open.
         private func shown(
-            _ id: MessageID, whose: Whose, text: String, name: String?, when: String, delivery: Delivery
+            _ id: MessageID, whose: Whose, text: String, name: String?, when: String, delivery: Delivery,
+            hasTurn: Bool? = nil
         ) -> ShownMessage {
             let caption = ((name.map { [$0] } ?? []) + [when]).joined(separator: " · ")
             return ShownMessage(
-                id: id, whose: whose, text: text, caption: caption, delivery: delivery, hasTurn: whose == .agent,
+                id: id, whose: whose, text: text, caption: caption, delivery: delivery,
+                hasTurn: hasTurn ?? (whose == .agent),
                 showsTurn: openTurn?.reply == id)
         }
 
@@ -181,9 +248,9 @@ package struct ChatFeature {
                 : .composer
         }
 
-        /// Something's typed, and there's a connection to send it on.
+        /// Something's typed, there's a connection to send it on, and a conversation that's open.
         package var canSend: Bool {
-            guard case .connected = connection else { return false }
+            guard case .connected = connection, open?.history.loaded != nil else { return false }
             return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
 
@@ -193,13 +260,16 @@ package struct ChatFeature {
             suggestions.first { $0 == marked } ?? suggestions.first
         }
 
+        /// Whether the arrow keys and Tab go to the suggestions: while one's there to pick.
+        package var keysPickSuggestions: Bool { picked != nil }
+
         /// Who the `@` being typed could be, whose name starts with what's typed after it: the
         /// participants but you, then the people in its space who aren't in it, whom mentioning
         /// brings in.
         package var suggestions: [ParticipantSummary] {
             guard let typed = typedMention?.dropFirst().lowercased() else { return [] }
             let inIt = Set(participants.map(\.id))
-            let outside = spacePeople.filter { !inIt.contains($0.id) && $0.id != you }
+            let outside = (open?.spacePeople ?? []).filter { !inIt.contains($0.id) && $0.id != you }
                 .map { ParticipantSummary(kind: .person, id: $0.id, name: $0.name) }
             return (participants.filter { $0.id != you } + outside).filter { $0.name.lowercased().hasPrefix(typed) }
         }
@@ -231,8 +301,10 @@ package struct ChatFeature {
         case close(in: SpaceSummary)
         /// A space is as `space` says now.
         case spaceChanged(SpaceSummary)
-        case participantsLoaded([ParticipantSummary])
-        case spacePeopleLoaded([SpacePerson])
+        /// Who's in the conversation, as it was read for it.
+        case participantsLoaded(ConversationID, [ParticipantSummary])
+        /// The people in its space, as they were read for the conversation.
+        case spacePeopleLoaded(ConversationID, [SpacePerson])
         /// ⓘ beside a reply: its turn opens, and its steps are read.
         case turnTapped(MessageID)
         /// The steps of the turn that made the reply `id`, read, or why they couldn't be.
@@ -249,13 +321,17 @@ package struct ChatFeature {
         /// ↑ or ↓ while `@` suggests someone: the mark moves `step` suggestions, round the list.
         case markMoved(by: Int)
         case disconnect
+        /// The server doesn't take `session`: it isn't connected again, and signing in again is
+        /// the app's to ask.
+        case sessionRefused(Session)
         case received(LiveEvent)
         case closed(why: String)
         case sendTapped
         case sendFailed(SendMessageRequest)
         /// Stop the reply being worked on; what's been said stays.
         case stopTapped
-        case accessAnswered(AccessRequest.ID, AccessAnswer)
+        /// Stopping wasn't done, and why.
+        case stopFailed(Failure)
     }
 
     private enum CancelID { case socket, turn }
@@ -276,7 +352,7 @@ package struct ChatFeature {
             case .connect(let session):
                 state.connection = .connecting
                 state.session = session
-                return .run { [shown = state.conversationID, space = state.space?.id] send in
+                return .run { [shown = state.open?.id, space = state.space?.id] send in
                     let why: String
                     do {
                         let events = await chat.connect(session)
@@ -286,6 +362,9 @@ package struct ChatFeature {
                             await send(.received(event))
                         }
                         why = "The server closed the connection."
+                    } catch is SessionRefused {
+                        await send(.sessionRefused(session))
+                        return
                     } catch {
                         why = error.localizedDescription
                     }
@@ -303,20 +382,29 @@ package struct ChatFeature {
                     .run { _ in await chat.disconnect() }
                 )
 
+            case .sessionRefused:
+                return .none
+
             case .closed(let why):
                 state.connection = .disconnected(why: why)
-                state.turn = nil
-                // The conversation asks again when the socket reconnects.
-                state.accessRequests = []
+                state.open?.turn = nil
                 return .none
 
             case .open(let id, let space):
-                guard id != state.conversationID else { return .none }
-                state = State(connection: state.connection, session: state.session, conversationID: id, space: space)
+                guard id != state.open?.id else { return .none }
+                state = State(
+                    connection: state.connection, session: state.session, space: space, open: OpenConversation(id: id))
                 return .merge(
-                    .run { _ in try? await chat.send(.open(spaceID: space.id, conversationID: id)) },
+                    .run { _ in
+                        // Not sent while the connection is away: it's opened again as it's back.
+                        do {
+                            try await chat.send(.open(spaceID: space.id, conversationID: id))
+                        } catch {
+                            log.info("Opened once the connection is back: \(error, privacy: .public)")
+                        }
+                    },
                     loadParticipants(of: id, in: space.id, as: state.session),
-                    loadSpacePeople(of: space, as: state.session)
+                    loadSpacePeople(of: space, for: id, as: state.session)
                 )
 
             case .close(let space):
@@ -328,18 +416,20 @@ package struct ChatFeature {
                 state.space = space
                 return .none
 
-            case .participantsLoaded(let participants):
-                state.participants = participants
+            case .participantsLoaded(let conversation, let participants):
+                guard state.open?.id == conversation else { return .none }
+                state.open?.participants = participants
                 return .none
 
-            case .spacePeopleLoaded(let people):
-                state.spacePeople = people
+            case .spacePeopleLoaded(let conversation, let people):
+                guard state.open?.id == conversation else { return .none }
+                state.open?.spacePeople = people
                 return .none
 
             case .turnTapped(let id):
-                guard let session = state.session, let space = state.space?.id, let conversation = state.conversationID
+                guard let session = state.session, let space = state.space?.id, let conversation = state.open?.id
                 else { return .none }
-                state.openTurn = OpenTurn(reply: id, steps: .reading)
+                state.open?.openTurn = OpenTurn(reply: id, steps: .reading)
                 // A reply's id is its turn's.
                 return .run { send in
                     await send(
@@ -352,15 +442,15 @@ package struct ChatFeature {
                 .cancellable(id: CancelID.turn, cancelInFlight: true)
 
             case .turnRead(let id, let read):
-                guard state.openTurn?.reply == id else { return .none }
+                guard state.open?.openTurn?.reply == id else { return .none }
                 switch read {
-                case .success(let turn): state.openTurn?.steps = .read(turn)
-                case .failure: state.openTurn?.steps = .failed("Couldn't read what the agent did.")
+                case .success(let turn): state.open?.openTurn?.steps = .read(turn)
+                case .failure: state.open?.openTurn?.steps = .failed("Couldn't read what the agent did.")
                 }
                 return .none
 
             case .turnDismissed:
-                state.openTurn = nil
+                state.open?.openTurn = nil
                 return .cancel(id: CancelID.turn)
 
             case .mentioned(let participant):
@@ -397,7 +487,7 @@ package struct ChatFeature {
                 case .conversationJoined, .conversationSaid, .conversationTitled, .conversationLeft,
                     .conversationDeleted, .spaces, .conversations, .spaceJoined, .spaceListed, .spaceLeft, .memory,
                     .objects, .pages,
-                    .page, .pageFailed, .tasks, .taskKept, .taskEnded:
+                    .page, .pageFailed, .pageRemoved, .tasks, .taskKept, .taskEnded, .requests:
                     // What the sidebar, the profile, the objects and the pages hear for themselves.
                     return .none
                 case .reply:
@@ -405,13 +495,13 @@ package struct ChatFeature {
                     return .none
                 default:
                     // Only the shown conversation's: one shown before may still be heard a moment.
-                    guard event.conversationID == nil || event.conversationID == state.conversationID else {
+                    guard event.conversationID == nil || event.conversationID == state.open?.id else {
                         return .none
                     }
                     // A message of yours that brought someone in: who's in it is read again.
                     let broughtIn = Self.bringsIn(event.payload, in: state)
                     apply(event.payload, to: &state)
-                    guard broughtIn, let id = state.conversationID, let space = state.space?.id else { return .none }
+                    guard broughtIn, let id = state.open?.id, let space = state.space?.id else { return .none }
                     return loadParticipants(of: id, in: space, as: state.session)
                 }
 
@@ -419,27 +509,42 @@ package struct ChatFeature {
                 return send(&state)
 
             case .stopTapped:
-                guard state.composerButton == .stop, let id = state.conversationID, let space = state.space?.id else {
+                guard state.composerButton == .stop, let id = state.open?.id, let space = state.space?.id else {
                     return .none
                 }
-                return .run { _ in try? await chat.perform(.stopConversation(id, of: space)) }
-
-            case .accessAnswered(let id, let answer):
-                guard state.accessRequests.remove(id: id) != nil else { return .none }
-                return .run { _ in
-                    // Unanswered, the request expires as a denial on the server.
-                    try? await chat.send(.answer(id: id, answer: answer))
+                return .run { send in
+                    do {
+                        try await chat.perform(.stopConversation(id, of: space))
+                    } catch {
+                        await send(.stopFailed(Failure(error)))
+                    }
                 }
 
+            case .stopFailed(let failure):
+                state.open?.error = Self.notDone("It wasn't stopped", failure)
+                return .none
+
             case .sendFailed(let request):
-                state.pending.removeAll { $0.id == request.id }
+                guard state.open?.pending.contains(where: { $0.id == request.id }) == true else { return .none }
+                state.open?.pending.removeAll { $0.id == request.id }
                 if state.draft.isEmpty {
                     state.draft = request.text
                     state.draftSelection = nil
                 }
-                state.error = ChatError(code: "send_failed", message: "That message didn't go through. Try again.")
+                state.open?.error = ChatError(
+                    code: "send_failed", message: "That message didn't go through. Try again.")
                 return .none
             }
+        }
+    }
+
+    /// Why something asked of it wasn't done, as the window's banner says it.
+    private static func notDone(_ what: String, _ failure: Failure) -> ChatError {
+        switch failure {
+        case .disconnected:
+            ChatError(code: "disconnected", message: "\(what): the connection dropped. Try again once it's back.")
+        case .screen(.refused(let refused)): refused
+        case .screen(let failure): ChatError(code: "unreadable", message: "\(what): \(failure.words)")
         }
     }
 
@@ -463,8 +568,8 @@ package struct ChatFeature {
         state.draft = ""
         state.draftSelection = nil
         state.to = []
-        state.error = nil
-        state.pending.append(request)
+        state.open?.error = nil
+        state.open?.pending.append(request)
         return .run { send in
             do {
                 try await chat.send(.message(request))
@@ -477,17 +582,24 @@ package struct ChatFeature {
     /// Whether `payload` takes one of your pending messages that mentions someone not in it yet.
     private static func bringsIn(_ payload: LiveEvent.Payload, in state: State) -> Bool {
         guard case .messageAccepted(_, _, let message) = payload,
-            let request = state.pending.first(where: { $0.id == message.id })
+            let request = state.open?.pending.first(where: { $0.id == message.id })
         else { return false }
-        let inIt = Set(state.participants.map(\.id))
+        let inIt = Set((state.open?.participants ?? []).map(\.id))
         return request.to.contains { $0.kind == .person && !inIt.contains($0.id) }
     }
 
     /// The people in `space`, read for `session`'s person.
-    private func loadSpacePeople(of space: SpaceSummary?, as session: Session?) -> Effect<Action> {
-        guard let session, let space else { return .none }
+    private func loadSpacePeople(of space: SpaceSummary, for conversation: ConversationID, as session: Session?)
+        -> Effect<Action>
+    {
+        guard let session else { return .none }
         return .run { send in
-            if let people = try? await server.people(session, space.id) { await send(.spacePeopleLoaded(people)) }
+            // Unread, `@` suggests no one from the space until the conversation is opened again.
+            do {
+                await send(.spacePeopleLoaded(conversation, try await server.people(session, space.id)))
+            } catch {
+                log.info("The space's people not read: \(error, privacy: .public)")
+            }
         }
     }
 
@@ -495,60 +607,68 @@ package struct ChatFeature {
     private func loadParticipants(of id: ConversationID, in space: SpaceID, as session: Session?) -> Effect<Action> {
         guard let session else { return .none }
         return .run { send in
-            if let participants = try? await server.participants(session, space, id) {
-                await send(.participantsLoaded(participants))
+            // Unread, it names no one until it's opened again.
+            do {
+                await send(.participantsLoaded(id, try await server.participants(session, space, id)))
+            } catch {
+                log.info("Who's in it not read: \(error, privacy: .public)")
             }
         }
     }
 
     private func apply(_ payload: LiveEvent.Payload, to state: inout State) {
+        guard var open = state.open else { return }
         switch payload {
         case .ready(_, let botID, let status, let you):
             state.connection = .connected(botID: botID)
-            state.you = you
-            state.turn = status == .running ? Turn() : nil
+            open.you = you
+            open.turn = status == .running ? Turn() : nil
         case .history(_, let messages):
-            state.today = now
-            state.messages = messages
+            open.history = .loaded(History(messages: messages, today: now))
             // Taken while the connection was away: it's said now.
-            state.pending.removeAll { request in messages.contains { $0.id == request.id } }
+            open.pending.removeAll { request in messages.contains { $0.id == request.id } }
         case .messageAccepted(_, _, let message):
-            state.pending.removeAll { $0.id == message.id }
-            append(message, to: &state)
+            open.pending.removeAll { $0.id == message.id }
+            append(message, to: &open)
         case .turnStarted:
-            state.turn = Turn()
+            open.turn = Turn()
         case .turnPhase(_, _, let phase):
-            state.turn = Turn(phase: phase, activity: state.turn?.activity, partial: state.turn?.partial)
+            open.turn = Turn(phase: phase, activity: open.turn?.activity, partial: open.turn?.partial)
         case .turnStatus(_, _, let activity):
-            state.turn = Turn(phase: state.turn?.phase, activity: activity, partial: state.turn?.partial)
+            open.turn = Turn(phase: open.turn?.phase, activity: activity, partial: open.turn?.partial)
         case .turnPartial(_, _, let reply):
-            state.turn = Turn(phase: .typing, activity: state.turn?.activity, partial: reply)
+            open.turn = Turn(phase: .typing, activity: open.turn?.activity, partial: reply)
         case .turnCompleted(_, _, let message):
-            state.turn = nil
-            append(message, to: &state)
+            open.turn = nil
+            append(message, to: &open)
         case .turnFailed(_, _, let error):
-            state.turn = nil
-            state.error = error
-        case .accessRequested(_, let request):
-            state.accessRequests.updateOrAppend(request)
-        case .accessAnswered(_, let id, _):
-            state.accessRequests.remove(id: id)
+            open.turn = nil
+            open.error = error
         case .notice(_, _, let error):
-            state.error = error
+            // Said while it's opening, it's why it isn't: it doesn't open.
+            if case .loading = open.history {
+                open.history = .failed(.refused(error))
+            } else {
+                open.error = error
+            }
         case .conversationJoined, .conversationSaid, .conversationTitled, .conversationLeft, .conversationDeleted,
             .spaces, .conversations, .spaceJoined, .spaceListed, .spaceLeft, .memory, .objects, .pages, .page,
-            .pageFailed, .tasks, .taskKept,
-            .taskEnded,
+            .pageFailed, .pageRemoved, .tasks, .taskKept,
+            .taskEnded, .requests,
             .reply:
             // Not the conversation's.
             break
         }
+        state.open = open
     }
 
-    private func append(_ message: Message, to state: inout State) {
-        guard !state.messages.contains(where: { $0.id == message.id }) else { return }
-        state.today = now
-        state.messages.append(message)
+    /// `message` added to what was said, once it's told what was: before, what's told then has it.
+    private func append(_ message: Message, to open: inout OpenConversation) {
+        guard case .loaded(var history) = open.history, !history.messages.contains(where: { $0.id == message.id })
+        else { return }
+        history.messages.append(message)
+        history.today = now
+        open.history = .loaded(history)
     }
 }
 
@@ -692,16 +812,16 @@ extension LiveEvent {
         switch payload {
         case .ready(let id, _, _, _), .history(let id, _), .messageAccepted(let id, _, _), .turnStarted(let id, _),
             .turnPhase(let id, _, _), .turnStatus(let id, _, _), .turnPartial(let id, _, _),
-            .turnCompleted(let id, _, _), .accessRequested(let id, _), .accessAnswered(let id, _, _),
+            .turnCompleted(let id, _, _),
             .conversationLeft(let id), .conversationDeleted(let id),
             .turnFailed(let id, _, _):
             id
         case .notice(let id, _, _):
             id
         case .reply, .spaces, .conversations, .spaceJoined, .spaceListed, .spaceLeft, .memory, .objects, .pages, .page,
-            .pageFailed, .tasks,
+            .pageFailed, .pageRemoved, .tasks,
             .taskKept,
-            .taskEnded:
+            .taskEnded, .requests:
             nil
         case .conversationJoined(let conversation), .conversationSaid(let conversation),
             .conversationTitled(let conversation):

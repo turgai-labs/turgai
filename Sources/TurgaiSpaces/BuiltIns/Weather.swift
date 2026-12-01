@@ -2,7 +2,6 @@ import DiscoverableActors
 import DistributedCluster
 import Hail
 import TurgaiCalls
-import TurgaiDomain
 import TurgaiObjects
 import VirtualActors
 
@@ -19,7 +18,7 @@ public distributed actor Weather {
     /// `space`'s weather, wherever and whenever it runs.
     public static func of(_ space: SpaceID, on actorSystem: ClusterSystem) async throws -> Weather {
         try await actorSystem.virtualActors.getActor(
-            identifiedBy: .owned(by: space, "builtin", "weather"), dependency: space)
+            identifiedBy: .owned(by: space.address, "builtin", "weather"), dependency: space)
     }
 
     public init(actorSystem: ActorSystem, dependency space: SpaceID) async throws {

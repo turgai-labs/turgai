@@ -1,5 +1,5 @@
 import SystemPackage
-import TurgaiDomain
+
 #if canImport(FoundationEssentials)
     import FoundationEssentials
 #else
@@ -62,8 +62,8 @@ public final class FileClient: Sendable {
             return
         }
         let file = try FileDescriptor.open(FilePath(url.path), .writeOnly, options: [.append])
-        defer { try? file.close() }
-        _ = try file.writeAll(data)
+        // Closed either way: a close that fails after the write may have lost it, so it's said.
+        _ = try file.closeAfter { try file.writeAll(data) }
     }
 
     public func delete(at path: String) throws {
@@ -151,6 +151,8 @@ public struct FileLines: AsyncSequence, Sendable {
             self.url = url
         }
 
+        /// A reader left before its file's end closes it as it goes. It only read, so nothing is
+        /// lost if closing fails, and there's no one left to tell.
         deinit {
             try? file?.close()
         }

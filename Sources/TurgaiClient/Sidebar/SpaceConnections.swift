@@ -173,3 +173,13 @@ extension SidebarFeature {
         }
     }
 }
+
+extension SpaceConnection {
+    /// Whether it runs, as its row says.
+    package var status: String {
+        if running { return "Telegram · running" }
+        if let stopped { return "Telegram · stopped: \(stopped)" }
+        if !enabled { return "Telegram · off" }
+        return hasToken ? "Telegram · starting" : "Telegram · no token"
+    }
+}

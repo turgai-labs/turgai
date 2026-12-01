@@ -1,5 +1,4 @@
 import Hail
-import TurgaiDomain
 
 /// The answering agent's model, as it was when a message was sent: what the work after its turn
 /// asks, remembering what was said and naming the conversation. Profile edits affect newly sent

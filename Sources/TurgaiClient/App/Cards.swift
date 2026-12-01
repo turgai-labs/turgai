@@ -1,28 +1,66 @@
-import ComposableArchitecture
 import SwiftUI
 
 /// The glass card for the screens before the chat: which server, waiting for it, and signing in.
 package struct CardView: View {
-    let card: AppFeature.Card
-    let store: StoreOf<AppFeature>
+    package struct Presentation: Equatable {
+        let card: AppFeature.Card
+        /// Why the address written isn't one, when it isn't.
+        let addressNotice: String?
 
-    package init(card: AppFeature.Card, store: StoreOf<AppFeature>) {
-        self.card = card
-        self.store = store
+        package init(card: AppFeature.Card, addressNotice: String?) {
+            self.card = card
+            self.addressNotice = addressNotice
+        }
+    }
+
+    package struct Actions {
+        let connect: () -> Void
+        let openSetup: () -> Void
+        let changeServer: () -> Void
+        let submit: () -> Void
+        let switchMode: (AppFeature.LoginForm.Mode) -> Void
+
+        package init(
+            connect: @escaping () -> Void, openSetup: @escaping () -> Void, changeServer: @escaping () -> Void,
+            submit: @escaping () -> Void, switchMode: @escaping (AppFeature.LoginForm.Mode) -> Void
+        ) {
+            self.connect = connect
+            self.openSetup = openSetup
+            self.changeServer = changeServer
+            self.submit = submit
+            self.switchMode = switchMode
+        }
+    }
+
+    /// The server's address as it's being written.
+    @Binding var address: String
+    @Binding var login: AppFeature.LoginForm
+    let presentation: Presentation
+    let actions: Actions
+
+    package init(
+        address: Binding<String>, login: Binding<AppFeature.LoginForm>, presentation: Presentation, actions: Actions
+    ) {
+        self._address = address
+        self._login = login
+        self.presentation = presentation
+        self.actions = actions
     }
 
     package var body: some View {
         Group {
-            switch card {
+            switch presentation.card {
             case .address:
-                AddressView(store: store)
+                AddressView(address: $address, notice: presentation.addressNotice, connect: actions.connect)
                     .transition(.blurReplace)
             case .waiting(let waiting):
-                WaitingView(waiting: waiting) { store.send($0) }
+                WaitingView(waiting: waiting, openSetup: actions.openSetup, changeServer: actions.changeServer)
                     .transition(.blurReplace)
             case .login:
-                LoginView(store: store)
-                    .transition(.blurReplace)
+                LoginView(
+                    form: $login, submit: actions.submit, switchMode: { actions.switchMode(login.otherMode) }
+                )
+                .transition(.blurReplace)
             }
         }
         .padding(40)
@@ -32,7 +70,10 @@ package struct CardView: View {
 
 /// Which server to talk to, written once: the card's content, for an app with no server of its own.
 private struct AddressView: View {
-    @Bindable var store: StoreOf<AppFeature>
+    @Binding var address: String
+    /// Why what was written isn't an address.
+    let notice: String?
+    let connect: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -48,13 +89,13 @@ private struct AddressView: View {
                 .font(.title3)
                 .foregroundStyle(Color.turgaiMuted)
                 .fixedSize(horizontal: false, vertical: true)
-            if let notice = store.addressNotice {
+            if let notice {
                 Text(notice)
                     .font(.callout)
                     .foregroundStyle(Color.turgaiAccent)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            TextField("turgai.local:3333", text: $store.address)
+            TextField("turgai.local:3333", text: $address)
                 .textContentType(.URL)
                 .typedVerbatim()
                 #if os(iOS)
@@ -62,12 +103,12 @@ private struct AddressView: View {
                 #endif
                 .textFieldStyle(.roundedBorder)
                 .controlSize(.large)
-                .onSubmit { store.send(.addressSubmitted) }
-            Button("Connect") { store.send(.addressSubmitted) }
+                .onSubmit(connect)
+            Button("Connect", action: connect)
                 .buttonStyle(.glassProminent)
                 .tint(.turgaiAccent)
                 .controlSize(.large)
-                .disabled(store.address.isEmpty)
+                .disabled(address.isEmpty)
         }
         .frame(maxWidth: 420, alignment: .leading)
     }
@@ -75,9 +116,9 @@ private struct AddressView: View {
 
 /// Signs in to the server, or creates a chat account there: the card's content.
 private struct LoginView: View {
-    @Bindable var store: StoreOf<AppFeature>
-
-    private var form: AppFeature.LoginForm { store.login }
+    @Binding var form: AppFeature.LoginForm
+    let submit: () -> Void
+    let switchMode: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -97,15 +138,11 @@ private struct LoginView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             LoginFields(
-                username: $store.login.username, password: $store.login.password,
-                passwordAgain: $store.login.passwordAgain, mode: form.mode
-            ) {
-                store.send(.submitTapped)
-            }
+                username: $form.username, password: $form.password, passwordAgain: $form.passwordAgain,
+                mode: form.mode, submit: submit)
             LoginActions(
                 title: form.title, switchPrompt: form.switchPrompt, isSubmitting: form.isSubmitting,
-                isFilled: form.isFilled,
-                submit: { store.send(.submitTapped) }, switchMode: { store.send(.modeChanged(form.otherMode)) })
+                isFilled: form.isFilled, submit: submit, switchMode: switchMode)
         }
         .frame(maxWidth: 360, alignment: .leading)
         .animation(.smooth, value: form.mode)
@@ -116,7 +153,8 @@ private struct LoginView: View {
 /// instead of one it was told the address of. The card's content.
 private struct WaitingView: View {
     let waiting: AppFeature.Waiting
-    let send: (AppFeature.Action) -> Void
+    let openSetup: () -> Void
+    let changeServer: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -139,8 +177,10 @@ private struct WaitingView: View {
                 case .checking, .unreachable:
                     ProgressView()
                         .controlSize(.small)
+                case .failed:
+                    EmptyView()
                 case .setupPending, .ready:
-                    Button("Open setup") { send(.openSetupTapped) }
+                    Button("Open setup", action: openSetup)
                         .buttonStyle(.glassProminent)
                         .tint(.turgaiAccent)
                         .controlSize(.large)
@@ -148,7 +188,7 @@ private struct WaitingView: View {
             }
             .transition(.blurReplace)
             if waiting.canChangeServer {
-                Button("Change server") { send(.changeServerTapped) }
+                Button("Change server", action: changeServer)
                     .buttonStyle(.plain)
                     .foregroundStyle(Color.signalBlue)
             }

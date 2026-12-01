@@ -21,12 +21,16 @@ struct TurnStepsView: View {
                         Text("No tool calls").font(.callout).foregroundStyle(.secondary)
                     }
                     ForEach(Array(turn.steps.enumerated()), id: \.offset) { _, step in
-                        StepRow(step: step, startedAt: turn.startedAt)
+                        StepRow(step: step, startedAt: turn.startedAt).transition(.opacity)
                     }
                     if let failure = turn.failure {
                         Text(failure).font(.callout).foregroundStyle(Color.turgaiAccent).textSelection(.enabled)
+                            .transition(.opacity)
                     }
                 }
+                // Each step fades in as the turn takes it.
+                .animation(.smooth, value: turn.steps.count)
+                .animation(.smooth, value: turn.failure)
             }
         }
         .padding(16)

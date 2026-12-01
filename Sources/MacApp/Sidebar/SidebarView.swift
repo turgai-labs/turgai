@@ -8,27 +8,28 @@ import TurgaiModels
 /// panel's content, kept at its full size and clipped by the glass, is drawn into the button as it
 /// fades, and out of it again. The button that shows and hides it is one, just after the traffic
 /// lights either way: it stays where it is while the glass changes around it.
-struct SidebarGlass: View {
+struct SidebarGlass<Panel: View>: View {
     let isShown: Bool
     /// The panel's size, shown.
     let size: CGSize
-    let store: StoreOf<SidebarFeature>
-    let pages: StoreOf<PagesFeature>
-    let openPage: (PageAddress) -> Void
-    let openPageInWindow: (PageAddress) -> Void
     let toggle: () -> Void
+    /// What it shows, under a row for the window's traffic lights and the button that hides it.
+    @ViewBuilder let panel: Panel
 
     /// How much of the window's top left the traffic lights take, with room after them.
-    private static let trafficLightsWidth: CGFloat = 86
-    static let buttonSize: CGFloat = 32
-    private static let shape = RoundedRectangle(cornerRadius: 16)
+    private static var trafficLightsWidth: CGFloat { 86 }
+    private static var buttonSize: CGFloat { 32 }
+    private static var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 16) }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             if isShown {
-                SidebarView(store: store, pages: pages, openPage: openPage, openPageInWindow: openPageInWindow)
-                    .frame(width: size.width, height: size.height, alignment: .topLeading)
-                    .transition(.opacity)
+                VStack(alignment: .leading, spacing: 0) {
+                    Color.clear.frame(height: Self.buttonSize)
+                    panel
+                }
+                .frame(width: size.width, height: size.height, alignment: .topLeading)
+                .transition(.opacity)
             }
             Button(action: toggle) {
                 Image(systemName: "sidebar.left")
@@ -49,23 +50,5 @@ struct SidebarGlass: View {
         .clipShape(Self.shape)
         .glassEffect(.regular, in: Self.shape)
         .padding(.leading, isShown ? 0 : Self.trafficLightsWidth)
-    }
-}
-
-/// The left panel, Slack's way, on one surface: a row for the window's traffic lights and the button
-/// that hides it; then the spaces, and the shown space's conversations or pages.
-private struct SidebarView: View {
-    let store: StoreOf<SidebarFeature>
-    let pages: StoreOf<PagesFeature>
-    let openPage: (PageAddress) -> Void
-    let openPageInWindow: (PageAddress) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Color.clear.frame(height: SidebarGlass.buttonSize)
-            SpacesPanel(
-                store: store, pages: pages, openConversation: { store.send(.selected($0)) }, openPage: openPage,
-                openPageInWindow: openPageInWindow)
-        }
     }
 }

@@ -1,5 +1,6 @@
 import AnyLanguageModel
-import TurgaiApplication
+import TurgaiPeople
+import TurgaiSpaces
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials
@@ -8,12 +9,12 @@ import TurgaiApplication
 #endif
 
 extension TurgaiToolDraft {
-    init(document: UserToolDocument) {
+    init(document: UserToolDocument) throws {
         self.fileName = document.fileName
         self.kind = .existing
         self.name = document.tool?.name ?? ""
         self.description = document.tool?.description ?? ""
-        self.arguments = document.tool.map { Self.argumentDrafts(from: $0.arguments) } ?? []
+        self.arguments = try document.tool.map { try Self.argumentDrafts(from: $0.arguments) } ?? []
         self.workflowSteps = []
         self.processExecutable = ""
         self.processArguments = ""
@@ -94,9 +95,8 @@ extension TurgaiToolDraft {
         self.promptInstruction = form["promptInstruction"]?.first ?? ""
     }
 
-    private static func argumentDrafts(from schema: GenerationSchema) -> [TurgaiToolArgumentDraft] {
-        guard let data = try? JSONEncoder().encode(schema),
-            case .object(let root)? = try? JSONDecoder().decode(JSONValue.self, from: data),
+    private static func argumentDrafts(from schema: GenerationSchema) throws -> [TurgaiToolArgumentDraft] {
+        guard case .object(let root) = try JSONDecoder().decode(JSONValue.self, from: try JSONEncoder().encode(schema)),
             case .object(let properties)? = root["properties"]
         else { return [] }
         let required: Set<String> =
@@ -104,7 +104,8 @@ extension TurgaiToolDraft {
                 Set(names.compactMap { if case .string(let name) = $0 { name } else { nil } })
             } else { [] }
         return properties.keys.sorted().map { name in
-            let property: [String: JSONValue] = if case .object(let property)? = properties[name] { property } else { [:] }
+            let property: [String: JSONValue] =
+                if case .object(let property)? = properties[name] { property } else { [:] }
             func text(_ key: String) -> String { if case .string(let value)? = property[key] { value } else { "" } }
             return TurgaiToolArgumentDraft(
                 name: name,

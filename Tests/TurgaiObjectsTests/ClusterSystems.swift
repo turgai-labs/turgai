@@ -4,12 +4,12 @@ import EventSourcing
 import Foundation
 import Hail
 import RunningActors
+import TurgaiAgents
 import TurgaiCalls
-import TurgaiDomain
 import TurgaiObjects
 import VirtualActors
 
-@testable import TurgaiApplication
+@testable import TurgaiPeople
 @testable import TurgaiSpaces
 
 /// A cluster node for a test, set up as Turgai runs one, journaled to `store`, and joined to
@@ -49,8 +49,8 @@ func withClusterSystem<Result>(
                     try await reached.make(
                         named: SpaceName("Test")!, admins: NonEmptySet(.tester), bot: ollamaBot("Helper"))
                 }
-                for person in Set(inIt.compactMap(\.person)).subtracting([.tester]) {
-                    try await reached.admit(person, into: NonEmptySet(.members))
+                for person in Set(inIt.compactMap(\.person)).subtracting([UserID.tester.actor]) {
+                    try await reached.admit(try UserID(person), into: NonEmptySet(.members))
                 }
             }
         }
@@ -108,7 +108,7 @@ func ollamaBot(_ name: String) -> Bot {
 /// A space called `name`, made by `maker` with `bot` its first bot, which each of `others` then
 /// joins with an invite: its id.
 func madeSpace(
-    _ name: String, by maker: TurgaiDomain.UserID, joinedBy others: [TurgaiDomain.UserID] = [],
+    _ name: String, by maker: TurgaiPeople.UserID, joinedBy others: [TurgaiPeople.UserID] = [],
     bot: Bot = ollamaBot("Helper"), on system: ClusterSystem
 )
     async throws -> SpaceID
@@ -122,4 +122,20 @@ func madeSpace(
         try await space.join(with: token.hash, as: person)
     }
     return id
+}
+
+/// A space's objects, reached as its things are: with what reaches the space, as production code
+/// gives it.
+extension DynamicObjects {
+    static func of(_ space: SpaceAddress, on system: ClusterSystem) async throws -> DynamicObjects {
+        try await of(reachedBy: try await SpaceID(space).reference(on: system), on: system)
+    }
+}
+
+extension DynamicObject {
+    static func identified(by identity: ObjectIdentity, in space: SpaceAddress, on system: ClusterSystem)
+        async throws -> DynamicObject
+    {
+        try await identified(by: identity, reachedBy: try await SpaceID(space).reference(on: system), on: system)
+    }
 }

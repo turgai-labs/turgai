@@ -88,7 +88,7 @@
       "location" : "https://github.com/akbashev/discoverable-distributed-actors.git",
       "state" : {
         "branch" : "turgai-integration",
-        "revision" : "fbca9eb335d7049eb613430eeb90a51c0308b5b5"
+        "revision" : "125e8e84b68d7d78d03e1f8c4842f8052a5f78b3"
       }
     },
     {
@@ -97,7 +97,7 @@
       "location" : "https://github.com/turgai-labs/doppel.git",
       "state" : {
         "branch" : "main",
-        "revision" : "9f7d283727e926173ae0a0ec580c69ca41d011fa"
+        "revision" : "61a8fd6011f2e8888d4dbc6b790c88804362f876"
       }
     },
     {
@@ -133,7 +133,7 @@
       "location" : "https://github.com/akbashev/hail.git",
       "state" : {
         "branch" : "turgai-integration",
-        "revision" : "7ca3990f0a63686056c6800b949a76aa238f3425"
+        "revision" : "2b892789f5412b6a35761835c3ff32b97450b59f"
       }
     },
     {

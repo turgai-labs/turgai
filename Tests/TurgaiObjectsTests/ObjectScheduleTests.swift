@@ -3,9 +3,8 @@ import DurableWorkflows
 import EventSourcing
 import Foundation
 import Testing
-import TurgaiTimers
-import TurgaiDomain
 import TurgaiSpaces
+import TurgaiTimers
 
 @testable import TurgaiObjects
 
@@ -22,7 +21,8 @@ struct ObjectScheduleTests {
             var count = 0
             @Subscribed var tick: Schedule? = Schedule.every(minutes: 5)
 
-            func onTickFired(at time: Date) {
+            // `private`: it's the runtime that calls it.
+            private func onTickFired(at time: Date) {
                 count += 1
             }
 
@@ -104,16 +104,25 @@ struct ObjectScheduleTests {
             let worker = await DurableActivityDispatchWorker<ScheduleWorkflow>(
                 actorSystem: node, activities: FiringActivities())
             defer { _ = worker }
-            let (listener, heard) = try await listening(to: AsAPerson.person.space, as: AsAPerson.person, on: node)
-            defer { listener.cancel() }
+            let (listener, heard) = try await listening(
+                to: try SpaceID(AsAPerson.person.space), as: AsAPerson.person, on: node)
+            defer { withExtendedLifetime(listener) {} }
             let objects = try await DynamicObjects.of(AsAPerson.person.space, on: node)
             let identity = try await objects.create(
                 name: "Ticker", spec: .new(try Script(code: Self.ticker, type: "Ticker", uses: Self.uses)))
             let ticker = try await objects.held(identity)
             func kept() async throws -> Bool { try await tickID(on: node) != nil }
-            // Kept durably as its property says.
+            // Kept durably as its property says, and whoever follows its space's tasks is told.
             try await eventually("kept") { try await kept() }
             let id = try #require(try await tickID(on: node))
+            let space = try SpaceID(AsAPerson.person.space)
+            try await eventually("told it's kept") { await heard.count >= 1 }
+            #expect(
+                try await keptTasks(in: space, on: node) == [
+                    KeptTask(
+                        id: .schedule(id), of: .object(identity, field: "tick"), due: .schedule(.every(minutes: 5)),
+                        paused: false)
+                ])
             // Due: its handler runs as the object's own doing.
             _ = try await node.workflows.triggerSchedule(id: id, workflow: ScheduleWorkflow.self)
             try await eventually("handled") { try await ticker.read(property: "count") == 1 }
@@ -121,16 +130,9 @@ struct ObjectScheduleTests {
             _ = try await ticker.respond("stop", arguments: [:])
             try await eventually("ended") { try await !kept() }
 
-            // Whoever follows its space's tasks is told it's kept, then that it isn't due any more.
-            try await eventually("told") { await heard.notices.count == 2 }
-            #expect(
-                await heard.notices == [
-                    .kept(
-                        KeptTask(
-                            id: .schedule(id), of: .object(identity, field: "tick"), due: .schedule(.every(minutes: 5)),
-                            paused: false)),
-                    .ended(.schedule(id)),
-                ])
+            // And told it isn't due any more.
+            try await eventually("told it ended") { await heard.count >= 2 }
+            #expect(try await keptTasks(in: space, on: node).isEmpty)
         }
     }
 

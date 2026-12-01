@@ -4,8 +4,7 @@ import Hail
 import Logging
 import ServiceLifecycle
 import TurgaiConversations
-import TurgaiDomain
-import TurgaiHail
+import TurgaiMemory
 import TurgaiPeople
 import TurgaiTelegram
 
@@ -21,7 +20,7 @@ import TurgaiTelegram
 /// keeps the replaceable preview as a value, while reliable events stay in a
 /// FIFO queue until their transport effect completes.
 enum TelegramDelivery {
-    typealias TurnID = TurgaiDomain.TurnID
+    typealias TurnID = TurgaiConversations.TurnID
 
     enum Input: Sendable {
         case preview(Preview)
@@ -250,10 +249,10 @@ enum TelegramDelivery {
 
     static func turnID(of event: OutboundEvent) -> TurnID? {
         switch event {
+        case .said(_, let turnID):
+            turnID
         case .reply(let reply):
             switch reply {
-            case .userMessage(_, let turnID, _, _, _, _, _):
-                turnID
             case .started(_, let turnID),
                 .phase(_, let turnID, _),
                 .status(_, let turnID, _),
@@ -270,7 +269,7 @@ enum TelegramDelivery {
             turnID
         case .noticeWithActions(_, let turnID, _, _):
             turnID
-        case .reset, .asked, .answered, .noted, .unnoted:
+        case .reset, .asked, .answered, .noted, .unnoted, .stopped, .left, .deleted, .posted:
             nil
         }
     }
@@ -283,7 +282,7 @@ public enum TelegramConnections {
     /// when it stops by itself.
     public static func run(
         _ connection: Connection, access: TelegramAccess, of space: SpaceID, on system: ClusterSystem,
-        serving: @escaping @Sendable (ConnectionRun.Fetch?) async -> Void
+        following run: ConnectionRun, serving: @escaping @Sendable (ConnectionRun.Serving?) async -> Void
     )
         async -> ConnectionStopped
     {
@@ -298,16 +297,16 @@ public enum TelegramConnections {
             }
             let cursor = try await TelegramCursor.identified(by: connection.id, of: space, on: system)
             // Its chats that were talked in before, so what they do by themselves reaches them.
-            let persisted = try await system.singleton
-                .proxy(ConversationDirectory.self, name: ConversationDirectory.singletonName)
-                .conversations(on: connection.channel)
+            let persisted = try await cursor.chats()
                 .filter { Int64($0.externalAddress.rawValue).map(access.lets) ?? false }
             let running = ChannelBot(
                 client: try TelegramAPIClient.live(token: token),
                 allowedChatIDs: Set(access.chatIDs),
                 initialOffset: try await cursor.offset().next,
                 checkpointOffset: { try await cursor.advance(to: $0) },
+                talkedIn: { try await cursor.talked(in: $0) },
                 into: space,
+                following: run,
                 channel: connection.channel,
                 actorSystem: system,
                 linking: dependencies.linking,
@@ -327,32 +326,44 @@ public enum TelegramConnections {
 }
 
 /// A connection's bot, joined to its space: its ``TelegramBot`` polls and makes one logical
-/// Telegram connection per chat, each a live session into the space, whose output is sent back to
-/// Telegram.
+/// Telegram connection per chat. What's done in a chat reaches its conversation through whoever
+/// did it; what happens in the conversation, which the connection follows, is sent to the chat.
 private actor ChannelBot {
     private let bot: TelegramBot
     private let client: TelegramAPIClient
     private let actorSystem: ClusterSystem
+    /// The space its chats' conversations are in.
+    private let space: SpaceID
+    /// Its connection's run, wherever and whenever it runs: what follows its chats' conversations.
+    private let run: ConnectionRun
+    /// What goes out to each of its chats, while the chat runs.
+    private var outputs: [ConversationID: ChatOutput] = [:]
+    /// Its chats' conversations it follows since it started.
+    private var joined: Set<ConversationID> = []
     /// Who's the same human as whom, which `/link` says.
     private let linking: PersonLinking
     /// The channel this bot's chats are in: its connection's.
     private let conversationChannel: ChannelID
-    /// Tells its connection's run how its chats' files are got, while it runs.
-    private let serving: @Sendable (ConnectionRun.Fetch?) async -> Void
+    /// Tells its connection's run how its platform is reached, while it runs.
+    private let serving: @Sendable (ConnectionRun.Serving?) async -> Void
     private let logger: Logger
     private let deliveryConfiguration: TelegramDeliveryConfiguration
     private let persistedConversationIDs: [ConversationID]
+    /// Keeps that one of its chats was talked in.
+    private let talkedIn: @Sendable (ConversationID) async throws -> Void
 
     init(
         client: TelegramAPIClient,
         allowedChatIDs: Set<Int64>,
         initialOffset: Int64?,
         checkpointOffset: @escaping @Sendable (Int64) async throws -> Void,
+        talkedIn: @escaping @Sendable (ConversationID) async throws -> Void,
         into space: SpaceID,
+        following run: ConnectionRun,
         channel conversationChannel: ChannelID,
         actorSystem: ClusterSystem,
         linking: PersonLinking,
-        serving: @escaping @Sendable (ConnectionRun.Fetch?) async -> Void,
+        serving: @escaping @Sendable (ConnectionRun.Serving?) async -> Void,
         logger: Logger,
         delivery: TelegramDeliveryConfiguration = TelegramDeliveryConfiguration(),
         persistedConversationIDs: [ConversationID] = [],
@@ -371,21 +382,30 @@ private actor ChannelBot {
         )
         self.client = client
         self.actorSystem = actorSystem
+        self.space = space
+        self.run = run
         self.linking = linking
         self.conversationChannel = conversationChannel
         self.serving = serving
         self.logger = logger
         self.deliveryConfiguration = delivery
         self.persistedConversationIDs = persistedConversationIDs
+        self.talkedIn = talkedIn
     }
 
     public func run() async throws {
-        // Its chats' attachments are got through it while it runs.
+        // Its chats talked in before take what goes out to them from the start.
+        for conversationID in persistedConversationIDs { _ = output(for: conversationID) }
+        // Its chats' attachments are got through it while it runs, and what happens in their
+        // conversations is shown in them.
         let client = client
-        await serving { attachment in
-            let file = try await client.downloadFile(attachment.rawValue)
-            return ToolData(body: file.body, contentType: file.contentType)
-        }
+        await serving(
+            ConnectionRun.Serving(
+                fetch: { attachment in
+                    let file = try await client.downloadFile(attachment.rawValue)
+                    return ToolData(body: file.body, contentType: file.contentType)
+                },
+                show: { event, conversationID in await self.show(event, in: conversationID) }))
 
         let telegramConnections = try await bot.connections()
 
@@ -435,13 +455,29 @@ private actor ChannelBot {
     }
 
     private func bridge(_ connection: TelegramConnection) async {
-        let connectionID = await connection.id
-        let session = LiveSession(
-            id: connectionID, actorSystem: actorSystem, input: await connection.inbound, linking: linking,
-            source: .chat(on: conversationChannel))
-        // The chat's session runs while its chat does: its output ends as it finishes.
-        async let ran: Void = session.run()
-        let output = session.output
+        let connectionID = connection.id
+        // One of its chats from now on, which a restart connects again.
+        do {
+            try await talkedIn(connection.conversationID)
+        } catch {
+            logger.warning(
+                "A chat wasn't kept among the connection's",
+                metadata: ["conversation": "\(connection.conversationID.stableKey)", "error": "\(error)"])
+        }
+        let chat = output(for: connection.conversationID)
+        // Its conversation shows in it: followed by the connection, from the chat's start.
+        do {
+            try await join(
+                try await Space.identified(by: space, on: actorSystem).chat(connection.conversationID),
+                for: connection.conversationID)
+        } catch {
+            logger.warning(
+                "A chat's conversation isn't followed",
+                metadata: ["conversation": "\(connection.conversationID.stableKey)", "error": "\(error)"])
+        }
+        // What's done in the chat, handled while the chat runs: what goes out to it ends as it does.
+        async let ran: Void = handleInput(of: connection, ending: chat)
+        let output = chat.stream
 
         let (deliveryStream, deliveryContinuation) =
             AsyncStream<TelegramDelivery.Input>.makeStream(
@@ -513,6 +549,7 @@ private actor ChannelBot {
         }
 
         await ran
+        outputs[connection.conversationID] = nil
         await bot.remove(connectionID: connectionID)
     }
 
@@ -740,5 +777,304 @@ private actor ChannelBot {
                 )
             }
         }
+    }
+}
+
+/// What goes out to one of a connection's chats: its delivery pipeline reads it while the chat
+/// runs, and what must arrive is waited for until it's sent.
+private struct ChatOutput {
+    let stream: AsyncStream<OutboundDelivery>
+    let continuation: AsyncStream<OutboundDelivery>.Continuation
+    let inFlight = OutboundDeliveryRegistry()
+}
+
+/// What's done in a chat with nothing to do with its conversation's turns: each asked by someone
+/// writing in it, and answered to the chat alone.
+private enum ChatCommand {
+    case context
+    case diagnose
+    case reminders
+    case tasks
+    case pauseTask(String)
+    case unpauseTask(String)
+    case cancelTask(String)
+    case cancelReminder(String)
+    case objects
+    case object(String)
+}
+
+extension ChannelBot {
+    /// What goes out to its chat `conversationID`, made the first time it's needed.
+    fileprivate func output(for conversationID: ConversationID) -> ChatOutput {
+        if let output = outputs[conversationID] { return output }
+        let (stream, continuation) = AsyncStream<OutboundDelivery>.makeStream()
+        let output = ChatOutput(stream: stream, continuation: continuation)
+        outputs[conversationID] = output
+        return output
+    }
+
+    /// `event`, of its chat `conversationID`'s conversation, shown in the chat: taken once it's
+    /// sent, when it must arrive, or once it's on its way. A chat it doesn't run isn't one of its.
+    func show(_ event: OutboundEvent, in conversationID: ConversationID) async -> Told {
+        guard let output = outputs[conversationID] else { return .unfollowed }
+        let delivery = OutboundDelivery(event: event)
+        guard event.mustArrive else {
+            output.continuation.yield(delivery)
+            return .taken
+        }
+        await output.inFlight.insert(delivery)
+        defer { Task { await output.inFlight.remove(delivery) } }
+        output.continuation.yield(delivery)
+        do {
+            try await delivery.wait()
+            return .taken
+        } catch {
+            logger.info(
+                "Not sent to its chat", metadata: ["conversation": "\(conversationID.stableKey)", "error": "\(error)"])
+            return .missed
+        }
+    }
+
+    /// `conversation`, its chat `conversationID`'s, followed from now on by its connection: once
+    /// since it started.
+    fileprivate func join(_ conversation: Conversation, for conversationID: ConversationID) async throws {
+        guard !joined.contains(conversationID) else { return }
+        try await conversation.receive(Following.join, from: run)
+        joined.insert(conversationID)
+    }
+
+    /// What's done in `connection`'s chat, handled until the chat ends: then `chat`'s output ends,
+    /// and what was still going out to it isn't sent.
+    fileprivate func handleInput(of connection: TelegramConnection, ending chat: ChatOutput) async {
+        for await delivery in connection.inbound {
+            if Task.isCancelled {
+                await delivery.receipt.cancel()
+                break
+            }
+            if await handle(delivery.input) {
+                await delivery.receipt.acknowledge()
+            } else {
+                await delivery.receipt.reject()
+            }
+        }
+        chat.continuation.finish()
+        await chat.inFlight.failAll()
+    }
+
+    /// `input`, done in one of its chats: whether it's taken. What goes wrong is shown in the chat.
+    private func handle(_ input: ConversationInput) async -> Bool {
+        switch input {
+        case .connectChat:
+            // Its conversation is followed as the chat starts.
+            return true
+        case .message(let message, let turnID):
+            do {
+                let space = try await Space.identified(by: space, on: actorSystem)
+                let writer = try TurgaiPeople.UserID(message.person)
+                let conversation = try await space.chat(message.conversationID, writtenBy: writer)
+                try await join(conversation, for: message.conversationID)
+                // Whoever the platform says it's said to is in it too.
+                for case .person(let person) in message.to {
+                    try await space.admitToChat(try TurgaiPeople.UserID(person), in: message.conversationID)
+                }
+                guard let through = run.id.virtualActorID else { throw ConversationActorError.notLasting }
+                try await User.identified(by: writer, on: actorSystem).send(
+                    .message(
+                        Said(
+                            id: message.id, channelMessageID: message.channelMessageID, author: message.author,
+                            text: message.text, attachments: message.attachments, at: message.receivedAt,
+                            to: message.to, through: through)),
+                    to: conversation)
+                return true
+            } catch {
+                logger.warning(
+                    "A message didn't reach its conversation",
+                    metadata: ["conversation": "\(message.conversationID.stableKey)", "error": "\(error)"])
+                await failed(error, turnID: turnID, in: message.conversationID)
+                return false
+            }
+        case .reset(let conversationID, let person):
+            do {
+                let space = try await Space.identified(by: space, on: actorSystem)
+                try await join(try await space.chat(conversationID, writtenBy: person), for: conversationID)
+                try await space.reset(conversationID, by: person)
+                return true
+            } catch {
+                await failed(error, in: conversationID)
+                return false
+            }
+        case .stop(let conversationID, let person):
+            do {
+                try await Space.identified(by: space, on: actorSystem).stop(conversationID, by: person)
+                return true
+            } catch {
+                await failed(error, in: conversationID)
+                return false
+            }
+        case .answer(let conversationID, let id, let answer, let person):
+            // Its space decides whose answer counts.
+            do {
+                try await Space.identified(by: space, on: actorSystem).answer(id, answer, by: person)
+                return true
+            } catch {
+                logger.info("An answer wasn't taken", metadata: ["request": "\(id.rawValue)", "error": "\(error)"])
+                return false
+            }
+        case .memory(let conversationID, _, let person):
+            return await memory(nil, of: person, shownIn: conversationID)
+        case .forget(let conversationID, _, let person):
+            return await memory(.forgetEverything, of: person, shownIn: conversationID)
+        case .context(let conversationID, _, let person):
+            return await command(.context, in: conversationID, by: person)
+        case .diagnose(let conversationID, _, let person):
+            return await command(.diagnose, in: conversationID, by: person)
+        case .command(let command):
+            switch command {
+            case .link(let ask, let conversationID, _, let person):
+                return await link(ask, by: person, in: conversationID)
+            case .reminders(let conversationID, _, let person):
+                return await self.command(.reminders, in: conversationID, by: person)
+            case .tasks(let conversationID, _, let person):
+                return await self.command(.tasks, in: conversationID, by: person)
+            case .pauseTask(let id, let conversationID, _, let person):
+                return await self.command(.pauseTask(id), in: conversationID, by: person)
+            case .unpauseTask(let id, let conversationID, _, let person):
+                return await self.command(.unpauseTask(id), in: conversationID, by: person)
+            case .cancelTask(let id, let conversationID, _, let person):
+                return await self.command(.cancelTask(id), in: conversationID, by: person)
+            case .cancelReminder(let id, let conversationID, _, let person):
+                return await self.command(.cancelReminder(id), in: conversationID, by: person)
+            case .objects(let conversationID, _, let person):
+                return await self.command(.objects, in: conversationID, by: person)
+            case .object(let id, let conversationID, _, let person):
+                return await self.command(.object(id), in: conversationID, by: person)
+            case .forgetFact(let id, let conversationID, _, let person):
+                guard let fact = UUID(uuidString: id) else {
+                    await failed(NotAFact(written: id), in: conversationID)
+                    return false
+                }
+                return await memory(.forget(MemoryFactID(rawValue: fact)), of: person, shownIn: conversationID)
+            case .memoryOn(let conversationID, _, let person):
+                return await memory(.remember(.on), of: person, shownIn: conversationID)
+            case .memoryOff(let conversationID, _, let person):
+                return await memory(.remember(.off), of: person, shownIn: conversationID)
+            }
+        }
+    }
+
+    /// `command`, asked in its chat `conversationID` by `person`, who's one of its people from then
+    /// on: answered in the chat alone.
+    private func command(_ command: ChatCommand, in conversationID: ConversationID, by person: TurgaiPeople.UserID)
+        async -> Bool
+    {
+        do {
+            let space = try await Space.identified(by: space, on: actorSystem)
+            try await join(try await space.chat(conversationID, writtenBy: person), for: conversationID)
+            let answer: CommandAnswer
+            switch command {
+            case .context:
+                try await space.showContext(in: conversationID, for: person)
+                return true
+            case .diagnose:
+                try await space.showDiagnostics(in: conversationID, for: person)
+                return true
+            case .reminders: answer = try await space.command(.reminders, in: conversationID, for: person)
+            case .tasks: answer = try await space.command(.tasks, in: conversationID, for: person)
+            case .pauseTask(let name):
+                answer = try await space.command(.changeTask(.pause, name: name), in: conversationID, for: person)
+            case .unpauseTask(let name):
+                answer = try await space.command(.changeTask(.resume, name: name), in: conversationID, for: person)
+            case .cancelTask(let name):
+                answer = try await space.command(.changeTask(.cancel, name: name), in: conversationID, for: person)
+            case .cancelReminder(let name):
+                answer = try await space.command(.cancelReminder(name: name), in: conversationID, for: person)
+            case .objects: answer = try await space.command(.objects, in: conversationID, for: person)
+            case .object(let id): answer = try await space.command(.object(id), in: conversationID, for: person)
+            }
+            _ = await show(
+                answer.actions.isEmpty
+                    ? .notice(conversationID: conversationID, turnID: nil, text: answer.text)
+                    : .noticeWithActions(
+                        conversationID: conversationID, turnID: nil, text: answer.text, actions: answer.actions),
+                in: conversationID)
+            return true
+        } catch {
+            await failed(error, in: conversationID)
+            return false
+        }
+    }
+
+    /// `command`, given by `person`, done on what's remembered about them: then what's remembered,
+    /// or what was forgotten, shown in the chat `conversationID` alone, where they asked. Without a
+    /// command, what's remembered is only shown.
+    private func memory(
+        _ command: MemoryCommand?, of person: TurgaiPeople.UserID, shownIn conversationID: ConversationID
+    ) async -> Bool {
+        do {
+            let user = try await User.identified(by: person, on: actorSystem)
+            if let command, case .forgot(let facts) = try await user.handle(command), command == .forgetEverything {
+                _ = await show(
+                    .notice(
+                        conversationID: conversationID, turnID: nil,
+                        text: MemoryPresentation.forgotten(factCount: facts)),
+                    in: conversationID)
+                return true
+            }
+            let remembered = try await user.remembered()
+            let remembering = try await user.currentRemembering()
+            _ = await show(
+                .noticeWithActions(
+                    conversationID: conversationID, turnID: nil,
+                    text: MemoryPresentation.text(remembered, remembering: remembering),
+                    actions: MemoryPresentation.actions(for: remembered, remembering: remembering)),
+                in: conversationID)
+            return true
+        } catch {
+            await failed(error, in: conversationID)
+            return false
+        }
+    }
+
+    /// `/link`, asked in the chat `conversationID` by `person`: answered in the chat alone.
+    private func link(_ ask: LinkAsk, by person: TurgaiPeople.UserID, in conversationID: ConversationID) async -> Bool {
+        let reply: String
+        do {
+            switch ask {
+            case .newCode:
+                let code = try await linking.code(for: person)
+                let minutes = Int(PersonLinking.codeLifetime / 60)
+                reply = "Your link code: \(code). Enter it in Turgai on your Mac within \(minutes) minutes."
+            case .code(let code):
+                reply = "Linked: this is you, as \(Self.said(try await linking.link(person, using: code)))."
+            case .notACode:
+                reply = PersonLinkingError.codeDoesNotWork.description
+            }
+        } catch let error as PersonLinkingError {
+            reply = error.description
+        } catch {
+            reply = "Couldn't link: \(error)"
+        }
+        _ = await show(.notice(conversationID: conversationID, turnID: nil, text: reply), in: conversationID)
+        return true
+    }
+
+    /// A linked person, as a reply names them.
+    private static func said(_ person: TurgaiPeople.UserID) -> String {
+        switch person {
+        case .account: "your Turgai account"
+        case .telegram(let id): "Telegram user \(id)"
+        case .guest: "a guest"
+        }
+    }
+
+    /// `error`, which something done in the chat `conversationID` ran into, shown there.
+    private func failed(
+        _ error: any Error, turnID: TurgaiConversations.TurnID? = nil, in conversationID: ConversationID
+    )
+        async
+    {
+        _ = await show(
+            .reply(.failed(conversationID: conversationID, turnID: turnID, message: String(describing: error))),
+            in: conversationID)
     }
 }

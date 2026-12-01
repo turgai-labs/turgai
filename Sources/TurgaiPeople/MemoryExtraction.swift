@@ -2,7 +2,6 @@ import AnyLanguageModel
 import DistributedCluster
 import Hail
 import Logging
-import TurgaiDomain
 import TurgaiMemory
 
 #if canImport(FoundationEssentials)
@@ -149,7 +148,7 @@ public enum MemoryExtractionService {
         endpoint: any ModelEndpoint,
         actorSystem: ClusterSystem,
         user: User,
-        conversation: ConversationID,
+        conversation: MemoryConversation,
         expectedLatestSourceID: MemorySourceID
     ) async throws -> ExtractionOutcome {
         let snapshot = try await user.extractionSnapshot(of: conversation)

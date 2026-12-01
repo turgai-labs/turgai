@@ -6,15 +6,11 @@ import Hummingbird
 import HummingbirdElementary
 import NIOCore
 import ServiceLifecycle
+import TurgaiAccounts
 import TurgaiAgents
-import TurgaiApplication
-import TurgaiDomain
-import TurgaiHail
-import TurgaiObjects
 import TurgaiPeople
 import TurgaiPersistence
 import TurgaiSpaces
-import TurgaiTelegram
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials
@@ -32,10 +28,11 @@ public struct TurgaiWebConfiguration: Sendable {
 
     public static func load(directory: URL) throws -> Self {
         let stateURL = directory.appendingPathComponent("setup.json")
+        // No file is a setup not started; one that's there and doesn't read is said.
         let state =
-            try (try? Data(contentsOf: stateURL)).map {
-                try JSONDecoder().decode(TurgaiSetupStore.State.self, from: $0)
-            } ?? TurgaiSetupStore.State()
+            FileManager.default.fileExists(atPath: stateURL.path)
+            ? try JSONDecoder().decode(TurgaiSetupStore.State.self, from: Data(contentsOf: stateURL))
+            : TurgaiSetupStore.State()
         return Self(storage: state.storage, complete: state.complete)
     }
 
@@ -57,8 +54,6 @@ public struct TurgaiMainWebApp: Sendable {
     let requestLimits: RequestLimitStore
     let channelSecrets: ChannelSecretStore
     let system: ClusterSystem
-    /// Where the agents keep what they did, read for their past turns.
-    let journal: any EventStore
     /// Who's the same human as whom.
     let linking: PersonLinking
     let apiConfiguration: APIConfiguration
@@ -71,7 +66,6 @@ public struct TurgaiMainWebApp: Sendable {
         channelSecrets: ChannelSecretStore,
         setup: TurgaiSetupStore,
         system: ClusterSystem,
-        journal: any EventStore,
         linking: PersonLinking,
         apiConfiguration: APIConfiguration = .init()
     ) throws {
@@ -82,7 +76,6 @@ public struct TurgaiMainWebApp: Sendable {
         self.requestLimits = requestLimits
         self.channelSecrets = channelSecrets
         self.system = system
-        self.journal = journal
         self.linking = linking
         self.apiConfiguration = apiConfiguration
     }

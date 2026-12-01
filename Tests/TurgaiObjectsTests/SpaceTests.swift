@@ -1,7 +1,8 @@
 import Foundation
 import Testing
+import TurgaiAgents
 import TurgaiCalls
-import TurgaiDomain
+import TurgaiPeople
 import TurgaiSpaces
 import VirtualActors
 
@@ -72,30 +73,25 @@ struct SpaceTests {
         try #require(state.space)
     }
 
-    /// `bob` asking for the forecast, as `asker`, the request `id`.
-    private func asking(_ id: AccessRequestID, as asker: Party? = nil) -> SpaceCommand {
-        .ask(forecast, by: asker ?? .person(bob), id: id)
-    }
-
     /// What work that starts for someone may do, by who asked. A person may what their groups
     /// may; one of the space's own actors is in no group and may only what's shared with it;
     /// anyone else is refused.
     @Test func workIsForOneOfItsPeopleOrOneOfItsOwnActors() throws {
         let space = try made(try annDecidesForBob())
-        let counter = try Party(VirtualActorID.owned(by: family, "object", "counter"))
-        let elsewhere = try Party(VirtualActorID.owned(by: SpaceID(), "object", "counter"))
+        let counter = try Party(VirtualActorID.owned(by: family.address, "object", "counter"))
+        let elsewhere = try Party(VirtualActorID.owned(by: SpaceID().address, "object", "counter"))
 
-        #expect(try space.scope(of: Party.person(ann)).permissions == .all)
-        #expect(try space.scope(of: Party.person(bob)).groups == [.members])
+        #expect(try space.scope(of: Party.person(ann.actor)).permissions == .all)
+        #expect(try space.scope(of: Party.person(bob.actor)).groups == [.members])
         let its = try space.scope(of: counter)
         #expect(its.asker == counter && its.person == nil)
         #expect(its.permissions == .none && its.groups.isEmpty && !its.allows(forecast))
         // What's its own, and what's shared with it; nothing a person's, though they made it.
         #expect(Access(madeBy: counter).allows(its, .write))
-        #expect(!Access(madeBy: .person(bob)).allows(its, .read))
-        #expect(Access(madeBy: .person(bob)).sharing(with: Audience(counter), .read).allows(its, .read))
+        #expect(!Access(madeBy: .person(bob.actor)).allows(its, .read))
+        #expect(Access(madeBy: .person(bob.actor)).sharing(with: Audience(counter), .read).allows(its, .read))
 
-        #expect(throws: SpaceRefusal.notInIt) { try space.scope(of: Party.person(.guest(UUID()))) }
+        #expect(throws: SpaceRefusal.notInIt) { try space.scope(of: Party.person(UserID.guest(UUID()).actor)) }
         #expect(throws: SpaceRefusal.notInIt) { try space.scope(of: elsewhere) }
     }
 
@@ -135,72 +131,6 @@ struct SpaceTests {
         #expect(try decide(.setAdmins(NonEmptySet(ann, [cat])), state).isEmpty)
     }
 
-    @Test func anAdminsOwnRequestRunsAndAMembersIsAsked() throws {
-        let state = try annDecidesForBob()
-        #expect(try made(state).scope(of: ann).allows(forecast))
-        #expect(try !made(state).scope(of: bob).allows(forecast))
-        let id = AccessRequestID(UUID())
-        #expect(
-            try decide(asking(id), state)
-                == [.asked(AccessRequest(id: id, request: forecast, by: .person(bob), standing: .waiting))])
-    }
-
-    @Test func aRequestStillWaitingIsTheSameOne() throws {
-        let id = AccessRequestID(UUID())
-        let waiting = try run([asking(id)], from: try annDecidesForBob())
-        #expect(try decide(asking(AccessRequestID(UUID())), waiting).isEmpty)
-        #expect(try made(waiting).request(for: forecast, by: .person(bob))?.id == id)
-    }
-
-    @Test func onlyAnAnswerByWhoeverDecidesCounts() throws {
-        let id = AccessRequestID(UUID())
-        let waiting = try run([asking(id)], from: try annDecidesForBob())
-        #expect(try decide(.answer(id, .always, by: bob), waiting).isEmpty)
-        #expect(try decide(.answer(id, .always, by: .dad), waiting).isEmpty)
-        #expect(try decide(.answer(id, .always, by: ann), waiting) == [.answered(id, .always, by: ann)])
-    }
-
-    @Test func aGroupThatMayAnswerDecides() throws {
-        let id = AccessRequestID(UUID())
-        let parents = GroupID("parents")!
-        let state = try run(
-            [
-                .makeGroup(parents, Permissions(requests: .answer), by: ann),
-                .place(cat, inGroups: NonEmptySet(.members, [parents]), by: ann), asking(id),
-            ], from: try annDecidesForBob())
-        #expect(try decide(.answer(id, .once, by: cat), state) == [.answered(id, .once, by: cat)])
-    }
-
-    @Test func alwaysSharesItWithWhoeverAskedFromTheirNextScope() throws {
-        let id = AccessRequestID(UUID())
-        let shared = try run([asking(id), .answer(id, .always, by: ann)], from: try annDecidesForBob())
-        #expect(try made(shared).scope(of: bob).allows(forecast))
-        #expect(try made(shared).opening(scopeOf: .person(bob)).0.allows(forecast))
-        // Only with Bob, and nothing waits.
-        #expect(try !made(shared).scope(of: cat).allows(forecast))
-        #expect(try made(shared).requests.isEmpty)
-    }
-
-    @Test func everyoneSharesItWithTheGroupsOfWhoeverAsked() throws {
-        let id = AccessRequestID(UUID())
-        let shared = try run([asking(id), .answer(id, .everyone, by: ann)], from: try annDecidesForBob())
-        #expect(try made(shared).scope(of: bob).allows(forecast))
-        #expect(try made(shared).scope(of: cat).allows(forecast))
-        // Not elsewhere: Bob has no scope at all in a space he isn't in.
-        let elsewhere = try run(
-            [.make(named: SpaceName("Work")!, by: ann, bot: helper)], from: SpaceDecider.initial(SpaceID()))
-        #expect(throws: SpaceRefusal.notInIt) { try made(elsewhere).scope(of: bob) }
-    }
-
-    /// A guest doesn't have what's shared with the members' groups: they're in a group of their own.
-    @Test func whatsSharedWithEveryoneIsntAGuests() throws {
-        let guest = UserID.guest(UUID())
-        let id = AccessRequestID(UUID())
-        let shared = try run([asking(id), .answer(id, .everyone, by: ann)], from: try withAGuest(guest))
-        #expect(try made(shared).scope(of: bob).allows(forecast))
-        #expect(try !made(shared).scope(of: guest).allows(forecast))
-    }
-
     /// Every space is made with a guests group allowed nothing, which stays: a guest coming in is
     /// in it, and may use the space's bots only once its admins allow the group to.
     @Test func aGuestIsAllowedWhatItsAdminsAllowGuests() throws {
@@ -214,42 +144,6 @@ struct SpaceTests {
         }
         state = try run([.setPermissions(.guests, Permissions(bots: .use), by: ann)], from: state)
         #expect(try made(state).permissions(of: guest) == Permissions(bots: .use))
-    }
-
-    /// What's allowed once goes to exactly the one that asked: what an object's own work asked
-    /// for isn't Bob's turn's, nor the other way round.
-    @Test func onceGoesToExactlyTheOneThatAsked() throws {
-        let id = AccessRequestID(UUID())
-        let clock = try Party(DynamicObject.actorID(for: ObjectIdentity(rawValue: "clock"), in: family))
-        let once = try run([asking(id, as: clock), .answer(id, .once, by: ann)], from: try annDecidesForBob())
-        let (turn, spentByTurn) = try made(once).opening(scopeOf: .person(bob))
-        #expect(!turn.allows(forecast))
-        #expect(spentByTurn.isEmpty)
-        let (own, spent) = try made(once).opening(scopeOf: clock)
-        #expect(own.allows(forecast))
-        #expect(spent == [.spent(id)])
-    }
-
-    @Test func onceIsInTheNextScopeThatOpensAndNoneAfter() throws {
-        let id = AccessRequestID(UUID())
-        let once = try run([asking(id), .answer(id, .once, by: ann)], from: try annDecidesForBob())
-        // Not what's shared with Bob: only the scope that opens next has it, which spends it.
-        #expect(try !made(once).scope(of: bob).allows(forecast))
-        let (scope, spent) = try made(once).opening(scopeOf: .person(bob))
-        #expect(scope.allows(forecast))
-        #expect(spent == [.spent(id)])
-        let after = SpaceDecider.evolve(once, spent)
-        #expect(try !made(after).opening(scopeOf: .person(bob)).0.allows(forecast))
-    }
-
-    @Test func refusedItCanBeAskedAgain() throws {
-        let id = AccessRequestID(UUID())
-        let refused = try run([asking(id), .answer(id, .no, by: ann)], from: try annDecidesForBob())
-        #expect(try !made(refused).scope(of: bob).allows(forecast))
-        let again = AccessRequestID(UUID())
-        #expect(
-            try decide(asking(again), refused)
-                == [.asked(AccessRequest(id: again, request: forecast, by: .person(bob), standing: .waiting))])
     }
 
     /// A space someone made: called what they named it, with them its first admin. A guest makes

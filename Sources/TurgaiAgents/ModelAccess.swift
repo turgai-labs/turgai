@@ -1,6 +1,5 @@
 import AnyLanguageModel
 import Hail
-import TurgaiDomain
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials
@@ -86,7 +85,7 @@ public enum ModelLocation: Sendable, Equatable {
     private static func chosen(typed: ContextWindow?, modelTakes: Int?, atMost: ContextWindow?)
         throws(ModelConfigurationError) -> ContextWindow
     {
-        let own = modelTakes.flatMap { try? ContextWindow(tokens: $0) }
+        let own = modelTakes.flatMap(ContextWindow.init(said:))
         if let typed {
             if let own, typed > own { throw .windowAboveModel(typed: typed.tokens, model: own.tokens) }
             return typed

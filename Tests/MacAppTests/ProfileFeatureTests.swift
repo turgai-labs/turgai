@@ -116,14 +116,33 @@ struct ProfileFeatureTests {
         await store.send(.rememberingToggled(true)) { $0.memory = .read(self.remembered) }
         await store.receive(\.rememberingFailed) {
             $0.memory = .read(MemorySummary(nodes: self.remembered.nodes, remembering: .off))
-            $0.rememberingProblem = "Couldn't change it. Try again."
+            $0.problem = "It wasn't changed: No"
         }
         #expect(asked.value == [.setRemembering(.off), .setRemembering(.on)])
     }
 
-    /// What's remembered that can't be read says so, and there's nothing to forget.
+    /// What's remembered that the server refuses to show says why, and there's nothing to forget.
     @Test
     func memoryThatCantBeReadSaysSo() async {
+        let refusal = ChatError(code: "not_allowed", message: "Not yours to read.")
+        let store = TestStore(initialState: ProfileFeature.State()) {
+            ProfileFeature()
+        } withDependencies: {
+            $0.chat.ask = { _ in .failed(refusal) }
+            $0.chat.events = { .never }
+        }
+
+        await store.send(.shown)
+        await store.receive(\.memoryFailed) { $0.memory = .failed(.refused(refusal)) }
+        #expect(store.state.memoryShown == .note("Not yours to read."))
+        #expect(!store.state.canForget)
+        await store.send(.hidden)
+    }
+
+    /// What's remembered isn't failed by a connection that dropped: it's still being read, and
+    /// joined again as the connection is back.
+    @Test
+    func aDroppedConnectionLeavesMemoryReading() async {
         let store = TestStore(initialState: ProfileFeature.State()) {
             ProfileFeature()
         } withDependencies: {
@@ -132,9 +151,8 @@ struct ProfileFeatureTests {
         }
 
         await store.send(.shown)
-        await store.receive(\.memoryFailed) { $0.memory = .failed("Couldn't read what's remembered.") }
-        #expect(store.state.memoryShown == .note("Couldn't read what's remembered."))
-        #expect(!store.state.canForget)
+        await store.receive(\.memoryFailed)
+        #expect(store.state.memory == .reading)
         await store.send(.hidden)
     }
 }

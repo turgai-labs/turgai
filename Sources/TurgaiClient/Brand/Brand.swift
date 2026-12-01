@@ -190,14 +190,20 @@ package struct WorkingField: View {
     }
 }
 
-extension View {
-    /// A form laid out in columns, labels beside their fields, where there's room for it: on a
-    /// phone, grouped.
-    package func columnsFormStyle() -> some View {
+/// A sheet's fields: on a Mac, a form of their own, labels beside their fields; on a phone, rows of
+/// the form the sheet is, which a form inside it would draw as nothing.
+package struct SheetFields<Fields: View>: View {
+    @ViewBuilder let fields: Fields
+
+    package init(@ViewBuilder fields: () -> Fields) {
+        self.fields = fields()
+    }
+
+    package var body: some View {
         #if os(macOS)
-            formStyle(.columns)
+            Form { fields }.formStyle(.columns)
         #else
-            formStyle(.grouped)
+            fields
         #endif
     }
 }

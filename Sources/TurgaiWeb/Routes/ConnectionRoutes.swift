@@ -2,9 +2,8 @@ import Elementary
 import Hummingbird
 import HummingbirdElementary
 import HummingbirdWebSocket
-import TurgaiApplication
 import TurgaiCalls
-import TurgaiDomain
+import TurgaiPeople
 import TurgaiSpaces
 import TurgaiTelegram
 
@@ -54,7 +53,7 @@ extension TurgaiMainWebApp {
         }
 
         connections.get { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
                 return TurgaiWebSupport.redirect(to: "/login")
             }
             guard let (space, listing) = try await reached(context, by: user) else {
@@ -78,7 +77,7 @@ extension TurgaiMainWebApp {
         }
 
         connections.get("new") { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
                 return TurgaiWebSupport.redirect(to: "/login")
             }
             guard let (_, listing) = try await reached(context, by: user) else {
@@ -91,7 +90,7 @@ extension TurgaiMainWebApp {
 
         // A new connection, off until it has a token and is turned on.
         connections.post("create") { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
                 return TurgaiWebSupport.redirect(to: "/login")
             }
             guard let (space, listing) = try await reached(context, by: user) else {
@@ -113,7 +112,7 @@ extension TurgaiMainWebApp {
         }
 
         connections.get(":id") { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
                 return TurgaiWebSupport.redirect(to: "/login")
             }
             guard let (space, listing) = try await reached(context, by: user) else {
@@ -132,7 +131,7 @@ extension TurgaiMainWebApp {
         // The connection as the form says from now on: a new token checked with Telegram before
         // anything's saved.
         connections.post(":id/update") { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
                 return TurgaiWebSupport.redirect(to: "/login")
             }
             guard let (space, listing) = try await reached(context, by: user) else {
@@ -165,9 +164,13 @@ extension TurgaiMainWebApp {
                 } catch {
                     if newToken != nil {
                         if let previousToken {
-                            try? await channelSecrets.setToken(for: id, token: previousToken)
+                            await TurgaiWebSupport.cleaningUp("a connection's token", logging: system.log) {
+                                try await channelSecrets.setToken(for: id, token: previousToken)
+                            }
                         } else {
-                            try? await channelSecrets.remove(for: id)
+                            await TurgaiWebSupport.cleaningUp("a connection's token", logging: system.log) {
+                                try await channelSecrets.remove(for: id)
+                            }
                         }
                     }
                     throw error
@@ -187,7 +190,7 @@ extension TurgaiMainWebApp {
 
         // The connection removed from its space, which stops it, and its token let go.
         connections.post(":id/delete") { request, context in
-            guard let user = await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
+            guard let user = try await TurgaiWebSupport.authenticatedUser(from: request, auth: auth) else {
                 return TurgaiWebSupport.redirect(to: "/login")
             }
             guard let (space, listing) = try await reached(context, by: user) else {
@@ -195,7 +198,9 @@ extension TurgaiMainWebApp {
             }
             if let connection = try await named(in: context, of: space) {
                 try await space.removeConnection(connection.id, by: .account(user.id))
-                try? await channelSecrets.remove(for: connection.id.rawValue)
+                await TurgaiWebSupport.cleaningUp("a connection's token", logging: system.log) {
+                    try await channelSecrets.remove(for: connection.id.rawValue)
+                }
             }
             return TurgaiWebSupport.redirect(to: path(of: listing))
         }

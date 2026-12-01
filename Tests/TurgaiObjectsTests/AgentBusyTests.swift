@@ -4,9 +4,10 @@ import Foundation
 import Hail
 import Synchronization
 import Testing
-import TurgaiHail
+import TurgaiAgents
+import TurgaiConversations
 
-@testable import TurgaiApplication
+@testable import TurgaiPeople
 @testable import TurgaiSpaces
 
 /// An agent does one thing at a time, and says so: asked again from within its own turn, which

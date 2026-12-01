@@ -1,5 +1,5 @@
 import Crypto
-import TurgaiDomain
+import TurgaiEssentials
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials

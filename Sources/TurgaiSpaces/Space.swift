@@ -2,10 +2,12 @@ import AttributedCalls
 import Distributed
 import DistributedCluster
 import EventSourcing
+import RunningActors
+import TurgaiAgents
 import TurgaiCalls
 import TurgaiConversations
-import TurgaiDomain
 import TurgaiObjects
+import TurgaiPeople
 import VirtualActors
 
 #if canImport(FoundationEssentials)
@@ -18,60 +20,70 @@ import VirtualActors
 /// command is decided from it. It settles each chain's scope as the chain starts.
 @EventSourced
 @VirtualActor
-public distributed actor Space: ConversationOwner {
+public distributed actor Space {
     public typealias Event = SpaceEvent
     public typealias ActorSystem = ClusterSystem
     public typealias State = SpaceState
     public typealias Dependency = SpaceID
 
     public var state: SpaceState
-    /// One change of its state at a time: each decides from the state the one before left.
-    private let changes = AsyncSemaphore(value: 1)
+    /// Who of its people follow what of it now, as swift-chat's room keeps who's online: kept
+    /// nowhere else.
+    var online: [SpaceTopic: Set<UserID>] = [:]
+    /// The last change going out to those following it, each next one told after it.
+    var telling: Task<Void, Never>?
+    /// The cluster's membership, followed while it runs: a node gone takes its objects there with it.
+    private var watchingNodes: Task<Void, Never>?
 
     public let snapshotting: Snapshotting<SpaceEvent, SpaceState> = .every(
         numberOfEvents: 50,
         retention: .keepLast(2)
     )
 
-    /// Every space's events, which the space directory is kept from.
-    public let tagging: Tagging<SpaceEvent> = .always(.space)
-
     public init(actorSystem: ClusterSystem, dependency id: SpaceID) async throws {
         self.actorSystem = actorSystem
         self.state = SpaceDecider.initial(id)
         try await actorSystem.journal.register(actor: self, with: Self.persistenceID(for: id))
-        // Its connections' runs are told how to run now, whatever they were last told: one that
-        // missed a change, or comes back after a restart, runs as the space has it. It's the
-        // space's own doing, whoever's call started it.
-        try? await Call.asWork(of: .space(id)) { try await tellRuns() }
+        // Which nodes are up, as the cluster says, from what it is now on: its objects on a node
+        // that's gone are unavailable until they start again.
+        let events = actorSystem.cluster.events
+        // The node it runs on is alive, whether or not the cluster has it as a member yet.
+        let own = actorSystem.cluster.node
+        watchingNodes = Task { [weak self] in
+            for await event in events {
+                let news: NodesNews
+                switch event {
+                case .snapshot(let membership):
+                    news = .alive(Set(membership.members(atMost: .leaving).map(\.node)).union([own]))
+                case .membershipChange(let change) where change.status.isAtLeast(.down): news = .gone(change.node)
+                default: continue
+                }
+                await self?.whenLocal { await $0.nodesChanged(news) }
+            }
+        }
     }
 
-    /// Its tasks as they change, as `person`, who's in it, follows them: which of them they see,
-    /// what they may do in it says.
-    public distributed func tasks(for person: UserID) async throws -> SpaceTasks {
-        _ = try made().scope(of: person)
-        return try await SpaceTasks.identified(by: state.id, on: actorSystem)
+    deinit {
+        watchingNodes?.cancel()
     }
 
     public static func actorID(for id: SpaceID) -> VirtualActorID {
-        .space(id)
+        id.address.id
     }
 
     public static func persistenceID(for id: SpaceID) -> String {
         "turgai-space-\(id.rawValue.uuidString)"
     }
 
-    /// The space whose journal is `persistenceID`: the inverse of `persistenceID(for:)`.
-    public static func space(persistedAs persistenceID: PersistenceID) throws(SpaceDirectoryError) -> SpaceID {
-        guard persistenceID.hasPrefix("turgai-space-"),
-            let id = UUID(uuidString: String(persistenceID.dropFirst("turgai-space-".count)))
-        else { throw .notASpace(persistenceID) }
-        return SpaceID(rawValue: id)
-    }
-
     /// The space `id`, wherever and whenever it runs.
     public static func identified(by id: SpaceID, on actorSystem: ClusterSystem) async throws -> Space {
         try await actorSystem.virtualActors.getActor(identifiedBy: actorID(for: id), dependency: id)
+    }
+
+    /// The space whose own actor `address` is, as what it owns reaches it: refused for an address
+    /// that names no space.
+    public static func identified(by address: SpaceAddress, on actorSystem: ClusterSystem) async throws -> Space {
+        try await identified(by: try SpaceID(address), on: actorSystem)
     }
 
     // MARK: Commands
@@ -101,12 +113,12 @@ public distributed actor Space: ConversationOwner {
 
     /// The bot `id` removed, as `person`, who may configure them, asks: it's in none of its
     /// conversations any more.
-    public distributed func removeBot(_ id: BotID, by person: UserID) async throws {
+    public distributed func removeBot(_ id: TurgaiAgents.BotID, by person: UserID) async throws {
         try await run(.removeBot(id, by: person))
     }
 
     /// The bot `id` its main from now on, as `person`, who may configure them, chooses it.
-    public distributed func chooseMain(_ id: BotID, by person: UserID) async throws {
+    public distributed func chooseMain(_ id: TurgaiAgents.BotID, by person: UserID) async throws {
         try await run(.chooseMain(id, by: person))
     }
 
@@ -192,33 +204,33 @@ public distributed actor Space: ConversationOwner {
     }
 
     /// Exactly `request`, made through `chain`, decided now, as whoever decides for the space has
-    /// it: granted by what its person may do, by what's shared with them, or by an allowance for
-    /// exactly that asker, which it spends; refused otherwise, asking whoever decides, and the
-    /// request it opens, when it opens one. Decided once no other change is being made.
+    /// it: granted by what its person may do, or by what's shared with them; else its requests
+    /// decide: agreed to, allowed once and spent, or refused, with the request that waits for
+    /// whoever decides, asked now or before.
     public distributed func decide(_ request: ExactRequest, for chain: CallChain) async throws -> RequestDecision {
-        let decision: RequestDecision = try await changing {
-            let space = try made()
-            switch try space.deciding(request, for: chain.scope.asker) {
-            case .allowed:
-                return .granted
-            case .allowedOnce(let id):
-                try await emit(event: .spent(id))
-                return .granted
-            case .notAllowed:
-                let asking = SpaceCommand.ask(request, by: chain.scope.asker, id: AccessRequestID(UUID()))
-                let events = try SpaceDecider.decide(asking, state)
-                for event in events { try await emit(event: event) }
-                let asked = events.lazy.compactMap { if case .asked(let asked) = $0 { asked } else { nil } }.first
-                return .refused(asked)
+        // What was allowed once for the work the call is in, as it waited on it, the call has.
+        if chain.scope.allowedOnce.contains(request) { return .granted }
+        if try made().allows(request, for: chain.scope.asker) { return .granted }
+        let decided = try await requests().decide(request, by: chain.scope.asker, in: chain.place)
+        guard let asked = decided.asked else { return decided.decision }
+        // Its admins are asked, wherever they are, when it's asked now.
+        try await changed(.requests)
+        // What one of its own actors asks, working by itself, no turn shows: the chat it works in
+        // does too, where whoever decides in it answers it.
+        if chain.scope.person == nil, let place = chain.place {
+            do {
+                try await conversation(try ConversationID(place)).asks(asked)
+            } catch {
+                actorSystem.log.warning(
+                    "Request not shown in its chat", metadata: ["chat": "\(place)", "error": "\(error)"])
             }
         }
-        // What one of its own actors asks, working by itself, no turn shows: the chat it works in
-        // does, where whoever decides answers it. With no chat, it waits among what the space asks,
-        // which every chat's links show as they open.
-        if case .refused(let asked?) = decision, chain.scope.person == nil, let place = chain.place {
-            try? await conversation(place).asks(asked)
-        }
-        return decision
+        return decided.decision
+    }
+
+    /// What's asked of it: its requests, an actor of its own.
+    func requests() async throws -> SpaceRequests {
+        try await SpaceRequests.of(state.id, on: actorSystem)
     }
 
     /// Whether work with `chain`, calling through `caller`, may go as far as `level` with something
@@ -233,42 +245,64 @@ public distributed actor Space: ConversationOwner {
     }
 
     /// Whoever this call is on behalf of needing exactly `request`, which their scope didn't allow:
-    /// it waits for whoever decides for it. The request it opens, when it opens one.
+    /// it waits for whoever decides for it. The request that waits, asked now or before; none when
+    /// it's allowed after all.
     public distributed func needed(_ request: ExactRequest) async throws -> AccessRequest? {
         guard let chain = CallChain.current else { throw CallOnBehalfOfNoOne(actor: .actor(id)) }
-        let events = try await run(.ask(request, by: chain.scope.asker, id: AccessRequestID(UUID())))
-        // Asked already, as deciding it refused it: the request that's open is the one waited for.
-        return events.lazy.compactMap { if case .asked(let asked) = $0 { asked } else { nil } }.first
-            ?? state.space?.request(for: request, by: chain.scope.asker).flatMap {
-                $0.standing == .waiting ? $0 : nil
-            }
+        let decided = try await requests().decide(request, by: chain.scope.asker, in: chain.place)
+        if decided.asked != nil { try await changed(.requests) }
+        guard case .refused(let open) = decided.decision else { return nil }
+        return open
     }
 
-    /// `person`'s answer to the request `id`, as the link they answered through, in its
-    /// conversation `conversation`, says: only an answer by whoever may decide for what it asks
-    /// counts. The conversation's links show it, and the turn that waited for it continues; an object
-    /// that asked is told.
-    public distributed func answer(
-        _ id: AccessRequestID, _ answer: AccessAnswer, by person: UserID, in conversation: ConversationID
-    ) async throws {
-        guard let open = state.space?.requests[id], !(try await run(.answer(id, answer, by: person))).isEmpty
+    /// `person`'s answer to the request `id`: only an answer by whoever may decide for what it asks
+    /// counts. Those following what it asks are told; the conversation it was asked in shows it,
+    /// and the turn that waited for it continues; an object that asked is told.
+    public distributed func answer(_ id: AccessRequestID, _ answer: AccessAnswer, by person: UserID) async throws {
+        // An answer by someone who isn't in it, or who may not decide for what it asks, doesn't count.
+        let space = try made()
+        let requests = try await requests()
+        guard let open = try await requests.open(id), open.standing == .waiting, space.mayAnswer(open.request, person),
+            try await requests.answer(id, answer, sharing: space.sharing(for: open, answer))
         else { return }
-        try await self.conversation(conversation).answered(open, answer, by: person, from: self)
-        // An object that asked is told it's allowed, and does what it couldn't.
-        if answer != .no { await DynamicObject.allowed(open.by, on: actorSystem) }
+        try await changed(.requests)
+        if let place = open.place {
+            try await conversation(try ConversationID(place)).answered(open, answer, by: Person(person))
+        }
+    }
+
+    /// What it shares because a request was answered, as its requests say.
+    public distributed func share(_ sharing: Sharing) async throws {
+        try await run(.share(sharing))
+    }
+
+    /// What it agrees to without asking whoever decides, as `person`, one of its people, may read it.
+    public distributed func requestPolicy(for person: UserID) async throws -> RequestPolicy {
+        guard try made().permissions(of: person) != nil else { throw SpaceRefusal.notInIt }
+        return try await requests().policy()
+    }
+
+    /// What it agrees to without asking whoever decides, as `person`, who may configure it, says:
+    /// what waits for an answer it now agrees to goes on.
+    public distributed func setRequestPolicy(_ policy: RequestPolicy, by person: UserID) async throws {
+        guard let permissions = try made().permissions(of: person) else { throw SpaceRefusal.notInIt }
+        guard permissions.configureSpace else { throw SpaceRefusal.notAllowed }
+        guard try await requests().setPolicy(policy) else { return }
+        try await changed(.requests)
     }
 
     /// The scope of work that starts here for `asker`, one of its people or one of its own actors,
-    /// as it starts: what's allowed them once is in it, and spent. With nothing to spend, it
-    /// changes nothing, and is read as the space is, without waiting on a change being made.
+    /// as it starts: what's allowed them once is in it, and spent.
     public distributed func opening(scopeOf asker: Party) async throws -> CallScope {
-        let (scope, spent) = try made().opening(scopeOf: asker)
-        guard !spent.isEmpty else { return scope }
-        return try await changing {
-            let (scope, spent) = try made().opening(scopeOf: asker)
-            for event in spent { try await emit(event: event) }
-            return scope
-        }
+        let scope = try made().scope(of: asker)
+        let once = try await requests().spendOnce(for: asker)
+        return once.isEmpty ? scope : scope.allowingOnce(once)
+    }
+
+    /// The scope of work that starts here for `person`, one of its conversations' people: theirs,
+    /// as above.
+    public distributed func opening(scopeFor person: Person) async throws -> CallScope {
+        try await opening(scopeOf: .person(try UserID(person).actor))
     }
 
     // MARK: Queries
@@ -303,7 +337,7 @@ public distributed actor Space: ConversationOwner {
     }
 
     /// Its bot `id`, as it is now: none once it's removed, or when it never was one of its bots.
-    public distributed func bot(_ id: BotID) -> Bot? {
+    public distributed func bot(_ id: TurgaiAgents.BotID) -> Bot? {
         state.space?.bots[id]
     }
 
@@ -328,38 +362,66 @@ public distributed actor Space: ConversationOwner {
     }
 
     /// What waits for an answer.
-    public distributed func waiting() -> [AccessRequest] {
-        (state.space?.requests.values.filter { $0.standing == .waiting } ?? []).sorted {
-            $0.id.rawValue.uuidString < $1.id.rawValue.uuidString
-        }
+    public distributed func waiting() async throws -> [AccessRequest] {
+        try await requests().waiting()
+    }
+
+    /// What waits for an answer `person` may give, oldest first: what its admins are asked.
+    public distributed func waiting(answerableBy person: UserID) async throws -> [AccessRequest] {
+        let space = try made()
+        return try await requests().waiting().filter { space.mayAnswer($0.request, person) }
     }
 
     // MARK: Running
 
-    /// What `command` makes happen, decided from its state and emitted, once no other change is
-    /// being made.
+    /// What `command` makes happen, decided from its state once every earlier decision is applied,
+    /// and emitted.
     @discardableResult
     func run(_ command: SpaceCommand) async throws -> [SpaceEvent] {
-        let events = try await changing {
+        let events = try await emit { state in
             let events = try SpaceDecider.decide(command, state)
-            for event in events { try await emit(event: event) }
-            return events
+            return (events, events)
         }
+        await tellPeople(about: events)
         return events
+    }
+
+    /// Its people told what `events` change of the spaces they're in: one joined or left it, or
+    /// it's listed differently to all of them.
+    private func tellPeople(about events: [SpaceEvent]) async {
+        let address = state.id.address
+        for event in events {
+            let told: [(TurgaiPeople.UserID, isIn: Bool?)]
+            switch event {
+            case .made(_, let admins, _, _):
+                told = admins.elements.map { ($0, true) }
+            case .joined(let person, _):
+                told = [(person, true)]
+            case .left(let person):
+                told = [(person, false)]
+            case .named, .archived, .unarchived, .placed, .adminMade, .adminSteppedDown, .permissionsSet, .groupRemoved:
+                let people = state.space.map { Set($0.admins.elements).union($0.members.keys) } ?? []
+                told = people.map { ($0, nil) }
+            case .connectionAdded, .connectionChanged, .connectionRemoved, .groupMade, .botAdded, .botChanged,
+                .botRemoved, .mainChosen, .shared, .invited, .inviteUsed, .inviteTakenBack, .objectJoined, .objectLeft:
+                told = []
+            }
+            for (person, isIn) in told {
+                do {
+                    let user = try await User.identified(by: person, on: actorSystem)
+                    if let isIn { try await user.inSpace(address, isIn) } else { try await user.relisted(address) }
+                } catch {
+                    actorSystem.log.error(
+                        "A person wasn't told of their space",
+                        metadata: ["space": "\(address)", "person": "\(person)", "error": "\(error)"])
+                }
+            }
+        }
     }
 
     /// It, once it's made: refused before.
     func made() throws(SpaceRefusal) -> SpaceState.Space {
-        guard let space = state.space else { throw .notMadeYet }
-        return space
-    }
-
-    /// Makes `change` to its state once no other change is being made: it reads the state, decides
-    /// and emits, calling nothing that could call back.
-    func changing<Result>(_ change: () async throws -> Result) async rethrows -> Result {
-        await changes.wait()
-        defer { changes.signal() }
-        return try await change()
+        try state.made()
     }
 
     public func handleEvent(_ event: SpaceEvent) {
@@ -370,6 +432,7 @@ public distributed actor Space: ConversationOwner {
 /// How the space decided exactly a request.
 public enum RequestDecision: Codable, Hashable, Sendable {
     case granted
-    /// Refused, with the request it opened for whoever decides, when it opened one.
+    /// Refused, with the request that waits for whoever decides: asked now, or before and not
+    /// answered yet. None when none waits.
     case refused(AccessRequest?)
 }

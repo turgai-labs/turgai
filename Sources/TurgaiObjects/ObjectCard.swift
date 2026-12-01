@@ -106,6 +106,7 @@ extension Failure {
         case .message(let delivery): "`\(delivery.written)`: \(problem)"
         case .event(let delivery, let from): "`\(delivery.written)`, an event from \(from): \(problem)"
         case .task: "a task it started: \(problem)"
+        case .pressed(let button, _): "pressing `\(button)`: \(problem)"
         }
     }
 }

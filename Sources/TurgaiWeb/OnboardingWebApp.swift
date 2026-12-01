@@ -3,10 +3,11 @@ import HummingbirdWebSocket
 import Logging
 import ServiceLifecycle
 import Synchronization
+import TurgaiAccounts
 import TurgaiAgents
-import TurgaiApplication
 import TurgaiModels
 import TurgaiPeople
+import TurgaiSpaces
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials

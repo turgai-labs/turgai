@@ -12,18 +12,22 @@ struct ObjectsView: View {
     var body: some View {
         Group {
             switch store.listing {
-            case .waiting:
+            case .loading:
                 Placeholder(title: "Waiting for Turgai", message: "Objects show up once the server has started.")
-            case .live(let rows) where rows.isEmpty:
+            case .failed(let failure):
+                ScreenFailureView(failure, what: "Objects can't be listed")
+            case .loaded(let rows) where rows.isEmpty:
                 Placeholder(title: "No objects yet", message: "Objects appear here as they join the cluster.")
-            case .live(let rows):
+            case .loaded(let rows):
                 List(rows) { row in
                     ObjectRowView(row: row)
+                        .opacity(row.available ? 1 : 0.45)
+                        .disabled(!row.available)
                         .contextMenu {
                             if let card = store.state.card(of: row) {
                                 Button("Show Card…") { openWindow(id: WindowID.card, value: card) }
                             }
-                            if let made = row.made { SharingMenu(made: made, store: store) }
+                            if let made = row.made { SharingMenu { store.send(.share(made, $0)) } }
                         }
                 }
                 .animation(.smooth, value: rows)
@@ -59,13 +63,12 @@ private struct Placeholder: View {
 /// Who else may use an object made here: everyone, to use it or to change it too, or no one
 /// it isn't shared with otherwise.
 private struct SharingMenu: View {
-    let made: MadeObjectID
-    let store: StoreOf<ObjectsFeature>
+    let share: (ObjectSharing) -> Void
 
     var body: some View {
-        Button("Let everyone use it") { store.send(.share(made, .read)) }
-        Button("Let everyone use and change it") { store.send(.share(made, .write)) }
-        Button("Stop sharing it with everyone") { store.send(.share(made, .none)) }
+        Button("Let everyone use it") { share(.read) }
+        Button("Let everyone use and change it") { share(.write) }
+        Button("Stop sharing it with everyone") { share(.none) }
     }
 }
 

@@ -15,9 +15,19 @@
                 case .card(let card):
                     ColorField()
                     ScrollView {
-                        CardView(card: card, store: store.scope(\.app, action: \.app))
-                            .padding(20)
-                            .frame(maxWidth: .infinity, minHeight: 600)
+                        let app = Bindable(store.scope(state: \.app, action: \.app))
+                        CardView(
+                            address: app.address, login: app.login,
+                            presentation: .init(card: card, addressNotice: store.app.addressNotice),
+                            actions: .init(
+                                connect: { store.send(.app(.addressSubmitted)) },
+                                openSetup: { store.send(.app(.openSetupTapped)) },
+                                changeServer: { store.send(.app(.changeServerTapped)) },
+                                submit: { store.send(.app(.submitTapped)) },
+                                switchMode: { store.send(.app(.modeChanged($0))) })
+                        )
+                        .padding(20)
+                        .frame(maxWidth: .infinity, minHeight: 600)
                     }
                     .scrollBounceBehavior(.basedOnSize)
                     .transition(.opacity)

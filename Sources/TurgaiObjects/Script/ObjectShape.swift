@@ -209,6 +209,9 @@ public struct ObjectShape: Sendable, Equatable {
     public private(set) var events: [Event]
     /// The fields whose object it follows the events of: its `@Subscribed` properties.
     public let subscriptions: [String]
+    /// The functions the runtime calls with what comes to it, an event it follows or a schedule
+    /// that's due, whatever else may call them: each named `on` and a capital.
+    public let handlers: Set<String>
     /// Whether it declares `_check()`, which says which of its checks its data breaks, if any.
     public let checks: Bool
 
@@ -408,6 +411,7 @@ public struct ObjectShape: Sendable, Equatable {
         var messages: [Message] = []
         var events: [Event] = []
         var subscriptions: [String] = []
+        var handlers: Set<String> = []
         var checks = false
         for member in actor.members.members {
             if let function = member.decl.as(FunctionDeclSyntax.self), function.name.text == "_check" { checks = true }
@@ -417,6 +421,9 @@ public struct ObjectShape: Sendable, Equatable {
             if modifiers?.contains(where: { [.keyword(.static), .keyword(.class)].contains($0.name.tokenKind) }) == true
             {
                 continue
+            }
+            if let function = member.decl.as(FunctionDeclSyntax.self), RuntimeMacros.handles(function.name.text) {
+                handlers.insert(function.name.text)
             }
             if let structure = member.decl.as(StructDeclSyntax.self),
                 Self.carries(structure.attributes, RuntimeMacros.event)
@@ -481,6 +488,7 @@ public struct ObjectShape: Sendable, Equatable {
         self.messages = messages
         self.events = events
         self.subscriptions = subscriptions
+        self.handlers = handlers
         self.checks = checks
     }
 }

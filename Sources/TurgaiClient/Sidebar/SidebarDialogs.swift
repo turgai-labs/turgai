@@ -76,69 +76,110 @@ private struct AddSpaceSheet: View {
     package let cancel: () -> Void
 
     package var body: some View {
-        SheetFrame(store.title, width: 420, close: cancel) {
-            if let bot = store.scope(\.bot, action: \.bot) {
-                BotFields(store: bot)
-            } else {
-                NamingStep(store: store)
+        let step = AddSpaceStep.Presentation(naming: store.bot == nil, canNext: store.canNext, canMake: store.canMake)
+        let actions = AddSpaceStep.Actions(
+            next: { store.send(.nextTapped) }, back: { store.send(.backTapped) }, make: { store.send(.makeTapped) })
+        #if os(iOS)
+            // The name, then the bot pushed over it: back comes back to the name.
+            SheetFrame(
+                "New space", width: 420, close: cancel,
+                content: {
+                    naming(next: actions.next)
+                    if store.bot == nil, let problem = store.problem {
+                        Text(problem).font(.callout).foregroundStyle(Color.turgaiAccent)
+                    }
+                },
+                buttons: { EmptyView() },
+                actions: { Button("Next", action: actions.next).disabled(!step.canNext) },
+                step: SheetStep(
+                    "Its bot", isShown: Binding(get: { store.bot != nil }, set: { if !$0 { actions.back() } })
+                ) {
+                    Form {
+                        if let bot = store.scope(\.bot, action: \.bot) { BotFields(store: bot) }
+                        if let problem = store.problem {
+                            Text(problem).font(.callout).foregroundStyle(Color.turgaiAccent)
+                        }
+                        Section { Button("Make Space", action: actions.make).disabled(!step.canMake) }
+                    }
+                })
+        #else
+            SheetFrame(store.title, width: 420, close: cancel) {
+                if let bot = store.scope(\.bot, action: \.bot) {
+                    BotFields(store: bot)
+                } else {
+                    naming(next: actions.next)
+                }
+                if let problem = store.problem {
+                    Text(problem).font(.callout).foregroundStyle(Color.turgaiAccent)
+                }
+            } buttons: {
+                AddSpaceStep.Buttons(presentation: step, actions: actions, cancel: cancel)
+            } actions: {
+                EmptyView()
             }
-            if let problem = store.problem {
-                Text(problem).font(.callout).foregroundStyle(Color.turgaiAccent)
-            }
-        } buttons: {
-            AddSpaceButtons(store: store, cancel: cancel)
-        } actions: {
-            AddSpaceActions(store: store)
-        }
+        #endif
+    }
+
+    private func naming(next: @escaping () -> Void) -> NamingStep {
+        NamingStep(
+            name: $store.name, link: $store.link, canJoin: store.canJoin, next: next,
+            join: { store.send(.joinTapped) })
     }
 }
 
 /// A new space's name, or an invite's link to join one.
 private struct NamingStep: View {
-    @Bindable package var store: StoreOf<SidebarFeature.AddingSpace>
+    @Binding var name: String
+    @Binding var link: String
+    let canJoin: Bool
+    let next: () -> Void
+    let join: () -> Void
 
-    package var body: some View {
-        TextField("Name", text: $store.name).onSubmit { store.send(.nextTapped) }
+    var body: some View {
+        TextField("Name", text: $name).onSubmit(next)
         Divider()
         Text("Join a space").font(.headline)
         HStack {
-            TextField("turgai://join/…", text: $store.link).typedVerbatim().onSubmit { store.send(.joinTapped) }
-            Button("Join") { store.send(.joinTapped) }.disabled(!store.canJoin)
+            TextField("turgai://join/…", text: $link).typedVerbatim().onSubmit(join)
+            Button("Join", action: join).disabled(!canJoin)
         }
     }
 }
 
-/// What the dialog's step can do: cancel, go on to the bot, back to the name, or make the space.
-private struct AddSpaceButtons: View {
-    package let store: StoreOf<SidebarFeature.AddingSpace>
-    package let cancel: () -> Void
+/// What adding a space's step can do: go on to the bot, back to the name, or make the space.
+private enum AddSpaceStep {
+    struct Presentation: Equatable {
+        /// Its name is being written: the bot comes next.
+        let naming: Bool
+        let canNext: Bool
+        let canMake: Bool
+    }
 
-    package var body: some View {
-        HStack {
-            Spacer()
-            Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
-            if store.bot == nil {
-                Button("Next") { store.send(.nextTapped) }.keyboardShortcut(.defaultAction).disabled(!store.canNext)
-            } else {
-                Button("Back") { store.send(.backTapped) }
-                Button("Make Space") { store.send(.makeTapped) }
-                    .keyboardShortcut(.defaultAction).disabled(!store.canMake)
+    struct Actions {
+        let next: () -> Void
+        let back: () -> Void
+        let make: () -> Void
+    }
+
+    /// Its buttons under it, on a Mac, with cancel.
+    struct Buttons: View {
+        let presentation: Presentation
+        let actions: Actions
+        let cancel: () -> Void
+
+        var body: some View {
+            HStack {
+                Spacer()
+                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
+                if presentation.naming {
+                    Button("Next", action: actions.next).keyboardShortcut(.defaultAction)
+                        .disabled(!presentation.canNext)
+                } else {
+                    Button("Back", action: actions.back)
+                    Button("Make Space", action: actions.make)
+                        .keyboardShortcut(.defaultAction).disabled(!presentation.canMake)
+                }
             }
-        }
-    }
-}
-
-/// What the dialog's step does besides closing, in a phone's navigation bar: go on to the bot, or
-/// back to the name and make the space.
-private struct AddSpaceActions: View {
-    package let store: StoreOf<SidebarFeature.AddingSpace>
-
-    package var body: some View {
-        if store.bot == nil {
-            Button("Next") { store.send(.nextTapped) }.disabled(!store.canNext)
-        } else {
-            Button("Back") { store.send(.backTapped) }
-            Button("Make Space") { store.send(.makeTapped) }.disabled(!store.canMake)
         }
     }
 }
@@ -176,7 +217,6 @@ private struct InviteSheet: View {
         } actions: {
             Button("Copy Link") { store.send(.copyTapped) }.disabled(!store.canCopy)
         }
-        .task { store.send(.appeared) }
     }
 }
 

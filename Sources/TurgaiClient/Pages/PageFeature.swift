@@ -15,15 +15,18 @@ package struct PageFeature {
 
     @ObservableState
     package struct State: Equatable {
+        /// What it is now, as it says: what it shows, or why it can't show anything now.
         package enum Content: Equatable {
-            case loading
             case shown(PageShown)
-            /// It can't be shown now, and why.
-            case failed(String)
+            case notShown(String)
         }
 
         package let address: PageAddress
-        package var content = Content.loading
+        package var content: Screen<Content> = .loading
+        /// Its object was removed: wherever it's open, it closes.
+        package var isRemoved = false
+        /// Why the last press wasn't taken, when it wasn't.
+        package var pressRefused: String?
 
         package init(address: PageAddress) {
             self.address = address
@@ -35,9 +38,16 @@ package struct PageFeature {
         /// what follows it is cancelled.
         case follow
         case shown(PageShown)
-        case failed(String)
+        /// It can't show anything now, as it says, and why.
+        case notShown(String)
+        /// It can't be followed, and why.
+        case failed(ScreenFailure)
+        /// Its object was removed: it's followed no more, and closes.
+        case removed
         /// A button at this path was pressed.
         case pressed(PiecePath)
+        /// The press wasn't taken, and why.
+        case pressFailed(Failure)
     }
 
     @Dependency(\.chat) package var chat
@@ -50,41 +60,75 @@ package struct PageFeature {
             case .follow:
                 let address = state.address
                 return .run { send in
-                    await chat.following(.page(space: address.space, page: address.page)) { heard in
-                        for await event in heard {
-                            switch event.payload {
-                            case .page(address.space, address.page, let shown):
-                                log.info(
-                                    "Shown \(address.page.rawValue, privacy: .public), version \(shown.version, privacy: .public)"
-                                )
-                                await send(.shown(shown))
-                            case .pageFailed(address.space, address.page, let reason):
-                                log.info(
-                                    "Failed \(address.page.rawValue, privacy: .public): \(reason, privacy: .public)")
-                                await send(.failed(reason))
-                            default: break
-                            }
-                        }
+                    do throws(ScreenFailure) {
+                        try await following(address, send)
+                    } catch {
+                        await send(.failed(error))
                     }
                 }
                 .cancellable(id: CancelID.following, cancelInFlight: true)
 
             case .shown(let shown):
-                state.content = .shown(shown)
+                state.content = .loaded(.shown(shown))
                 return .none
 
-            case .failed(let reason):
-                state.content = .failed(reason)
+            case .notShown(let reason):
+                state.content = .loaded(.notShown(reason))
                 return .none
+
+            case .failed(let failure):
+                state.content = .failed(failure)
+                return .none
+
+            case .removed:
+                state.isRemoved = true
+                return .cancel(id: CancelID.following)
 
             case .pressed(let path):
-                guard case .shown(let shown) = state.content else { return .none }
+                guard case .loaded(.shown(let shown)) = state.content else { return .none }
                 let address = state.address
+                state.pressRefused = nil
                 // Taken or not, what it shows then is told: a press on a layout since replaced
                 // finds the one that replaced it.
-                return .run { _ in
-                    try? await chat.perform(
-                        .pressPage(space: address.space, page: address.page, path: path, version: shown.version))
+                return .run { send in
+                    do {
+                        try await chat.perform(
+                            .pressPage(space: address.space, page: address.page, path: path, version: shown.version))
+                    } catch {
+                        await send(.pressFailed(Failure(error)))
+                    }
+                }
+
+            case .pressFailed(.screen(let failure)):
+                state.pressRefused = failure.words
+                return .none
+
+            case .pressFailed(.disconnected):
+                state.pressRefused = "It wasn't pressed: the connection dropped. Press again once it's back."
+                return .none
+            }
+        }
+    }
+
+    /// The page at `address` followed: what it shows now and each time it changes, or why it can't
+    /// show anything now.
+    private func following(_ address: PageAddress, _ send: Send<Action>) async throws(ScreenFailure) {
+        try await chat.following(.page(space: address.space, page: address.page)) { heard in
+            for await event in heard {
+                switch event.payload {
+                case .page(address.space, address.page, let shown):
+                    log.info(
+                        "Shown \(address.page.rawValue, privacy: .public), version \(shown.version, privacy: .public)"
+                    )
+                    await send(.shown(shown))
+                case .pageFailed(address.space, address.page, let reason):
+                    log.info(
+                        "Failed \(address.page.rawValue, privacy: .public): \(reason, privacy: .public)")
+                    await send(.notShown(reason))
+                case .pageRemoved(address.space, address.page):
+                    log.info("Removed \(address.page.rawValue, privacy: .public)")
+                    await send(.removed)
+                default: break
                 }
             }
         }

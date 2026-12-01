@@ -1,8 +1,8 @@
 import Elementary
 import ElementaryHTMX4
 import ElementaryHTMX4WS
-import TurgaiApplication
-import TurgaiDomain
+import TurgaiAgents
+import TurgaiSpaces
 
 /// A conversation in a space, with the bot answering it.
 struct ChatPage: HTMLDocument, Sendable {
@@ -22,7 +22,6 @@ struct ChatPage: HTMLDocument, Sendable {
 
     var title: String { "Turgai — Chat with \(bot.name)" }
     var head: some HTML { TurgaiHead() }
-
 
     var body: some HTML {
         main(

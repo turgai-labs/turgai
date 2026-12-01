@@ -2,10 +2,11 @@ import AnyLanguageModel
 import DistributedCluster
 import Foundation
 import Hail
-import TurgaiApplication
+import TurgaiBots
 import TurgaiConversations
-import TurgaiHail
 import TurgaiObjects
+import TurgaiPeople
+import TurgaiSpaces
 
 /// What one turn did: its tool calls, with what each returned, and its answer.
 struct RecordedTurn: Sendable {

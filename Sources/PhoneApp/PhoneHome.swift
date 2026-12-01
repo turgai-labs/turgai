@@ -16,21 +16,64 @@
 
         var body: some View {
             NavigationSplitView(preferredCompactColumn: shown) {
-                // The spaces along the foot, in reach of a thumb, where the window is narrow; down
-                // the side where there's room, as on a Mac.
-                SpacesSide(store: store, rail: width == .compact ? .horizontal : .vertical)
+                // The spaces, as a Mac's panel, as tall as the screen: each opens beside them; and the
+                // account at the rail's end. Along the foot, in reach of a thumb, where the window is
+                // narrow; down the side where there's room, as on a Mac.
+                SpacesPanel(
+                    store: store.scope(\.app.sidebar, action: \.app.sidebar),
+                    pages: store.scope(\.app.pages, action: \.app.pages),
+                    rail: width == .compact ? .horizontal : .vertical,
+                    openConversation: { store.send(.conversationTapped($0)) },
+                    openPage: { store.send(.pageTapped($0)) }
+                ) {
+                    AccountButton(initial: store.app.profile.initial) { store.send(.accountTapped) }
+                }
+                // A ground of its own, apart from what's open, its cards standing out on it: light, and
+                // the space's field showing through.
+                .containerBackground(.ultraThinMaterial, for: .navigation)
             } detail: {
-                OpenSide(store: store)
-                    // The space's field, as the split view's own ground: it runs behind both sides,
-                    // as behind a Mac's whole window.
-                    .containerBackground(for: .navigationSplitView) {
-                        WorkingField(hue: store.app.sidebar.shownSpaceHue)
+                // What's open: the page opened from the spaces, or else the open conversation.
+                Group {
+                    if let page = store.scope(\.app.openPage, action: \.app.openPage) {
+                        PageContentView(content: page.content, pressRefused: page.pressRefused) {
+                            page.send(.pressed($0))
+                        }
+                        .navigationTitle(page.address.page.rawValue)
+                    } else {
+                        ChatView(
+                            title: store.app.sidebar.openTitle, store: store.scope(\.app.chat, action: \.app.chat))
                     }
+                }
+                .safeAreaInset(edge: .top) {
+                    if let reason = store.app.sessionNotKept {
+                        SessionNotKeptNote(reason: reason) { store.send(.app(.sessionNotKeptDismissed)) }
+                    }
+                }
+                .navigationBarTitleDisplayMode(.inline)
+                .containerBackground(.clear, for: .navigation)
+                // The space's field, as the split view's own ground: it runs behind both sides, as
+                // behind a Mac's whole window.
+                .containerBackground(for: .navigationSplitView) {
+                    WorkingField(hue: store.app.sidebar.shownSpaceHue)
+                }
             }
             .modifier(SidebarDialogs(store: store.scope(\.app.sidebar, action: \.app.sidebar)))
+            .modifier(
+                RequestAlert(asked: store.app.requests.asked, problem: store.app.requests.problem) {
+                    store.send(.app(.requests(.answered($0, $1))))
+                }
+            )
             .sheet(isPresented: Binding(get: { store.accountShown }, set: { if !$0 { store.send(.accountClosed) } })) {
-                ProfileView(store: store.scope(\.app.profile, action: \.app.profile)) {
-                    store.send(.accountClosed)
+                // The profile, over the spaces, with ✕ to close it, as the phone's other sheets have.
+                NavigationStack {
+                    ProfileView(store: store.scope(\.app.profile, action: \.app.profile)) {
+                        store.send(.accountClosed)
+                    }
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(role: .close) { store.send(.accountClosed) }
+                        }
+                    }
                 }
             }
         }
@@ -41,45 +84,6 @@
             Binding(
                 get: { store.showsOpen ? .detail : .sidebar },
                 set: { if $0 == .sidebar { store.send(.openClosed) } })
-        }
-    }
-
-    /// The spaces, as a Mac's panel, as tall as the screen: each opens beside them; and the account,
-    /// at the rail's end.
-    private struct SpacesSide: View {
-        let store: StoreOf<PhoneFeature>
-        let rail: Axis
-
-        var body: some View {
-            SpacesPanel(
-                store: store.scope(\.app.sidebar, action: \.app.sidebar),
-                pages: store.scope(\.app.pages, action: \.app.pages), rail: rail,
-                openConversation: { store.send(.conversationTapped($0)) },
-                openPage: { store.send(.pageTapped($0)) }
-            ) {
-                AccountButton(initial: store.app.profile.initial) { store.send(.accountTapped) }
-            }
-            // A ground of its own, apart from what's open, its cards standing out on it: light, and the
-            // space's field showing through.
-            .containerBackground(.ultraThinMaterial, for: .navigation)
-        }
-    }
-
-    /// What's open: the page opened from the spaces, or else the open conversation.
-    private struct OpenSide: View {
-        let store: StoreOf<PhoneFeature>
-
-        var body: some View {
-            Group {
-                if let page = store.scope(\.app.openPage, action: \.app.openPage) {
-                    PageContentView(content: page.content) { page.send(.pressed($0)) }
-                        .navigationTitle(page.address.page.rawValue)
-                } else {
-                    ChatView(title: store.app.sidebar.openTitle, store: store.scope(\.app.chat, action: \.app.chat))
-                }
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .containerBackground(.clear, for: .navigation)
         }
     }
 

@@ -1,4 +1,4 @@
-import TurgaiDomain
+import TurgaiCalls
 import TurgaiTimers
 
 extension Schedule {
@@ -13,10 +13,10 @@ extension Schedule {
 /// made in, which lists it. Its property that holds it is the name it's set by.
 public struct ObjectTimerAbout: Codable, Sendable, Equatable {
     public let object: ObjectIdentity
-    public let space: SpaceID
-    public let place: ConversationID?
+    public let space: SpaceAddress
+    public let place: ConversationAddress?
 
-    public init(object: ObjectIdentity, space: SpaceID, place: ConversationID?) {
+    public init(object: ObjectIdentity, space: SpaceAddress, place: ConversationAddress?) {
         self.object = object
         self.space = space
         self.place = place

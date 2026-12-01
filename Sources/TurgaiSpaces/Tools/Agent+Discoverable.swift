@@ -3,9 +3,8 @@ import DiscoverableActors
 import DistributedCluster
 import Foundation
 import Hail
+import TurgaiAgents
 import TurgaiCalls
-import TurgaiDomain
-import TurgaiHail
 import TurgaiObjects
 import VirtualActors
 
@@ -66,7 +65,7 @@ extension Agent: @retroactive DiscoverableActor {
                 String.self, "request", in: arguments, actorSystem: actorSystem)
             // A call that came from its own answer: it can't answer it until it has answered. The
             // call says the actors it came through; the last is this one, reached now.
-            if Call.path.dropLast().contains(agentID.actorID) {
+            if let own = id.virtualActorID, Call.path.dropLast().contains(own) {
                 throw AgentAskError.askedByItself(agentID.role)
             }
             do {
@@ -89,7 +88,7 @@ extension Agent: @retroactive DiscoverableActor {
     }
 
     public distributed func _nextEvent(for subscriber: _SubscriberID) async throws -> _EventDelivery {
-        .ended
+        .ended(.notSubscribed)
     }
 
     public distributed func _unsubscribe(_ subscriber: _SubscriberID) async throws {}
@@ -118,14 +117,31 @@ public enum AgentAskError: Error, Sendable, Equatable, Codable, CustomStringConv
 }
 
 extension Agent {
-    /// The agent of `role` asked as an object in `space`.
+    /// What Hail calls the bot `role` of `space`, asked as an object there: its own history, no
+    /// conversation to reply in. The context ends with its role, as an object's id ends with its
+    /// name.
     static func asked(_ role: Role, in space: SpaceID) -> AgentID {
-        AgentID(role: role, contextID: AgentContext.asked(as: role, in: space).contextID)
+        AgentID(role: role, contextID: AgentContextID("asked/\(space.rawValue.uuidString)/\(role.rawValue)"))
     }
 
-    /// The id the agent with `id` is known by, as an object and in call chains: its virtual actor's.
-    public static func objectID(of id: AgentID) -> ObjectID {
-        .virtual(id.actorID)
+    /// The space and role of the bot `agentID` is, asked as an object: none for another agent.
+    public static func asked(_ agentID: AgentID) -> (space: SpaceID, role: Role)? {
+        let parts = agentID.contextID.rawValue.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0] == "asked", let space = UUID(uuidString: String(parts[1])), !parts[2].isEmpty
+        else { return nil }
+        return (SpaceID(rawValue: space), Role(String(parts[2])))
+    }
+
+    /// The bot `role` of `space`, asked as an object there, wherever and whenever it runs.
+    public static func asked(_ role: Role, in space: SpaceID, on system: ClusterSystem) async throws -> Agent {
+        try await system.virtualActors.getActor(
+            identifiedBy: .owned(by: space.address, "bot", role.rawValue), dependency: asked(role, in: space))
+    }
+
+    /// The id the bot `role` of `space` is known by, as an object and in call chains: one of its
+    /// space's own, `/space/S/bot/B`.
+    public static func objectID(of role: Role, in space: SpaceID) -> ObjectID {
+        .virtual(.owned(by: space.address, "bot", role.rawValue))
     }
 
     /// The agents of `roles`, bots of `space`, asked as objects there, as their objects are listed:
@@ -151,16 +167,15 @@ extension Agent {
         var entries: [ObjectEntry] = []
         let description = describe()
         for (role, name) in agents {
-            let agentID = asked(role, in: space)
-            let agent = try await Agent.identified(by: agentID, on: system)
+            let agent = try await asked(role, in: space, on: system)
             let object = try DiscoverableObject.resolve(id: agent.id, using: system)
-            await system.receptionist.checkIn(object, with: .virtualObjects(in: space))
+            await system.receptionist.checkIn(object, with: .virtualObjects(in: space.address))
             entries.append(
                 ObjectEntry(
-                    id: objectID(of: agentID), object: object, type: objectType,
+                    id: objectID(of: role, in: space), object: object, type: objectType,
                     description: name ?? description.description,
                     actions: description.actions.map { ObjectCatalog.signature($0.key, input: $0.value.input) }
-                        .sorted()))
+                        .sorted(), events: description.events.keys.sorted(), conforms: description.conforms))
         }
         return entries
     }

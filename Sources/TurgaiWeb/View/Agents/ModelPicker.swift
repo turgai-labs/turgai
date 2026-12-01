@@ -2,8 +2,8 @@ import Elementary
 import ElementaryHTMX4
 import Hail
 import TurgaiAgents
-import TurgaiApplication
-import TurgaiDomain
+import TurgaiPeople
+import TurgaiSpaces
 
 /// The provider to choose, by where its models run: choosing one shows its settings, and asks it
 /// for its models.

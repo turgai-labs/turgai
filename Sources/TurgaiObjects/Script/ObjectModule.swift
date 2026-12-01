@@ -146,6 +146,51 @@ public struct ObjectModule: Sendable {
     /// `Codable`, as its values are sent as data, and its actor announces a value of it with
     /// `announce(_:)`; a `@Subscribed` property stays as it's written.
     static func expanded(_ code: String, type: String? = nil) -> String {
+        Expansion(code, type: type).code
+    }
+
+    /// The code with the runtime's macros expanded, as `expanded` has it, and where in it what the
+    /// expansion wrote is.
+    struct Expansion {
+        /// The expanded code.
+        let code: String
+        /// Where what the expansion wrote is, by UTF-8 offset in `code`.
+        let written: [Range<Int>]
+
+        init(_ code: String, type: String?) {
+            let edits = ObjectModule.edits(of: code, type: type)
+            var bytes = Array(code.utf8)
+            for edit in edits.sorted(by: { $0.range.lowerBound > $1.range.lowerBound }) {
+                bytes.replaceSubrange(edit.range, with: Array(edit.text.utf8))
+            }
+            self.code = String(decoding: bytes, as: UTF8.self)
+            // Each is an insertion: it lands after what those before it inserted.
+            var shift = 0
+            var written: [Range<Int>] = []
+            for edit in edits.sorted(by: { $0.range.lowerBound < $1.range.lowerBound }) {
+                let start = edit.range.lowerBound + shift
+                written.append(start..<(start + edit.text.utf8.count))
+                shift += edit.text.utf8.count - edit.range.count
+            }
+            self.written = written
+        }
+
+        /// Whether `line` and `column`, as the checker counts them from 1 in `code`, are in what the
+        /// expansion wrote: a problem there is reported where the code wrote what it copies.
+        func wrote(line: Int, column: Int) -> Bool {
+            var start = 0
+            var current = 1
+            for byte in code.utf8 where current < line {
+                start += 1
+                if byte == UInt8(ascii: "\n") { current += 1 }
+            }
+            let offset = start + column - 1
+            return written.contains { $0.contains(offset) }
+        }
+    }
+
+    /// What expanding the runtime's macros in `code` inserts, and where.
+    private static func edits(of code: String, type: String?) -> [(range: Range<Int>, text: String)] {
         let file = Parser.parse(source: code)
         var edits: [(range: Range<Int>, text: String)] = []
         if let actor = file.statements.lazy.compactMap({ $0.item.as(ActorDeclSyntax.self) }).first(where: {
@@ -160,6 +205,16 @@ public struct ObjectModule: Sendable {
             // Each event it declares, it announces: one `announce(_:)` for each.
             for event in events(in: actor) {
                 added.append("func announce(_ event: \(event)) { \(RuntimeMacros.announce)(\"\(event)\", event) }")
+            }
+            // Each function the runtime calls with what comes to it, it calls through one of its
+            // own, as a macro expanded in it would: one that's `private` is called all the same.
+            for function in actor.memberBlock.members.compactMap({ $0.decl.as(FunctionDeclSyntax.self) })
+            where RuntimeMacros.handles(function.name.text)
+                && !function.modifiers.contains(where: {
+                    [.keyword(.static), .keyword(.class)].contains($0.name.tokenKind)
+                })
+            {
+                added.append(RuntimeMacros.forwarder(to: function))
             }
             // On the line the actor starts, so every line of its code stays where it is.
             let end = actor.memberBlock.leftBrace.endPositionBeforeTrailingTrivia.utf8Offset
@@ -193,11 +248,7 @@ public struct ObjectModule: Sendable {
                 }
             }
         }
-        var bytes = Array(code.utf8)
-        for edit in edits.sorted(by: { $0.range.lowerBound > $1.range.lowerBound }) {
-            bytes.replaceSubrange(edit.range, with: Array(edit.text.utf8))
-        }
-        return String(decoding: bytes, as: UTF8.self)
+        return edits
     }
 
     /// The events `actor` declares: its structs and enums marked `@Event`, by name.

@@ -60,8 +60,10 @@ struct AppFeatureTests {
         await store.receive(\.chat.connect) { $0.chat.session = session }
         await store.receive(\.sidebar.signedIn) { $0.sidebar.session = session }
         await store.receive(\.profile.signedIn) { $0.profile.session = session }
-        await store.receive(\.profile.meLoaded) { $0.profile.me = Me(id: "account-ada", name: "ada") }
-        await store.receive(\.sidebar.loaded)
+        await store.receive(\.profile.meLoaded) { $0.profile.me = .loaded(Me(id: "account-ada", name: "ada")) }
+        await store.receive(\.sidebar.loaded) {
+            $0.sidebar.lists = .loaded(SidebarFeature.Lists(spaces: [], conversations: []))
+        }
 
         await clock.advance(by: .seconds(60))
         await store.receive(\.sessionExpired) {
@@ -73,6 +75,65 @@ struct AppFeatureTests {
         await store.receive(\.chat.disconnect) { $0.chat = ChatFeature.State() }
         await store.receive(\.sidebar.signedOut)
         #expect(cleared.value == 1)
+    }
+
+    /// A connection the server closes because it doesn't take the session, as when its account is
+    /// gone: signed out, asked to sign in again, and not connected again.
+    @Test
+    func aSessionTheServerDoesntTakeAsksToSignInAgain() async {
+        let clock = TestClock()
+        let session = Session(server: .onThisMac, token: "token", expiresAt: now.addingTimeInterval(60))
+        let (events, refusing) = AsyncThrowingStream.makeStream(of: LiveEvent.self)
+        let connects = LockIsolated(0)
+        let store = TestStore(
+            initialState: AppFeature.State(
+                server: .own(.onThisMac),
+                account: .signedOut,
+                login: AppFeature.LoginForm(username: "ada", password: "secret")
+            )
+        ) {
+            AppFeature()
+        } withDependencies: {
+            $0.server.signIn = { _, _, _ in session }
+            $0.sessions.save = { _ in }
+            $0.sessions.clear = {}
+            $0.chat.connect = { _ in
+                connects.withValue { $0 += 1 }
+                return events
+            }
+            $0.chat.disconnect = {}
+            signedInWithNothingYet(&$0)
+            $0.continuousClock = clock
+            $0.date.now = now
+        }
+
+        await store.send(.submitTapped) {
+            $0.login.progress = .submitting
+        }
+        await store.receive(\.submitFinished.success) {
+            $0.account = .signedIn(session)
+            $0.login = AppFeature.LoginForm()
+        }
+        await store.receive(\.chat.connect) { $0.chat.session = session }
+        await store.receive(\.sidebar.signedIn) { $0.sidebar.session = session }
+        await store.receive(\.profile.signedIn) { $0.profile.session = session }
+        await store.receive(\.profile.meLoaded) { $0.profile.me = .loaded(Me(id: "account-ada", name: "ada")) }
+        await store.receive(\.sidebar.loaded) {
+            $0.sidebar.lists = .loaded(SidebarFeature.Lists(spaces: [], conversations: []))
+        }
+
+        refusing.finish(throwing: SessionRefused())
+        await store.receive(\.chat.sessionRefused)
+        await store.receive(\.sessionExpired) {
+            $0.account = .signedOut
+            $0.login = AppFeature.LoginForm(notice: .sessionEnded)
+            $0.sidebar = SidebarFeature.State()
+            $0.profile = ProfileFeature.State()
+        }
+        await store.receive(\.chat.disconnect) { $0.chat = ChatFeature.State() }
+        await store.receive(\.sidebar.signedOut)
+        await clock.advance(by: .seconds(60))
+        #expect(connects.value == 1)
     }
 
     /// Signed in, the app's one connection opens; who's signed in is read for the account button;
@@ -100,8 +161,10 @@ struct AppFeatureTests {
         await store.receive(\.chat.connect) { $0.chat.session = session }
         await store.receive(\.sidebar.signedIn) { $0.sidebar.session = session }
         await store.receive(\.profile.signedIn) { $0.profile.session = session }
-        await store.receive(\.profile.meLoaded) { $0.profile.me = Me(id: "account-ada", name: "ada") }
-        await store.receive(\.sidebar.loaded)
+        await store.receive(\.profile.meLoaded) { $0.profile.me = .loaded(Me(id: "account-ada", name: "ada")) }
+        await store.receive(\.sidebar.loaded) {
+            $0.sidebar.lists = .loaded(SidebarFeature.Lists(spaces: [], conversations: []))
+        }
         #expect(store.state.profile.initial == "A")
         await store.send(.profile(.signOutTapped)) {
             $0.account = .signedOut
@@ -131,6 +194,58 @@ struct AppFeatureTests {
             $0.account = .signedOut
         }
         #expect(cleared.value == 1)
+    }
+
+    /// A sign-in that can't be kept for next time is said, until it's dismissed; a kept one that
+    /// can't be read is let go of, and the login says why it's asked again; one that can't be let go
+    /// of on signing out is said too, since it would sign them in again.
+    @Test
+    func aSessionThatIsntKeptIsSaid() async {
+        struct Unwritable: Error, LocalizedError {
+            var errorDescription: String? { "the disk is full" }
+        }
+        let session = Session(server: .onThisMac, token: "token", expiresAt: now.addingTimeInterval(60))
+        let store = TestStore(
+            initialState: AppFeature.State(
+                server: .own(.onThisMac), account: .signedOut,
+                login: AppFeature.LoginForm(username: "ada", password: "secret"))
+        ) {
+            AppFeature()
+        } withDependencies: {
+            $0.server.signIn = { _, _, _ in session }
+            $0.sessions.save = { _ in throw Unwritable() }
+            $0.sessions.clear = { throw Unwritable() }
+            $0.chat.connect = { _ in AsyncThrowingStream { _ in } }
+            $0.chat.disconnect = {}
+            signedInWithNothingYet(&$0)
+            $0.continuousClock = TestClock()
+            $0.date.now = now
+        }
+        // Who's signed in, their lists and their connection are as the other tests show.
+        store.exhaustivity = .off(showSkippedAssertions: false)
+
+        await store.send(.submitTapped)
+        await store.receive(\.sessionNotKept) { $0.sessionNotKept = "the disk is full" }
+        await store.send(.sessionNotKeptDismissed) { $0.sessionNotKept = nil }
+        await store.send(.profile(.signOutTapped)) { $0.account = .signedOut }
+        await store.receive(\.keptSessionNotRemoved) {
+            $0.login.notice = .keptSessionNotRemoved("the disk is full")
+        }
+
+        let unreadable = TestStore(initialState: AppFeature.State(server: .own(.onThisMac))) {
+            AppFeature()
+        } withDependencies: {
+            $0.sessions.load = { throw Unwritable() }
+            $0.sessions.clear = {}
+            $0.server.status = { _ in throw URLError(.cannotConnectToHost) }
+            $0.continuousClock = TestClock()
+        }
+        unreadable.exhaustivity = .off(showSkippedAssertions: false)
+        await unreadable.send(.appeared)
+        await unreadable.receive(\.keptSessionUnreadable) {
+            $0.account = .signedOut
+            $0.login = AppFeature.LoginForm(notice: .keptSessionUnreadable)
+        }
     }
 
     @Test
@@ -200,8 +315,10 @@ struct RegistrationTests {
         await store.receive(\.chat.connect) { $0.chat.session = session }
         await store.receive(\.sidebar.signedIn) { $0.sidebar.session = session }
         await store.receive(\.profile.signedIn) { $0.profile.session = session }
-        await store.receive(\.profile.meLoaded) { $0.profile.me = Me(id: "account-ada", name: "ada") }
-        await store.receive(\.sidebar.loaded)
+        await store.receive(\.profile.meLoaded) { $0.profile.me = .loaded(Me(id: "account-ada", name: "ada")) }
+        await store.receive(\.sidebar.loaded) {
+            $0.sidebar.lists = .loaded(SidebarFeature.Lists(spaces: [], conversations: []))
+        }
         await clock.advance(by: .seconds(60))
         await store.receive(\.sessionExpired) {
             $0.account = .signedOut
@@ -337,8 +454,8 @@ struct ChatFeatureTests {
         let taken = Message(id: request.id, role: .user, text: "hi", at: Date(timeIntervalSince1970: 1))
         let store = TestStore(
             initialState: ChatFeature.State(
-                connection: .connected(botID: BotID(rawValue: "turgai")), conversationID: ConversationID(rawValue: "c"),
-                pending: [request])
+                connection: .connected(botID: BotID(rawValue: "turgai")),
+                open: .told(ConversationID(rawValue: "c"), pending: [request]))
         ) {
             ChatFeature()
         } withDependencies: {
@@ -348,9 +465,8 @@ struct ChatFeatureTests {
         await store.send(
             .received(LiveEvent(payload: .history(conversationID: ConversationID(rawValue: "c"), messages: [taken])))
         ) {
-            $0.today = Date(timeIntervalSince1970: 2)
-            $0.messages = [taken]
-            $0.pending = []
+            $0.open?.history = .loaded(ChatFeature.History(messages: [taken], today: Date(timeIntervalSince1970: 2)))
+            $0.open?.pending = []
         }
     }
 
@@ -359,7 +475,7 @@ struct ChatFeatureTests {
         let sent = LockIsolated<[LiveCommand]>([])
         let store = TestStore(
             initialState: ChatFeature.State(
-                connection: .connected(botID: BotID(rawValue: "turgai")), conversationID: ConversationID(rawValue: "c"),
+                connection: .connected(botID: BotID(rawValue: "turgai")), open: .told(ConversationID(rawValue: "c")),
                 draft: " hi ")
         ) {
             ChatFeature()
@@ -372,7 +488,7 @@ struct ChatFeatureTests {
         let request = SendMessageRequest(id: MessageID(rawValue: UUID(0)), text: "hi")
         await store.send(.sendTapped) {
             $0.draft = ""
-            $0.pending = [request]
+            $0.open?.pending = [request]
         }
         #expect(sent.value == [.message(request)])
 
@@ -384,51 +500,52 @@ struct ChatFeatureTests {
                         conversationID: ConversationID(rawValue: "c"), turnID: nil, message: accepted))
             )
         ) {
-            $0.pending = []
-            $0.today = Date(timeIntervalSince1970: 2)
-            $0.messages = [accepted]
+            $0.open?.pending = []
+            $0.open?.history = .loaded(ChatFeature.History(messages: [accepted], today: Date(timeIntervalSince1970: 2)))
         }
     }
 
+    /// What waits for an answer is followed in each of the person's spaces, asked oldest first,
+    /// whichever space it's in; an answer goes to its space, and one that isn't taken is asked again
+    /// with why. A space they've left is followed no more.
     @Test
-    func anAccessRequestIsAskedOnceAndAnswered() async {
-        let sent = LockIsolated<[LiveCommand]>([])
-        let conversation = ConversationID(rawValue: "c")
-        let store = TestStore(
-            initialState: ChatFeature.State(
-                connection: .connected(botID: BotID(rawValue: "turgai")), conversationID: conversation)
-        ) {
-            ChatFeature()
+    func requestsAreAskedFromTheirSpaces() async {
+        let family = SpaceSummary(
+            id: SpaceID(rawValue: "family"), name: "Family",
+            permissions: SpacePermissions(
+                people: .see, bots: .use, requests: nil, tasks: nil, connections: false, deleteConversations: false,
+                configureSpace: false),
+            status: .active)
+        let forecast = AccessRequest(
+            id: UUID(1), request: "GET https://api.open-meteo.com/v1/forecast?latitude=48",
+            fromNowOn: "GET https://api.open-meteo.com/v1/forecast, with any query")
+        let asked = LockIsolated<[LiveAsk]>([])
+        let store = TestStore(initialState: RequestsFeature.State()) {
+            RequestsFeature()
         } withDependencies: {
-            $0.chat.send = { command in sent.withValue { $0.append(command) } }
-        }
-        let forecast = AccessRequest(id: UUID(1), request: "GET https://api.open-meteo.com/v1/forecast")
-        let search = AccessRequest(id: UUID(2), request: "GET https://html.duckduckgo.com/html/?q=tea")
-
-        await store.send(
-            .received(LiveEvent(payload: .accessRequested(conversationID: conversation, request: forecast)))
-        ) {
-            $0.accessRequests = [forecast]
-        }
-        // A reconnect shows it again; it stays one request.
-        await store.send(
-            .received(LiveEvent(payload: .accessRequested(conversationID: conversation, request: forecast))))
-        await store.send(.received(LiveEvent(payload: .accessRequested(conversationID: conversation, request: search))))
-        {
-            $0.accessRequests = [forecast, search]
+            $0.chat.events = { AsyncStream { _ in } }
+            $0.chat.ask = { ask in
+                asked.withValue { $0.append(ask) }
+                if case .join(.requests(let space)) = ask {
+                    return .joined(LiveEvent(payload: .requests(space: space, requests: [forecast])))
+                }
+                return .ok
+            }
         }
 
-        await store.send(.accessAnswered(forecast.id, .always)) {
-            $0.accessRequests = [search]
-        }
-        #expect(sent.value == [.answer(id: forecast.id, answer: .always)])
+        await store.send(.spacesChanged([family])) { $0.spaces = [family] }
+        await store.receive(\.told) { $0.waiting[family.id] = [forecast] }
+        #expect(store.state.asked == RequestsFeature.Waiting(space: family, request: forecast))
 
-        // Answered in another client.
-        await store.send(
-            .received(
-                LiveEvent(payload: .accessAnswered(conversationID: conversation, requestID: search.id, answer: .no)))
-        ) {
-            $0.accessRequests = []
+        await store.send(.answered(RequestsFeature.Waiting(space: family, request: forecast), .always)) {
+            $0.waiting[family.id] = []
+        }
+        #expect(asked.value.contains(.answerRequest(space: family.id, id: forecast.id, answer: .always)))
+        #expect(store.state.asked == nil)
+
+        await store.send(.spacesChanged([])) {
+            $0.spaces = []
+            $0.waiting = [:]
         }
     }
 
@@ -442,7 +559,7 @@ struct ChatFeatureTests {
         let at = Date(timeIntervalSince1970: 1_000_000)
         let asked = Message(id: MessageID(), role: .user, text: "Dinner?", at: at)
         var state = ChatFeature.State()
-        state.conversationID = chatDinner
+        state.open = .init(id: chatDinner)
         let store = TestStore(initialState: state) {
             ChatFeature()
         } withDependencies: {
@@ -492,26 +609,25 @@ struct ShownMessageTests {
         let reply = MessageID(rawValue: UUID(2))
         let at = on(hour: 14, minute: 3)
         var state = ChatFeature.State(
-            participants: [ann, bob, turgai],
-            you: "account-ann",
-            messages: [
-                Message(id: MessageID(rawValue: UUID(0)), role: .user, text: "pasta?", author: ann, at: at),
-                Message(id: MessageID(rawValue: UUID(1)), role: .user, text: "yes", author: bob, at: at),
-                Message(id: reply, role: .assistant, text: "Here's one.", author: turgai, at: at),
-            ])
-        state.today = on(hour: 18)
+            open: .told(
+                ConversationID(rawValue: "dinner"),
+                [
+                    Message(id: MessageID(rawValue: UUID(0)), role: .user, text: "pasta?", author: ann, at: at),
+                    Message(id: MessageID(rawValue: UUID(1)), role: .user, text: "yes", author: bob, at: at),
+                    Message(id: reply, role: .assistant, text: "Here's one.", author: turgai, at: at),
+                ], participants: [ann, bob, turgai], you: "account-ann", today: on(hour: 18)))
 
         let time = at.formatted(date: .omitted, time: .shortened)
         #expect(state.said.map(\.whose) == [.yours, .someoneElse, .agent])
         #expect(state.said.map(\.caption) == ["You · \(time)", "bob · \(time)", "Turgai · \(time)"])
         #expect(state.said.map(\.hasTurn) == [false, false, true])
         #expect(state.said.map(\.showsTurn) == [false, false, false])
-        state.openTurn = OpenTurn(reply: reply, steps: .reading)
+        state.open?.openTurn = OpenTurn(reply: reply, steps: .reading)
         #expect(state.said.map(\.showsTurn) == [false, false, true])
 
         // Only you and the agent: no one's named.
-        state.participants = [ann, turgai]
-        state.messages.remove(at: 1)
+        state.open?.participants = [ann, turgai]
+        state.open?.told.remove(at: 1)
         #expect(state.said.map(\.caption) == [time, time])
     }
 
@@ -533,7 +649,7 @@ struct ShownMessageTests {
         var state = ChatFeature.State()
         state.session = session
         state.space = space
-        state.conversationID = conversation
+        state.open = .told(conversation)
         let store = TestStore(initialState: state) {
             ChatFeature()
         } withDependencies: {
@@ -544,13 +660,13 @@ struct ShownMessageTests {
             }
         }
 
-        await store.send(.turnTapped(reply)) { $0.openTurn = OpenTurn(reply: reply, steps: .reading) }
-        await store.receive(\.turnRead) { $0.openTurn?.steps = .read(turn) }
-        await store.send(.turnDismissed) { $0.openTurn = nil }
+        await store.send(.turnTapped(reply)) { $0.open?.openTurn = OpenTurn(reply: reply, steps: .reading) }
+        await store.receive(\.turnRead) { $0.open?.openTurn?.steps = .read(turn) }
+        await store.send(.turnDismissed) { $0.open?.openTurn = nil }
 
         let other = MessageID(rawValue: UUID(3))
-        await store.send(.turnTapped(other)) { $0.openTurn = OpenTurn(reply: other, steps: .reading) }
-        await store.receive(\.turnRead) { $0.openTurn?.steps = .failed("Couldn't read what the agent did.") }
+        await store.send(.turnTapped(other)) { $0.open?.openTurn = OpenTurn(reply: other, steps: .reading) }
+        await store.receive(\.turnRead) { $0.open?.openTurn?.steps = .failed("Couldn't read what the agent did.") }
         #expect(asked.value == [turn.id, TurnID(rawValue: other.rawValue)])
     }
 
@@ -559,14 +675,14 @@ struct ShownMessageTests {
     @Test
     func aMessageYouSendIsTheRowItBecomes() {
         let request = SendMessageRequest(id: MessageID(rawValue: UUID(0)), text: "hi")
-        var state = ChatFeature.State(pending: [request])
-        state.today = on(hour: 18)
+        var state = ChatFeature.State(
+            open: .told(ConversationID(rawValue: "dinner"), pending: [request], today: on(hour: 18)))
         #expect(state.sending.map(\.id) == [request.id])
         #expect(state.sending.map(\.delivery) == [.sending])
         #expect(state.sending.map(\.caption) == ["sending…"])
 
         let said = on(hour: 14)
-        state.messages = [Message(id: request.id, role: .user, text: "hi", at: said)]
+        state.open?.told = [Message(id: request.id, role: .user, text: "hi", at: said)]
         #expect(state.sending.isEmpty)
         #expect(state.said.map(\.id) == [request.id])
         #expect(state.said.map(\.delivery) == [.said])
@@ -599,13 +715,13 @@ struct ShownMessageTests {
         let asked = on(hour: 14)
         let question = Message(id: MessageID(rawValue: UUID(0)), role: .user, text: "pasta?", at: asked)
         let reply = MessageID(rawValue: UUID(1))
-        var state = ChatFeature.State(messages: [question], turn: ChatFeature.Turn())
-        state.today = on(hour: 18)
+        var state = ChatFeature.State(
+            open: .told(ConversationID(rawValue: "dinner"), [question], turn: ChatFeature.Turn(), today: on(hour: 18)))
         #expect(state.working == "Thinking…")
-        state.turn = ChatFeature.Turn(activity: "Using search…")
+        state.open?.turn = ChatFeature.Turn(activity: "Using search…")
         #expect(state.working == "Using search…")
 
-        state.turn = ChatFeature.Turn(phase: .typing, partial: ReplySoFar(id: reply, text: "Here"))
+        state.open?.turn = ChatFeature.Turn(phase: .typing, partial: ReplySoFar(id: reply, text: "Here"))
         #expect(state.said.map(\.id) == [question.id])
         #expect(state.typing?.id == reply)
         #expect(state.typing?.text == "Here")
@@ -613,7 +729,7 @@ struct ShownMessageTests {
         #expect(state.working == nil)
 
         let said = on(hour: 14, minute: 1)
-        state.messages.append(Message(id: reply, role: .assistant, text: "Here's one.", at: said))
+        state.open?.told.append(Message(id: reply, role: .assistant, text: "Here's one.", at: said))
         #expect(state.said.map(\.id) == [question.id, reply])
         #expect(state.typing == nil)
         #expect(state.said.last?.text == "Here's one.")
@@ -653,9 +769,9 @@ struct ShownMessageTests {
         // The pages window follows the same space, as its own tests show.
         store.exhaustivity = .off(showSkippedAssertions: false)
 
-        await store.send(.sidebar(.loaded([family], []))) { $0.sidebar.spaces = [family] }
+        await store.send(.sidebar(.loaded([family], []))) { $0.sidebar.lists.spaces = [family] }
         await store.receive(\.objects.spaceChanged) { $0.objects.space = family.id }
-        await store.receive(\.objects.changed) { $0.objects.listing = .live([mac]) }
+        await store.receive(\.objects.changed) { $0.objects.listing = .loaded([mac]) }
         await store.skipInFlightEffects()
     }
 }

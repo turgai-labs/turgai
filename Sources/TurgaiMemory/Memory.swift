@@ -1,10 +1,28 @@
-import TurgaiDomain
-
 #if canImport(FoundationEssentials)
     import FoundationEssentials
 #else
     import Foundation
 #endif
+
+/// The conversation an exchange was heard in, as whoever keeps the memory names it: read with the
+/// rest heard there.
+public struct MemoryConversation: RawRepresentable, Hashable, Codable, Sendable {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+}
+
+/// The message an exchange began with, as whoever keeps the memory names it: what's marked once
+/// something's noted from it.
+public struct MemoryMessage: RawRepresentable, Hashable, Codable, Sendable {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+}
 
 public struct MemorySourceID: Hashable, Codable, Sendable {
     public let rawValue: UUID
@@ -53,11 +71,9 @@ public struct MemoryObservation: Hashable, Codable, Sendable {
     public let id: ObservationID
     public let sourceID: MemorySourceID
     /// The conversation it was in: it's read with the rest of that conversation.
-    public let conversation: ConversationID
-    /// The bot that answered, whose model reads it.
-    public let heardBy: BotID
-    /// Its message's id in the channel it came through: where it's marked once something's noted.
-    public let channelMessageID: ChannelMessageID?
+    public let conversation: MemoryConversation
+    /// The message it began with: where it's marked once something's noted.
+    public let message: MemoryMessage?
     public let text: String
     public let response: String?
     public let observedAt: Date
@@ -65,9 +81,8 @@ public struct MemoryObservation: Hashable, Codable, Sendable {
     public init(
         id: ObservationID = ObservationID(),
         sourceID: MemorySourceID,
-        conversation: ConversationID,
-        heardBy: BotID,
-        channelMessageID: ChannelMessageID? = nil,
+        conversation: MemoryConversation,
+        message: MemoryMessage? = nil,
         text: String,
         response: String? = nil,
         observedAt: Date
@@ -75,8 +90,7 @@ public struct MemoryObservation: Hashable, Codable, Sendable {
         self.id = id
         self.sourceID = sourceID
         self.conversation = conversation
-        self.heardBy = heardBy
-        self.channelMessageID = channelMessageID
+        self.message = message
         self.text = text
         self.response = response
         self.observedAt = observedAt
@@ -223,7 +237,7 @@ public struct MemoryFact: Hashable, Codable, Sendable {
 /// conversation's exchanges, the last few read already, as context, and those since, numbered from 1.
 public struct ExtractionInput: Codable, Sendable, Equatable {
     /// The conversation they're from.
-    public let conversation: ConversationID
+    public let conversation: MemoryConversation
     /// Its last exchanges read already: context only.
     public let earlier: [MemoryObservation]
     /// Its exchanges since: what's read now.
@@ -233,7 +247,7 @@ public struct ExtractionInput: Codable, Sendable, Equatable {
     public let existingFacts: [MemoryFact]
 
     public init(
-        conversation: ConversationID,
+        conversation: MemoryConversation,
         earlier: [MemoryObservation] = [],
         new: [MemoryObservation],
         generation: MemoryGeneration,

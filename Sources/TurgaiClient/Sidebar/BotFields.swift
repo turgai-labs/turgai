@@ -8,7 +8,7 @@ package struct BotFields: View {
     @Bindable package var store: StoreOf<BotForm>
 
     package var body: some View {
-        Form {
+        SheetFields {
             TextField("Name", text: $store.name)
             TextField("Instructions", text: $store.instructions, axis: .vertical).lineLimit(3...6)
             Picker("Runs on", selection: $store.provider) {
@@ -28,8 +28,6 @@ package struct BotFields: View {
                 TextField("Window", text: $store.contextWindow, prompt: Text("The model's own")).typedVerbatim()
             }
         }
-        .columnsFormStyle()
-        .task { store.send(.shown) }
     }
 }
 

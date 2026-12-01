@@ -4,13 +4,10 @@ import Hummingbird
 import HummingbirdElementary
 import HummingbirdWebSocket
 import NIOCore
-import TurgaiApplication
-import TurgaiDomain
-import TurgaiHail
 import TurgaiModels
+import TurgaiPeople
 import TurgaiPersistence
 import TurgaiSpaces
-import TurgaiTelegram
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials
@@ -24,16 +21,16 @@ extension TurgaiMainWebApp {
         let system = dependencies.system
         // The spaces the person is in, each as they see it.
         router.get { request, context in
-            guard let account = await TurgaiWebSupport.authenticatedAccount(from: request, auth: auth) else {
+            guard let account = try await TurgaiWebSupport.authenticatedAccount(from: request, auth: auth) else {
                 return TurgaiWebSupport.redirect(to: "/login")
             }
             let user = TurgaiWebSupport.userInfo(from: account)
-            let person = TurgaiDomain.UserID.account(account.id)
+            let person = TurgaiPeople.UserID.account(account.id)
             var spaces: [SpaceListing] = []
-            for id in try await system.singleton.proxy(SpaceDirectory.self, name: SpaceDirectory.singletonName)
-                .spaces(of: person)
-            {
-                if let listing = try await Space.identified(by: id, on: system).listing(for: person) {
+            for address in try await User.identified(by: person, on: system).spaces() {
+                if let listing = try await Space.identified(by: try TurgaiSpaces.SpaceID(address), on: system)
+                    .listing(for: person)
+                {
                     spaces.append(listing)
                 }
             }

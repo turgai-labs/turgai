@@ -5,11 +5,11 @@ import Foundation
 import Hail
 import Synchronization
 import Testing
-import TurgaiDomain
-import TurgaiHail
+import TurgaiAgents
+import TurgaiConversations
 import TurgaiObjects
 
-@testable import TurgaiApplication
+@testable import TurgaiPeople
 @testable import TurgaiSpaces
 
 /// An agent asked by a call that came from its own answer, through objects and nodes, is told it's
@@ -45,25 +45,25 @@ struct AskedByItselfTests {
             try await withClusterSystem("session", store: store, joining: objects, hostsVirtualActors: false) {
                 sessionNode in
                 // Each node offers the agents, as each node's sessions do.
-                _ = try await Agent.offered([Role("planner")], in: askedIn, on: objects)
-                let offered = try await Agent.offered([Role("planner")], in: askedIn, on: sessionNode)
+                _ = try await Agent.offered([Role("planner")], in: try SpaceID(askedIn), on: objects)
+                let offered = try await Agent.offered([Role("planner")], in: try SpaceID(askedIn), on: sessionNode)
                 let writing = ObjectSession(
-                    in: AsAPerson.person.space,
+                    in: try SpaceID(AsAPerson.person.space),
                     objects: try await DynamicObjects.of(AsAPerson.person.space, on: sessionNode),
                     actorSystem: sessionNode, agents: offered)
                 let script = try Script(
-                    code: Self.relay, type: "Relay", uses: await writing.others(except: "Relay").uses)
+                    code: Self.relay, type: "Relay", uses: try await writing.others(except: "Relay").uses)
                 _ = try await DynamicObjects.of(AsAPerson.person.space, on: sessionNode).create(
                     name: "Relay", spec: .new(script))
 
                 // The planner's turn calls objects as its tools do, from the other node.
                 turn.uses(
                     ObjectSession(
-                        in: AsAPerson.person.space,
+                        in: try SpaceID(AsAPerson.person.space),
                         objects: try await DynamicObjects.of(AsAPerson.person.space, on: sessionNode),
                         actorSystem: sessionNode, agents: offered))
                 let asking = ObjectSession(
-                    in: AsAPerson.person.space,
+                    in: try SpaceID(AsAPerson.person.space),
                     objects: try await DynamicObjects.of(AsAPerson.person.space, on: sessionNode),
                     actorSystem: sessionNode, agents: offered)
                 let answer = try await asking.invoke(

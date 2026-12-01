@@ -8,23 +8,27 @@ import TurgaiModels
 /// joins one, and Spaces lists every space, archived ones too.
 ///
 /// It runs along `axis`: down a Mac's panel, across a phone's.
-package struct SpaceRail: View {
-    let store: StoreOf<SidebarFeature>
-    let axis: Axis
-
-    package init(store: StoreOf<SidebarFeature>, axis: Axis = .vertical) {
-        self.store = store
-        self.axis = axis
+struct SpaceRail: View {
+    struct Actions {
+        let switchTo: (SpaceID) -> Void
+        /// + : make or join one.
+        let add: () -> Void
+        /// Every space.
+        let all: () -> Void
     }
 
-    package var body: some View {
+    let choices: [SidebarFeature.SpaceChoice]
+    let actions: Actions
+    let axis: Axis
+
+    var body: some View {
         switch axis {
         case .vertical:
             ScrollView {
                 VStack(spacing: 12) {
-                    SpaceTiles(store: store, axis: axis)
+                    SpaceTiles(choices: choices, axis: axis, switchTo: actions.switchTo)
                     // What acts on the spaces, right after them: one made or joined, and every space.
-                    VStack(spacing: 4) { RailButtons(store: store) }
+                    VStack(spacing: 4) { RailButtons(add: actions.add, all: actions.all) }
                 }
                 // The rail's breadth, so what's drawn just outside a tile isn't cut off.
                 .frame(maxWidth: .infinity)
@@ -37,11 +41,12 @@ package struct SpaceRail: View {
                 ScrollView(.horizontal) {
                     // As tall as the system's own floating tab bar: 62 points, its 30-point tiles in the
                     // middle, and what's drawn just outside one isn't cut off.
-                    SpaceTiles(store: store, axis: axis).padding(.horizontal, 14).padding(.vertical, 16)
+                    SpaceTiles(choices: choices, axis: axis, switchTo: actions.switchTo)
+                        .padding(.horizontal, 14).padding(.vertical, 16)
                 }
                 .scrollIndicators(.never)
                 // What acts on the spaces stays in reach, however many there are.
-                HStack(spacing: 4) { RailButtons(store: store) }
+                HStack(spacing: 4) { RailButtons(add: actions.add, all: actions.all) }
             }
         }
     }
@@ -49,14 +54,15 @@ package struct SpaceRail: View {
 
 /// The spaces' tiles, one after another along `axis`.
 private struct SpaceTiles: View {
-    let store: StoreOf<SidebarFeature>
+    let choices: [SidebarFeature.SpaceChoice]
     let axis: Axis
+    let switchTo: (SpaceID) -> Void
 
     var body: some View {
         let along = axis == .vertical ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
         along {
-            ForEach(store.spaceChoices) { (choice: SidebarFeature.SpaceChoice) in
-                SpaceTile(choice: choice) { store.send(.spaceSwitched(choice.id)) }
+            ForEach(choices) { (choice: SidebarFeature.SpaceChoice) in
+                SpaceTile(choice: choice) { switchTo(choice.id) }
             }
         }
     }
@@ -64,11 +70,12 @@ private struct SpaceTiles: View {
 
 /// What acts on the spaces: one made or joined, and every space.
 private struct RailButtons: View {
-    let store: StoreOf<SidebarFeature>
+    let add: () -> Void
+    let all: () -> Void
 
     var body: some View {
-        RailButton(symbol: "plus", help: "Make or join a space") { store.send(.addSpaceTapped) }
-        RailButton(symbol: "square.grid.2x2", help: "All spaces (⌘K)") { store.send(.spacesTapped) }
+        RailButton(symbol: "plus", help: "Make or join a space", action: add)
+        RailButton(symbol: "square.grid.2x2", help: "All spaces (⌘K)", action: all)
     }
 }
 
@@ -116,56 +123,65 @@ private struct SpaceTile: View {
 /// The shown space's conversations, the latest first, a dot marking one with something new, under
 /// Conversations and New conversation while the space is in use; then its tasks. A conversation
 /// renames, is left or is deleted from its menu; `open` opens one.
-package struct ConversationList<Above: View>: View {
-    let store: StoreOf<SidebarFeature>
-    let open: (ConversationID) -> Void
-    /// What scrolls with the conversations, above them.
-    let above: Above
+struct ConversationList<Above: View, Below: View>: View {
+    typealias Presentation = ConversationListPresentation
+    typealias Actions = ConversationListActions
 
-    package init(
-        store: StoreOf<SidebarFeature>, open: @escaping (ConversationID) -> Void, @ViewBuilder above: () -> Above
-    ) {
-        self.store = store
-        self.open = open
-        self.above = above()
-    }
+    let presentation: Presentation
+    let actions: Actions
+    /// What scrolls with the conversations, above them, and below them.
+    @ViewBuilder let above: Above
+    @ViewBuilder let below: Below
 
-    package var body: some View {
+    var body: some View {
         ScrollView {
             // Grouped by nearness: a section's rows close together and its label close to them, the
             // sections far apart.
             LazyVStack(alignment: .leading, spacing: 0) {
                 above
-                if !store.entries.isEmpty || store.canStartConversation {
-                    ConversationsHeading(space: store.shownSpace?.name, canStart: store.canStartConversation) {
-                        store.send(.newConversationTapped)
-                    }
+                if presentation.headsConversations {
+                    ConversationsHeading(
+                        space: presentation.spaceName, canStart: presentation.canStart, start: actions.start
+                    )
                     .padding(.top, 16)
                     VStack(alignment: .leading, spacing: 0) {
-                        ForEach(store.entries) { (entry: SidebarFeature.Entry) in
-                            ConversationLine(entry: entry, hue: store.shownSpaceHue) {
-                                open(entry.id)
-                            }
-                            .contextMenu {
-                                ForEach(entry.menu) { (item: SidebarFeature.ConversationMenuItem) in
-                                    ConversationMenuButton(item: item) {
-                                        store.send(.conversationMenuPicked(entry.id, item))
+                        ForEach(presentation.entries) { (entry: SidebarFeature.Entry) in
+                            ConversationLine(entry: entry, hue: presentation.hue) { actions.open(entry.id) }
+                                .contextMenu {
+                                    ForEach(entry.menu) { (item: SidebarFeature.ConversationMenuItem) in
+                                        ConversationMenuButton(item: item) { actions.menuPicked(entry.id, item) }
                                     }
                                 }
-                            }
-                            .transition(.opacity)
+                                .transition(.opacity)
                         }
                     }
                 }
-                TasksSection(store: store.scope(\.tasks, action: \.tasks))
+                below
             }
             .padding(.horizontal, 8)
             .padding(.bottom, 16)
-            // A conversation or a task coming, going or moving up fades and moves into its place.
-            .animation(.smooth(duration: 0.25), value: store.entries.map(\.id))
-            .animation(.smooth(duration: 0.25), value: store.tasks.rows.ids)
+            // A conversation coming, going or moving up fades and moves into its place.
+            .animation(.smooth(duration: 0.25), value: presentation.entries.map(\.id))
         }
     }
+}
+
+/// What the shown space's conversations show.
+struct ConversationListPresentation: Equatable {
+    /// Whether its conversations are listed under their heading: while the space is in use.
+    let headsConversations: Bool
+    /// The shown space's name, when one is shown.
+    let spaceName: String?
+    let canStart: Bool
+    let entries: [SidebarFeature.Entry]
+    let hue: SpaceHue
+}
+
+/// What the shown space's conversations can do.
+struct ConversationListActions {
+    let open: (ConversationID) -> Void
+    let start: () -> Void
+    let menuPicked: (ConversationID, SidebarFeature.ConversationMenuItem) -> Void
 }
 
 /// A section's label in the shown space's column: a signpost in small capitals, tracked and muted,
@@ -234,27 +250,23 @@ private struct ConversationMenuButton: View {
 
 /// The shown space, heading its conversations: its name over what it is; for its admins, the name
 /// is a menu that invites people to it, renames it, and archives it, or unarchives it.
-package struct SpaceHeading: View {
-    let name: String
-    let archived: Bool
-    /// How many people are in it, when there's more than one.
-    let people: Int?
-    /// What its menu offers, when its person is one of its admins: nothing otherwise.
-    let menu: [SidebarFeature.SpaceMenuItem]
-    let pick: (SidebarFeature.SpaceMenuItem) -> Void
-
-    package init(
-        name: String, archived: Bool, people: Int?, menu: [SidebarFeature.SpaceMenuItem],
-        pick: @escaping (SidebarFeature.SpaceMenuItem) -> Void
-    ) {
-        self.name = name
-        self.archived = archived
-        self.people = people
-        self.menu = menu
-        self.pick = pick
+struct SpaceHeading: View {
+    struct Presentation: Equatable {
+        let name: String
+        let archived: Bool
+        /// How many people are in it, when there's more than one.
+        let people: Int?
+        /// What its menu offers, when its person is one of its admins: nothing otherwise.
+        let menu: [SidebarFeature.SpaceMenuItem]
     }
 
-    package var body: some View {
+    let presentation: Presentation
+    let pick: (SidebarFeature.SpaceMenuItem) -> Void
+
+    private var name: String { presentation.name }
+    private var menu: [SidebarFeature.SpaceMenuItem] { presentation.menu }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             if !menu.isEmpty {
                 Menu {
@@ -276,7 +288,7 @@ package struct SpaceHeading: View {
             } else {
                 SpaceName(name: name)
             }
-            SpaceDetail(archived: archived, people: people)
+            SpaceDetail(archived: presentation.archived, people: presentation.people)
         }
     }
 }
@@ -364,13 +376,22 @@ package struct SpacesPanel<RailFoot: View>: View {
 
     package var body: some View {
         let column = SpaceColumn(
-            store: store, pages: pages, openConversation: openConversation, openPage: openPage,
-            openPageInWindow: openPageInWindow)
+            presentation: store.column,
+            actions: .init(
+                menuPicked: { store.send(.spaceMenuPicked($0)) },
+                conversations: .init(
+                    open: openConversation, start: { store.send(.newConversationTapped) },
+                    menuPicked: { store.send(.conversationMenuPicked($0, $1)) })),
+            pages: { PageTiles(store: pages, open: openPage, openInWindow: openPageInWindow) },
+            tasks: { TasksSection(store: store.scope(\.tasks, action: \.tasks)) })
+        let railActions = SpaceRail.Actions(
+            switchTo: { store.send(.spaceSwitched($0)) }, add: { store.send(.addSpaceTapped) },
+            all: { store.send(.spacesTapped) })
         switch rail {
         case .vertical:
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
-                    SpaceRail(store: store)
+                    SpaceRail(choices: store.spaceChoices, actions: railActions, axis: .vertical)
                     railFoot.padding(.bottom, 12)
                 }
                 Rectangle().fill(Color.turgaiInk.opacity(0.15)).frame(width: 1).padding(.vertical, 8)
@@ -381,7 +402,7 @@ package struct SpacesPanel<RailFoot: View>: View {
             // own tab bars do.
             column.safeAreaInset(edge: .bottom, spacing: 0) {
                 HStack(spacing: 8) {
-                    SpaceRail(store: store, axis: .horizontal)
+                    SpaceRail(choices: store.spaceChoices, actions: railActions, axis: .horizontal)
                     railFoot.padding(.trailing, 12)
                 }
                 .clipShape(.capsule)
@@ -411,34 +432,66 @@ extension SpacesPanel where RailFoot == EmptyView {
 
 /// The shown space's column: its heading, whose menu acts on it; its pages, as small widgets; and
 /// its conversations. Each opens beside it.
-private struct SpaceColumn: View {
-    let store: StoreOf<SidebarFeature>
-    let pages: StoreOf<PagesFeature>
-    let openConversation: (ConversationID) -> Void
-    let openPage: (PageAddress) -> Void
-    let openPageInWindow: ((PageAddress) -> Void)?
+private struct SpaceColumn<Pages: View, Tasks: View>: View {
+    typealias Presentation = SpaceColumnPresentation
+    typealias Actions = SpaceColumnActions
+
+    let presentation: Presentation
+    let actions: Actions
+    @ViewBuilder let pages: Pages
+    @ViewBuilder let tasks: Tasks
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SpaceHeading(
-                name: store.shownSpaceName, archived: store.shownSpaceIsArchived, people: store.shownSpacePeople,
-                menu: store.shownSpaceMenu
-            ) {
-                store.send(.spaceMenuPicked($0))
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            // On the conversations' names' edge: the list's 8 and a line's 10.
-            .padding(.leading, 18)
-            .padding(.trailing, 10)
-            .padding(.vertical, 12)
+            SpaceHeading(presentation: presentation.heading, pick: actions.menuPicked)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // On the conversations' names' edge: the list's 8 and a line's 10.
+                .padding(.leading, 18)
+                .padding(.trailing, 10)
+                .padding(.vertical, 12)
             // The column's head, ruled as the rail is: what's listed scrolls under it here.
             Rectangle().fill(Color.turgaiInk.opacity(0.15)).frame(height: 1)
-            ConversationList(store: store, open: openConversation) {
-                PageTiles(store: pages, open: openPage, openInWindow: openPageInWindow)
+            if let failure = presentation.failure {
+                ScreenFailureView(failure, what: "Your conversations can't be read")
+            } else {
+                ConversationList(
+                    presentation: presentation.conversations, actions: actions.conversations,
+                    above: { pages }, below: { tasks })
             }
-            if let error = store.error {
-                Text(error).font(.callout).foregroundStyle(Color.turgaiAccent).padding(12)
+            if let problem = presentation.problem {
+                Text(problem).font(.callout).foregroundStyle(Color.turgaiAccent).padding(12)
             }
         }
+    }
+}
+
+/// What the shown space's column shows.
+private struct SpaceColumnPresentation: Equatable {
+    let heading: SpaceHeading.Presentation
+    /// Why its conversations can't be read, when they can't.
+    let failure: ScreenFailure?
+    let conversations: ConversationListPresentation
+    /// Why what was asked of it last didn't work, when it didn't.
+    let problem: String?
+}
+
+/// What the shown space's column can do.
+private struct SpaceColumnActions {
+    let menuPicked: (SidebarFeature.SpaceMenuItem) -> Void
+    let conversations: ConversationListActions
+}
+
+// What the shown space's column shows, as the sidebar's state has it.
+extension SidebarFeature.State {
+    fileprivate var column: SpaceColumnPresentation {
+        let failure: ScreenFailure? = if case .failed(let failure) = lists { failure } else { nil }
+        return .init(
+            heading: .init(
+                name: shownSpaceName, archived: shownSpaceIsArchived, people: shownSpacePeople, menu: shownSpaceMenu),
+            failure: failure,
+            conversations: .init(
+                headsConversations: headsConversations, spaceName: shownSpace?.name, canStart: canStartConversation,
+                entries: Array(entries), hue: shownSpaceHue),
+            problem: problem)
     }
 }

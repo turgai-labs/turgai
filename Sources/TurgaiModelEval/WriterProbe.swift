@@ -2,8 +2,8 @@ import AnyLanguageModel
 import Foundation
 import Hail
 import TurgaiAgents
-import TurgaiApplication
 import TurgaiObjects
+import TurgaiPeople
 import TurgaiPersistence
 import TurgaiSpaces
 

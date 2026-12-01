@@ -1,5 +1,6 @@
 import ComposableArchitecture
 import Foundation
+import OSLog
 import SwiftUI
 import TurgaiModels
 
@@ -26,6 +27,9 @@ package enum StampFill: Equatable {
 /// something was last said in first, and every space, archived ones too, in a list; the one shown,
 /// with its conversations, the one something was last said in first; the one open; and which have
 /// something new since they were last open.
+/// What the sidebar does that no one sees, as Console shows it.
+private let log = Logger(subsystem: "Turgai", category: "sidebar")
+
 @Reducer
 package struct SidebarFeature {
     package init() {}
@@ -125,17 +129,30 @@ package struct SidebarFeature {
         package var id: SpaceSummary.Status { status }
     }
 
+    /// Their spaces and conversations, read together.
+    package struct Lists: Equatable {
+        package var spaces: [SpaceSummary]
+        package var conversations: IdentifiedArrayOf<Row>
+
+        package init(spaces: [SpaceSummary], conversations: IdentifiedArrayOf<Row>) {
+            self.spaces = spaces
+            self.conversations = conversations
+        }
+    }
+
     @ObservableState
     package struct State: Equatable {
         /// Who the sidebar is for: none until the window has someone signed in.
         package var session: Session?
-        package var spaces: [SpaceSummary] = []
-        package var conversations: IdentifiedArrayOf<Row> = []
+        /// Their spaces and conversations, as they're read.
+        package var lists: Screen<Lists> = .loading
         package var selected: ConversationID?
-        /// The space shown: the open conversation's, or the one picked; the first before either.
+        /// The space shown: the open conversation's, or the one picked; the first listed before
+        /// either, and in place of one no longer listed. None only while none is.
         package var shownSpaceID: SpaceID?
-        /// What went wrong reading or starting conversations, when something did.
-        package var error: String?
+        /// Why the last thing asked of it, such as starting a conversation or a new name, wasn't
+        /// done, when it wasn't.
+        package var problem: String?
         /// How many people each space has, by its id, once they're counted.
         package var peopleCounts: [SpaceID: Int] = [:]
         /// The shown space's tasks, under its conversations.
@@ -153,9 +170,28 @@ package struct SidebarFeature {
             conversations[id: id].flatMap { row in spaces.first { $0.id == row.spaceID } }
         }
 
-        /// The space shown: the open conversation's, or the one picked; the first before either.
+        /// The space shown, as it's listed.
         package var shownSpace: SpaceSummary? {
-            shownSpaceID.flatMap { id in spaces.first { $0.id == id } } ?? spaces.first
+            shownSpaceID.flatMap { id in spaces.first { $0.id == id } }
+        }
+
+        /// Their spaces, as listed: none while they're read, or when they can't be.
+        package var spaces: [SpaceSummary] { lists.loaded?.spaces ?? [] }
+        /// Their conversations, as listed: none while they're read, or when they can't be.
+        package var conversations: IdentifiedArrayOf<Row> { lists.loaded?.conversations ?? [] }
+
+        /// What's listed changed by `change`: only once it's listed, as nothing changes what isn't.
+        mutating func changing(_ change: (inout Lists) -> Void) {
+            guard case .loaded(var listed) = lists else { return }
+            change(&listed)
+            lists = .loaded(listed)
+        }
+
+        /// The spaces listed as `spaces` lists them; the first shown in place of one no longer
+        /// listed, or when none was shown yet.
+        mutating func list(_ spaces: [SpaceSummary]) {
+            changing { $0.spaces = spaces }
+            if !spaces.contains(where: { $0.id == shownSpaceID }) { shownSpaceID = spaces.first?.id }
         }
 
         /// How many people are in the shown space, once they're counted, when there's more than one.
@@ -241,6 +277,9 @@ package struct SidebarFeature {
 
         /// Whether New conversation is offered: not while the shown space is archived.
         package var canStartConversation: Bool { !shownSpaceIsArchived }
+
+        /// Whether the conversations are headed: while there are some, or one can be started.
+        package var headsConversations: Bool { !entries.isEmpty || canStartConversation }
     }
 
     package enum Action {
@@ -255,7 +294,10 @@ package struct SidebarFeature {
         case spacesRead([SpaceSummary])
         /// What their conversations are now, as the connection, made again, tells.
         case conversationsRead([Conversation])
+        /// Something asked of it wasn't done, and why.
         case failed(String)
+        /// Their spaces and conversations can't be read, and why.
+        case listsFailed(Failure)
         case selected(ConversationID)
         /// `count` people are in the space `spaceID`.
         case peopleCounted(SpaceID, Int)
@@ -334,9 +376,10 @@ package struct SidebarFeature {
             return .cancel(id: CancelID.hearing)
 
         case .loaded(let spaces, let conversations):
-            state.spaces = spaces
-            state.conversations = IdentifiedArray(uniqueElements: conversations.map { Row($0) })
-            state.error = nil
+            state.lists = .loaded(
+                Lists(spaces: [], conversations: IdentifiedArray(uniqueElements: conversations.map { Row($0) })))
+            state.list(spaces)
+            state.problem = nil
             if let selected = state.selected, state.conversations[id: selected] != nil { return .none }
             // The latest is shown first; with none, a new one in the space shown, when there's one.
             if let latest = state.conversations.first {
@@ -346,15 +389,27 @@ package struct SidebarFeature {
             return start(in: space.id, as: state.session)
 
         case .spacesRead(let spaces):
-            state.spaces = spaces
-            if let shown = state.shownSpaceID, !spaces.contains(where: { $0.id == shown }) { state.shownSpaceID = nil }
+            // Joined again as the connection came back, before they were read: its conversations
+            // come next.
+            if case .loading = state.lists { state.lists = .loaded(Lists(spaces: [], conversations: [])) }
+            state.list(spaces)
             return .none
 
         case .conversationsRead(let conversations):
+            // Joined again as the connection came back, before they were read: its spaces come too.
+            if case .loading = state.lists { state.lists = .loaded(Lists(spaces: [], conversations: [])) }
             return read(conversations, &state)
 
         case .failed(let why):
-            state.error = why
+            state.problem = why
+            return .none
+
+        case .listsFailed(.screen(let failure)):
+            state.lists = .failed(failure)
+            return .none
+
+        case .listsFailed(.disconnected):
+            // Joined again as the connection is back, which tells what they are then.
             return .none
 
         case .selected(let id):
@@ -372,46 +427,51 @@ package struct SidebarFeature {
             return start(in: space.id, as: state.session)
 
         case .started(let conversation):
-            state.conversations.insert(Row(conversation), at: 0)
+            state.changing { $0.conversations.insert(Row(conversation), at: 0) }
             return select(conversation.id, &state)
 
         case .conversationJoined(let conversation):
             // A new one comes first, marked; one listed already is only called as it's called now.
             guard state.conversations[id: conversation.id] == nil else {
-                state.conversations[id: conversation.id]?.title = conversation.title
+                state.changing { $0.conversations[id: conversation.id]?.title = conversation.title }
                 return .none
             }
-            state.conversations.insert(Row(conversation, unread: true), at: 0)
+            state.changing { $0.conversations.insert(Row(conversation, unread: true), at: 0) }
             return .none
 
         case .conversationSaid(let conversation):
             // To the top, as the latest; marked when it isn't the one open.
             let unread = conversation.id != state.selected
-            state.conversations.remove(id: conversation.id)
-            state.conversations.insert(Row(conversation, unread: unread), at: 0)
+            state.changing {
+                $0.conversations.remove(id: conversation.id)
+                $0.conversations.insert(Row(conversation, unread: unread), at: 0)
+            }
             return .none
 
         case .conversationTitled(let conversation):
-            state.conversations[id: conversation.id]?.title = conversation.title
+            state.changing { $0.conversations[id: conversation.id]?.title = conversation.title }
             return .none
 
         case .spaceJoined(let space), .spaceListed(let space):
             // A new one comes last, as the latest joined; one listed already is as it lists itself now.
-            if let index = state.spaces.firstIndex(where: { $0.id == space.id }) {
-                state.spaces[index] = space
+            var spaces = state.spaces
+            if let index = spaces.firstIndex(where: { $0.id == space.id }) {
+                spaces[index] = space
             } else {
-                state.spaces.append(space)
+                spaces.append(space)
             }
+            state.list(spaces)
             return .none
 
         case .spaceLeft(let id):
-            // The rail's first is shown in its place.
-            state.spaces.removeAll { $0.id == id }
-            if state.shownSpaceID == id { state.shownSpaceID = nil }
+            // The first is shown in its place.
+            state.list(state.spaces.filter { $0.id != id })
             return .none
 
         case .conversationLeft(let id):
-            guard let row = state.conversations.remove(id: id), state.selected == id else { return .none }
+            guard let row = state.conversations[id: id] else { return .none }
+            state.changing { $0.conversations.remove(id: id) }
+            guard state.selected == id else { return .none }
             return openInsteadOf(row, &state)
 
         case .conversationMenuPicked(let id, let item):
@@ -425,7 +485,7 @@ package struct SidebarFeature {
             let space = state.spaces[index]
             let changed = SpaceSummary(
                 id: id, name: space.name, permissions: space.permissions, status: status)
-            state.spaces[index] = changed
+            state.changing { $0.spaces[index] = changed }
             // Archived while it's shown, it's off the rail: the rail's first is shown instead.
             guard status == .archived, id == state.shownSpace?.id, let next = state.spaceChoices.first else {
                 return .send(.delegate(.spaceChanged(changed)))
@@ -456,21 +516,21 @@ package struct SidebarFeature {
             return rename(renaming, as: session)
 
         case .renamed(let id, let title):
-            state.conversations[id: id]?.title = title
+            state.changing { $0.conversations[id: id]?.title = title }
             return .none
 
         case .spaceRenamed(let space):
             guard let index = state.spaces.firstIndex(where: { $0.id == space.id }) else { return .none }
-            state.spaces[index] = space
+            state.changing { $0.spaces[index] = space }
             return .none
 
         case .tasks(.delegate(.failed(let why))):
-            state.error = why
+            state.problem = why
             return .none
 
         case .destination(.presented(.addingSpace(.delegate(.added(let space))))):
             state.destination = nil
-            if !state.spaces.contains(where: { $0.id == space.id }) { state.spaces.append(space) }
+            if !state.spaces.contains(where: { $0.id == space.id }) { state.list(state.spaces + [space]) }
             return switchSpace(to: space.id, &state)
 
         case .destination(.presented(.alert(.archiveConfirmed(let id)))):
@@ -495,7 +555,7 @@ package struct SidebarFeature {
         for conversation in conversations {
             rows.append(Row(conversation, unread: before[id: conversation.id]?.unread ?? false))
         }
-        state.conversations = rows
+        state.changing { $0.conversations = rows }
         guard let open = state.selected, rows[id: open] == nil, let gone = before[id: open] else { return .none }
         return openInsteadOf(gone, &state)
     }
@@ -527,7 +587,7 @@ package struct SidebarFeature {
                 else { throw LiveSocketError.refused }
                 await send(.loaded(spaces, conversations))
             } catch {
-                await send(.failed("Couldn't read your conversations."))
+                await send(.listsFailed(Failure(error)))
             }
             for await event in heard {
                 switch event.payload {
@@ -545,7 +605,15 @@ package struct SidebarFeature {
             }
             // Cancelled: left, though what's cancelled can't wait for it itself.
             let left = joined
-            await Task { for topic in left { try? await chat.perform(.leave(topic)) } }.value
+            await Task {
+                for topic in left {
+                    do {
+                        try await chat.perform(.leave(topic))
+                    } catch {
+                        log.info("Not left \(String(describing: topic), privacy: .public): \(error, privacy: .public)")
+                    }
+                }
+            }.value
         }
     }
 
@@ -553,8 +621,8 @@ package struct SidebarFeature {
     private func select(_ id: ConversationID, _ state: inout State) -> Effect<Action> {
         state.selected = id
         state.shownSpaceID = state.conversations[id: id]?.spaceID ?? state.shownSpaceID
-        state.conversations[id: id]?.unread = false
-        state.error = nil
+        state.changing { $0.conversations[id: id]?.unread = false }
+        state.problem = nil
         return .merge(.send(.delegate(.open(id))), countPeople(in: state.shownSpace, of: state))
     }
 
@@ -600,17 +668,17 @@ package struct SidebarFeature {
         case .invite:
             guard let session = state.session else { return .none }
             state.destination = .inviting(Inviting.State(session: session, space: space))
-            return .none
+            return .send(.destination(.presented(.inviting(.shown))))
 
         case .bots:
             guard let session = state.session else { return .none }
             state.destination = .bots(SpaceBots.State(session: session, space: space))
-            return .none
+            return .send(.destination(.presented(.bots(.shown))))
 
         case .connections:
             guard let session = state.session else { return .none }
             state.destination = .connections(SpaceConnections.State(session: session, space: space))
-            return .none
+            return .send(.destination(.presented(.connections(.shown))))
 
         case .rename:
             state.destination = .renaming(Renaming.State(subject: .space(space.id), name: space.name))
@@ -650,8 +718,11 @@ package struct SidebarFeature {
     private func countPeople(in space: SpaceSummary?, of state: State) -> Effect<Action> {
         guard let space, state.peopleCounts[space.id] == nil, let session = state.session else { return .none }
         return .run { send in
-            if let people = try? await server.people(session, space.id) {
-                await send(.peopleCounted(space.id, people.count))
+            // Uncounted, the space's people go unsaid: it's counted again as it's shown again.
+            do {
+                await send(.peopleCounted(space.id, try await server.people(session, space.id).count))
+            } catch {
+                log.info("A space's people not counted: \(error, privacy: .public)")
             }
         }
     }
