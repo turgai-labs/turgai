@@ -623,7 +623,7 @@ public distributed actor DynamicObject: DiscoverableActor, AccessControlled {
             if try await describe().conforms.contains(Previewed.name) {
                 // A preview that doesn't show leaves the page as it is, shown without one.
                 do {
-                    // A preview is looked at, not used: its buttons do nothing.
+                    // A preview is looked at, not used: it has nothing to press.
                     let previewed = try await instance.showing("preview").shown.decode(Preview.self)
                     _ = try Widget(previewed.layout)
                     preview = previewed

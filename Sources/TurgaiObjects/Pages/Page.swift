@@ -16,7 +16,7 @@ public enum Page {
 
     /// The protocol, as object code is told of it, beside the values its requirement takes.
     public static let declaration = """
-        /// Conforming to it makes the object a page people can open. What they press, type, switch or choose there runs what the layout says.
+        /// Conforming to it makes the object a page people can open: made for anyone who uses it, not for developers, clear and appealing to look at and easy to use. What they press, type, switch or choose there runs what the layout says.
         protocol Page: Actor {
             /// What they see.
             var layout: Layout { get }
@@ -134,7 +134,7 @@ public enum Previewed {
 
     /// The protocol, as object code is told of it.
     public static let declaration = """
-        /// Conforming to it gives the object's page a preview, like a widget, shown before the page is opened.
+        /// Conforming to it gives the object's page a preview, like a widget, shown before the page is opened: made for anyone who sees it, clear and appealing at a glance.
         protocol Previewed: Actor {
             /// What the preview shows, and at which size.
             var preview: Preview { get }

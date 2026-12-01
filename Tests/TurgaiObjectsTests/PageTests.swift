@@ -241,7 +241,8 @@ struct PageTests {
         }
     }
 
-    /// A page conforming to `Previewed` gives a preview of its own; one that doesn't, none.
+    /// A page conforming to `Previewed` gives a preview of its own; one that doesn't, none. A
+    /// preview shows only what's read at a glance: a button in one isn't Swift its code can write.
     @Test(.timeLimit(.minutes(1)))
     func aPageMayGiveAPreview() async throws {
         try await withClusterSystem(
@@ -256,7 +257,7 @@ struct PageTests {
                     }
 
                     var preview: Preview {
-                        .small(Layout(items: [.text(words: "\\(degrees)°")]))
+                        .small(PreviewLayout(items: [.text(words: "\\(degrees)°")]))
                     }
                 }
                 """
@@ -264,8 +265,14 @@ struct PageTests {
             let plain = try await made(menu, "Menu", named: "Menu", in: family, by: ann, on: node)
             #expect(
                 try await self.as(ann) { try await Previewed.preview(of: previewed) }
-                    == .small(Layout(items: [.text(words: "7°")])))
+                    == .small(PreviewLayout(items: [.text(words: "7°")])))
             #expect(try await self.as(ann) { try await Previewed.preview(of: plain) } == nil)
+            let pressable = weather.replacingOccurrences(
+                of: #".small(PreviewLayout(items: [.text(words: "\(degrees)°")]))"#,
+                with: #".small(PreviewLayout(items: [.button(label: "Refresh", action: {})]))"#)
+            #expect(pressable != weather)
+            #expect(
+                !(await ScriptInstance.problems(in: try Script(code: pressable, type: "Weather", uses: uses))).isEmpty)
         }
     }
 
@@ -381,7 +388,7 @@ struct PageTests {
             }
             #expect(
                 page.contains(
-                    "Protocols its code can conform to:\n- `Page`: conforming to it makes the object a page people can open. What they press, type, switch or choose there runs what the layout says. Its `layout`, a `Layout`, is what they see."
+                    "Protocols its code can conform to:\n- `Page`: conforming to it makes the object a page people can open: made for anyone who uses it, not for developers, clear and appealing to look at and easy to use. What they press, type, switch or choose there runs what the layout says. Its `layout`, a `Layout`, is what they see."
                 ), "\(page)")
             // No line of code to copy.
             #expect(!page.contains("{ get }"), "\(page)")
@@ -389,7 +396,7 @@ struct PageTests {
             #expect(page.components(separatedBy: "- `Page`").count == 2, "\(page)")
             #expect(
                 page.contains(
-                    "- `Previewed`: conforming to it gives the object's page a preview, like a widget, shown before the page is opened. Its `preview`, a `Preview`, is what the preview shows, and at which size."
+                    "- `Previewed`: conforming to it gives the object's page a preview, like a widget, shown before the page is opened: made for anyone who sees it, clear and appealing at a glance. Its `preview`, a `Preview`, is what the preview shows, and at which size."
                 ), "\(page)")
             // Explained by name, as anything its code can use is, with what it names next.
             let explained = try await self.as(ann) {
@@ -401,10 +408,10 @@ struct PageTests {
             let preview = try await self.as(ann) {
                 try await session.declaration("Preview", for: try await session.id(written: "menu"))
             }
-            #expect(preview.contains(".small(Layout), a square, 160 by 160 points."), "\(preview)")
+            #expect(preview.contains(".small(PreviewLayout), a square, 160 by 160 points."), "\(preview)")
             #expect(
                 preview.contains(
-                    ".medium(Layout), a rectangle as wide as two small ones side by side, 340 by 160 points."),
+                    ".medium(PreviewLayout), a rectangle as wide as two small ones side by side, 340 by 160 points."),
                 "\(preview)")
         }
     }
