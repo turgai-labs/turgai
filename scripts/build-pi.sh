@@ -27,10 +27,11 @@ for name in $private_packages; do
 done
 
 mkdir -p dist
-# The build's own scratch volume keeps what's built between runs.
+# The build's own scratch volume keeps what's built between runs. The sources go in on its input,
+# as this Mac has them: read through a mount, a file changed moments ago can come in cut short.
 # shellcheck disable=SC2086
-docker run --rm \
-    -v "$root":/src:ro \
+(cd "$root" && tar cf - --exclude=./.build --exclude=./.build-llama --exclude=./Clients --exclude=./.git \
+    --exclude=./dist .) | docker run --rm -i \
     $mounts \
     -v turgai-linux-release:/build \
     -v "$root/dist":/dist \
@@ -38,9 +39,7 @@ docker run --rm \
         set -e
         git config --global --add safe.directory '*'
         mkdir -p /work/norby
-        cd /src
-        tar cf - --exclude=./.build --exclude=./.build-llama --exclude=./Clients --exclude=./.git --exclude=./dist . \
-            | (cd /work/norby && tar xf -)
+        tar xf - -C /work/norby
         cd /work/norby
         $mirrors true
         swift build -c release --static-swift-stdlib --product Turgai --scratch-path /build
