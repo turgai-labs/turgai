@@ -36,6 +36,7 @@ public struct ObjectWriter: Sendable {
         CodableValues.rule,
         "Model data as algebraic data types: enums, with associated values, for alternatives, structs for records. Branch with `switch` and pattern matching, not string constants and if-else chains.",
         "Only the object goes in the file: code outside it never runs.",
+        "An object conforming to `Page` is a page people can open; conforming to `Previewed` too, its page has a preview, like a widget, shown before it's opened.",
     ]
 
     /// Writes the actor `type` for `task`, starting from `current` code when it's changed, with

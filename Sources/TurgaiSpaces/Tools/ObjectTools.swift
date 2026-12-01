@@ -1673,7 +1673,7 @@ public struct ObjectTools: Sendable {
 
     /// What the objects are for: the objects page says it, and its link starts with it.
     public static let description =
-        "Objects store information and perform actions. Open an object to see its current values and the actions you can call."
+        "Objects are like small apps at runtime: they store information and perform actions. Open an object to see its current values and the actions you can call."
 
     /// The link a turn starts from: going there shows the objects page, with what's here and the
     /// tools to find, make and use them.
@@ -1749,13 +1749,7 @@ public struct CreateObjectTool: HailCore.Tool {
 
     let session: ObjectSession
     public let name = "create_object"
-    /// What an object can be for people besides what it does: a page, with a preview, as its code
-    /// page's protocols say.
-    static let pages =
-        "An object conforming to `Page` is a page people can open; conforming to `Previewed` too, its page has a preview, like a widget, shown before it's opened."
-    public let description =
-        "Make an empty object for what's described, and open its code page, where its Swift is written and saved. "
-        + Self.pages
+    public let description = "Make a new object, written in Swift, which acts like a small app at runtime."
 
     init(session: ObjectSession) throws {
         self.session = session
@@ -2136,8 +2130,7 @@ public struct EditObjectTool: HailCore.Tool {
     /// Your objects, to choose from: the only ones it can change.
     let objects: YourObject
     public let name = "edit_object"
-    public let description =
-        "Open an object's code page, where its Swift is changed and saved. " + CreateObjectTool.pages
+    public let description = "Open an object's code page, where its Swift is changed and saved."
     private let parameters: GenerationSchema
 
     init(session: ObjectSession, objects: [ObjectID]) throws {

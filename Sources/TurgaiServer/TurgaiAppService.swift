@@ -557,11 +557,13 @@ struct TurnToolSources: Sendable {
             linking: linking,
             includeConversationTools: context.agentID.role != .toolRun
         )
-        // Hail's files and agent messaging, for the agents granted them.
+        // Of Hail's own tools, messaging other agents, for the agents granted it. Its clock is
+        // offered with the node's tools already; its files aren't offered: what people ask to have
+        // made is an object, and files will be reached through one.
         if context.agentID.role != .toolRun {
             tools.tools =
                 try await actorSystem.agentRuntime.agentTools(for: context, actorSystem: actorSystem)
-                + tools.tools
+                .filter { $0 is AgentTool } + tools.tools
         }
         return tools
     }
