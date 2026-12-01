@@ -42,7 +42,7 @@ struct PageFeatureTests {
         heard.yield(LiveEvent(payload: .page(space: address.space, page: address.page, shown: first)))
         await store.receive(\.shown) { $0.content = .loaded(.shown(first)) }
         let order = try #require(PiecePath("page/order"))
-        await store.send(.pressed(order))
+        await store.send(.acted(order, .pressed))
         heard.yield(LiveEvent(payload: .page(space: address.space, page: address.page, shown: second)))
         await store.receive(\.shown) { $0.content = .loaded(.shown(second)) }
         // Another page's isn't taken.
@@ -55,7 +55,7 @@ struct PageFeatureTests {
         #expect(
             asked.value == [
                 .join(.page(space: address.space, page: address.page)),
-                .pressPage(space: address.space, page: address.page, path: order, version: 7),
+                .actOnPage(space: address.space, page: address.page, path: order, version: 7, event: .pressed),
                 .leave(.page(space: address.space, page: address.page)),
             ])
     }

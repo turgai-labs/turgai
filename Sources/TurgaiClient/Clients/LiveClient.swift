@@ -349,7 +349,7 @@ private actor LiveSocket {
             joined[topic, default: 0] -= 1
             if joined[topic] ?? 0 <= 0 { joined[topic] = nil }
         case .memory, .forgetMemory, .setRemembering, .archiveSpace, .unarchiveSpace, .leaveConversation,
-            .deleteConversation, .stopConversation, .changeSchedule, .cancelReminder, .pressPage, .answerRequest:
+            .deleteConversation, .stopConversation, .changeSchedule, .cancelReminder, .actOnPage, .answerRequest:
             break
         }
         let ref = PushRef()

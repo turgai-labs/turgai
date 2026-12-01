@@ -506,6 +506,8 @@ extension JSONValue {
     /// already one.
     public func declaredType(optional: Bool) -> String? {
         guard let type = swiftType else { return nil }
-        return optional && !type.hasSuffix("?") ? type + "?" : type
+        guard optional, !type.hasSuffix("?") else { return type }
+        // A closure that may be left out is an optional closure, not one returning an optional.
+        return type.contains("->") ? "(\(type))?" : type + "?"
     }
 }

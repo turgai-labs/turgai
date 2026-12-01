@@ -150,7 +150,8 @@ struct LiveTests {
         let order = try #require(PiecePath("page/order"))
         for ask in [
             LiveAsk.join(.objects(space: family)), .join(.pages(space: family)), .leave(.pages(space: family)),
-            .join(.page(space: family, page: menu)), .pressPage(space: family, page: menu, path: order, version: 7),
+            .join(.page(space: family, page: menu)),
+            .actOnPage(space: family, page: menu, path: order, version: 7, event: .switched(true)),
         ] {
             let push = LiveCommand.push(ref: ref, ask: ask)
             #expect(try JSONDecoder().decode(LiveCommand.self, from: JSONEncoder().encode(push)) == push)

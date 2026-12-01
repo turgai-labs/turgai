@@ -9,15 +9,15 @@ import TurgaiModels
 package struct PageContentView: View {
     package let content: Screen<PageFeature.State.Content>
     package let pressRefused: String?
-    package let press: @MainActor (PiecePath) -> Void
+    package let act: @MainActor (PiecePath, PieceEvent) -> Void
 
     package init(
         content: Screen<PageFeature.State.Content>, pressRefused: String?,
-        press: @escaping @MainActor (PiecePath) -> Void
+        act: @escaping @MainActor (PiecePath, PieceEvent) -> Void
     ) {
         self.content = content
         self.pressRefused = pressRefused
-        self.press = press
+        self.act = act
     }
 
     package var body: some View {
@@ -38,7 +38,7 @@ package struct PageContentView: View {
                         .padding(.top)
                 }
                 ScrollView {
-                    WidgetView(shown.widget, press: press).padding().frame(maxWidth: .infinity, alignment: .top)
+                    WidgetView(shown.widget, act: act).padding().frame(maxWidth: .infinity, alignment: .top)
                 }
             }
             .animation(.smooth, value: shown)
@@ -164,7 +164,7 @@ private struct Drawn: View {
     let widget: Mosaic.Widget
 
     var body: some View {
-        WidgetView(widget) { _ in }
+        WidgetView(widget) { _, _ in }
             .padding(16)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .allowsHitTesting(false)

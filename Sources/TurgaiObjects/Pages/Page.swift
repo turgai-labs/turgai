@@ -16,7 +16,7 @@ public enum Page {
 
     /// The protocol, as object code is told of it, beside the values its requirement takes.
     public static let declaration = """
-        /// Conforming to it makes the object a page people can open. What they press there runs what the layout says.
+        /// Conforming to it makes the object a page people can open. What they press, type, switch or choose there runs what the layout says.
         protocol Page: Actor {
             /// What they see.
             var layout: Layout { get }
@@ -25,22 +25,60 @@ public enum Page {
 }
 
 extension Page {
-    /// `Layout` as object code meets it: each button with what pressing it does, a closure, which
-    /// runs in the object that showed it.
+    /// `Layout` as object code meets it: each button with what pressing it does, and each field,
+    /// toggle, choice and date with what happens as it's used, closures, which run in the object
+    /// that showed them.
     public static var layoutSchema: JSONValue { withActions(Layout.jsonSchema) }
 
-    /// `schema`, each button case given its `action`.
+    /// What each kind of piece is given, by its case: each closure's name, type and what it is, and
+    /// whether it has to be given.
+    private static let handlers: [String: [(name: String, type: String, description: String, required: Bool)]] = [
+        "button": [("action", "() -> Void", "What pressing it does.", true)],
+        "textField": [
+            (
+                "onEditing", "(String) -> Void",
+                "What happens as words are typed: it's given them, once typing pauses.", false
+            ),
+            ("onSubmit", "(String) -> Void", "What happens when the words are submitted: it's given them.", false),
+        ],
+        "toggle": [
+            ("onChange", "(Bool) -> Void", "What happens when it's switched: it's given whether it's on.", true)
+        ],
+        "choice": [
+            (
+                "onChange", "(String) -> Void", "What happens when an option is chosen: it's given the option's value.",
+                true
+            )
+        ],
+        "dateField": [
+            (
+                "onChange", "(String) -> Void",
+                "What happens when a date is chosen: it's given it, written as `date` is.", true
+            )
+        ],
+    ]
+
+    /// `schema`, each case of a piece in `handlers` given its closures.
     private static func withActions(_ schema: JSONValue) -> JSONValue {
         switch schema {
         case .object(var members):
-            if case .object(var cases)? = members["properties"], cases.count == 1,
-                case .object(var button)? = cases["button"], case .object(var values)? = button["properties"]
+            if case .object(var cases)? = members["properties"], cases.count == 1, let kind = cases.keys.first,
+                let closures = handlers[kind], case .object(var piece)? = cases[kind],
+                case .object(var values)? = piece["properties"]
             {
-                values["action"] = [Discovery.swiftTypeKey: "() -> Void", "description": "What pressing it does."]
-                button["properties"] = .object(values)
-                button["required"] = .array((button["required"]?.arrayValue ?? []) + ["action"])
-                if let order = button["x-order"]?.arrayValue { button["x-order"] = .array(order + ["action"]) }
-                cases["button"] = .object(button)
+                var required = piece["required"]?.arrayValue ?? []
+                var order = piece["x-order"]?.arrayValue
+                for closure in closures {
+                    values[closure.name] = [
+                        Discovery.swiftTypeKey: .string(closure.type), "description": .string(closure.description),
+                    ]
+                    if closure.required { required.append(.string(closure.name)) }
+                    order?.append(.string(closure.name))
+                }
+                piece["properties"] = .object(values)
+                piece["required"] = .array(required)
+                if let order { piece["x-order"] = .array(order) }
+                cases[kind] = .object(piece)
                 members["properties"] = .object(cases)
                 return .object(members)
             }
@@ -63,12 +101,14 @@ extension Page {
         }
     }
 
-    /// Press the button at `path` of the layout `object` shows, as whoever has it open does: what
-    /// its code said the button does runs. Not taken once that layout is replaced, `version` no
-    /// longer the one shown.
-    /// - Returns: Whether the press was taken.
-    public static func press(_ path: PiecePath, on version: Int, of object: DynamicObject) async throws -> Bool {
-        try await object.press(path, on: version)
+    /// `event`, done to the piece at `path` of the layout `object` shows, as whoever has it open
+    /// does: what its code said happens runs. Not taken once that layout is replaced, `version` no
+    /// longer the one shown, or when the piece has nothing for that event.
+    /// - Returns: Whether it was taken.
+    public static func act(_ event: PieceEvent, at path: PiecePath, on version: Int, of object: DynamicObject)
+        async throws -> Bool
+    {
+        try await object.act(event, at: path, on: version)
     }
 
     /// Which layout `layout` is, by what it shows: the same layout, the same number, wherever and

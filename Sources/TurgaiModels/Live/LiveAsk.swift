@@ -95,9 +95,10 @@ public enum LiveAsk: Equatable, Sendable {
     /// The reminder with this name in the space's chat cancelled, by whoever made it or someone
     /// who manages the space's tasks.
     case cancelReminder(in: TaskListing.Chat, of: SpaceID, named: String)
-    /// The button at `path` of the page pressed, on the layout it showed as `version`: not taken
+    /// `event` done to the piece at `path` of the page, on the layout it showed as `version`: a
+    /// button pressed, a field typed in, a toggle switched, an option or a date chosen. Not taken
     /// once that layout is replaced.
-    case pressPage(space: SpaceID, page: MadeObjectID, path: PiecePath, version: Int)
+    case actOnPage(space: SpaceID, page: MadeObjectID, path: PiecePath, version: Int, event: PieceEvent)
     /// The request with this id, waiting in the space, answered by one of those who may answer it.
     case answerRequest(space: SpaceID, id: UUID, answer: AccessAnswer)
 }
@@ -142,7 +143,7 @@ extension LiveAsk {
         case stopConversation = "conversation.stop"
         case changeSchedule = "schedule.change"
         case cancelReminder = "reminder.cancel"
-        case pressPage = "page.press"
+        case actOnPage = "page.act"
         case answerRequest = "request.answer"
     }
 
@@ -160,7 +161,7 @@ extension LiveAsk {
         case .stopConversation: .stopConversation
         case .changeSchedule: .changeSchedule
         case .cancelReminder: .cancelReminder
-        case .pressPage: .pressPage
+        case .actOnPage: .actOnPage
         case .answerRequest: .answerRequest
         }
     }

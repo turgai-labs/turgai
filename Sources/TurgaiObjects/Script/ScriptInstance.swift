@@ -211,14 +211,26 @@ public final class ScriptInstance {
         }
     }
 
+    /// A closure a shown value holds: by the place of what holds it among the `items` or `cells`
+    /// it's in, outermost first, `[1, 0]` for the first in the second, and its name there:
+    /// `action`, `onSubmit`, `onChange`.
+    public struct ActionKey: Hashable, Sendable {
+        public let place: [Int]
+        public let name: String
+
+        public init(place: [Int], name: String) {
+            self.place = place
+            self.name = name
+        }
+    }
+
     /// Its property `name`, as ``read(_:)`` reads it, with the closures in it apart: what it shows
-    /// without them, and each by its place among the `items` it's in, outermost first, `[1, 0]` for
-    /// the first in the second. A layout's buttons are its closures.
+    /// without them, and each by its place and name. A layout's buttons and fields are its closures.
     public func showing(_ name: String) async throws(CodeProblem) -> (
-        shown: JSONValue, actions: [[Int]: DoppelFunction]
+        shown: JSONValue, actions: [ActionKey: DoppelFunction]
     ) {
         do {
-            var actions: [[Int]: DoppelFunction] = [:]
+            var actions: [ActionKey: DoppelFunction] = [:]
             let shown = try Self.apart(try await object.value(of: name), at: [], into: &actions)
             return (try host.json(shown), actions)
         } catch {
@@ -227,12 +239,12 @@ public final class ScriptInstance {
     }
 
     /// `value` without its closures, each kept in `actions` by its place among the items it's in.
-    private static func apart(_ value: DoppelValue, at place: [Int], into actions: inout [[Int]: DoppelFunction])
-        throws -> Portable
-    {
+    private static func apart(
+        _ value: DoppelValue, at place: [Int], into actions: inout [ActionKey: DoppelFunction]
+    ) throws -> Portable {
         switch value {
         case .function(let function):
-            actions[place] = function
+            actions[ActionKey(place: place, name: "action")] = function
             return .null
         case .array(let values):
             return .array(try values.map { try apart($0, at: place, into: &actions) })
@@ -241,9 +253,9 @@ public final class ScriptInstance {
             for (name, member) in members {
                 switch member {
                 case .function(let function):
-                    // What it does isn't shown: it's run when it's pressed.
-                    actions[place] = function
-                case .array(let items) where name == "items":
+                    // What it does isn't shown: it's run when it's pressed, typed in or changed.
+                    actions[ActionKey(place: place, name: name)] = function
+                case .array(let items) where name == "items" || name == "cells":
                     var each: [Portable] = []
                     for (index, item) in items.enumerated() {
                         each.append(try apart(item, at: place + [index], into: &actions))
@@ -261,10 +273,10 @@ public final class ScriptInstance {
 
     /// Runs `action`, a closure its code made, as a message's method runs: what it printed and
     /// announced comes back, and a failure leaves it as a failed message does.
-    public func run(_ action: DoppelFunction) async throws -> ObjectReply {
+    public func run(_ action: DoppelFunction, with arguments: [Portable] = []) async throws -> ObjectReply {
         let run = Run()
         do {
-            _ = try await Run.$current.withValue(run) { try await action.call() }
+            _ = try await Run.$current.withValue(run) { try await action.call(arguments) }
             try await check()
             return ObjectReply(reply: .null, printed: run.printed, announced: run.announced)
         } catch {

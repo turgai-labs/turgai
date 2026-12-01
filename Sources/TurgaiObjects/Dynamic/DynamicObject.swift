@@ -12,6 +12,7 @@ import TurgaiCalls
 import TurgaiTimers
 import VirtualActors
 
+import enum Mosaic.PieceEvent
 import struct Mosaic.PiecePath
 import enum Mosaic.Widget
 
@@ -81,7 +82,7 @@ public distributed actor DynamicObject: DiscoverableActor, AccessControlled {
     private var rendering: (at: Date, worked: Task<PageRender, Never>)?
     /// What its buttons do on the layout it shows, as that was worked out, by each one's place:
     /// none until it's worked out, and none once it's let go of, or its code stopped.
-    private var pressable: (version: Int, actions: [[Int]: DoppelFunction])?
+    private var pressable: (version: Int, actions: [ScriptInstance.ActionKey: DoppelFunction])?
     /// How long what it shows as a page is kept without a change: what its code reads besides what it
     /// holds, such as the date, is read again after it.
     private static let renderKept: TimeInterval = 5 * 60
@@ -704,18 +705,53 @@ public distributed actor DynamicObject: DiscoverableActor, AccessControlled {
             action, arguments: arguments, origin: .message(Delivery(message: action, arguments: arguments, at: Date())))
     }
 
-    /// Presses the button at `path` of the layout it shows, as whoever has it open does: what the
-    /// button does runs, as a message does, its changes journaled and its events announced. Not
-    /// taken once that layout is replaced, `version` no longer the one shown, since the button may
-    /// be gone or do something else.
-    /// - Returns: Whether the press was taken.
-    public distributed func press(_ path: PiecePath, on version: Int) async throws -> Bool {
+    /// `event`, done to the piece at `path` of the layout it shows by whoever has it open: what its
+    /// code said happens runs, as a message does, given what was typed, switched or chosen, its
+    /// changes journaled and its events announced. Not taken once that layout is replaced,
+    /// `version` no longer the one shown, since the piece may be gone or do something else; nor
+    /// when the piece has nothing for that event.
+    /// - Returns: Whether it was taken.
+    public distributed func act(_ event: PieceEvent, at path: PiecePath, on version: Int) async throws -> Bool {
         guard case .shown(let shown, _) = try await page(), shown.version == version,
-            let button = try shown.layout.button(at: path), let pressable, pressable.version == version,
-            let action = pressable.actions[button.place]
+            let (place, piece) = try shown.layout.piece(at: path), let pressable, pressable.version == version,
+            let use = Self.use(of: piece, by: event),
+            let action = pressable.actions[ScriptInstance.ActionKey(place: place, name: use.handler)]
         else { return false }
-        _ = try await handling(.pressed(button: button.label, at: Date())) { try await $0.run(action) }
+        _ = try await handling(use.origin) { try await $0.run(action, with: use.arguments) }
         return true
+    }
+
+    /// What `event` calls of `piece`'s: its handler, given what it's given, and what it's journaled
+    /// as. None for an event that isn't the piece's own, as a press of a field.
+    private static func use(of piece: Widget, by event: PieceEvent) -> (
+        handler: String, arguments: [Portable], origin: Origin
+    )? {
+        let now = Date()
+        switch (piece, event) {
+        case (.button(let button), .pressed):
+            return ("action", [], .pressed(button: button.label.rawValue, at: now))
+        case (.textField(let field), .editing(let text)):
+            return ("onEditing", [.string(text)], .used(piece: field.id.rawValue, how: "editing", at: now))
+        case (.textField(let field), .submitted(let text)):
+            return ("onSubmit", [.string(text)], .used(piece: field.id.rawValue, how: "submitted", at: now))
+        case (.toggle(let toggle), .switched(let on)):
+            return (
+                "onChange", [.bool(on)],
+                .used(piece: toggle.id.rawValue, how: on ? "switched on" : "switched off", at: now)
+            )
+        case (.choice(let choice), .chose(let option)) where choice.options.contains(where: { $0.id == option }):
+            return (
+                "onChange", [.string(option.rawValue)],
+                .used(piece: choice.id.rawValue, how: "chose \(option.rawValue)", at: now)
+            )
+        case (.dateField(let field), .dated(let date)):
+            return (
+                "onChange", [.string(date.description)],
+                .used(piece: field.id.rawValue, how: "chose \(date.description)", at: now)
+            )
+        default:
+            return nil
+        }
     }
 
     /// Handles `action` with `arguments`, run by `origin`: a message, or an event of an object it

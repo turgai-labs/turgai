@@ -355,7 +355,7 @@ struct EvalTask: Sendable {
         guard let path = Self.path(toButton: pressing, in: widget) else {
             return (turns, "No button labelled \(pressing).")
         }
-        guard try await Page.press(path, on: first.version, of: object) else {
+        guard try await Page.act(.pressed, at: path, on: first.version, of: object) else {
             return (turns, "The press wasn't taken.")
         }
         let after = Self.words(of: try Widget(try await Page.shown(by: object).layout)).joined(separator: " | ")

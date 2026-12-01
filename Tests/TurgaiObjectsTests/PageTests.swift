@@ -95,7 +95,7 @@ struct PageTests {
             #expect(first.layout == Layout(items: [.text(words: "0 ordered"), .button(id: "order", label: "Order")]))
             func press(_ path: String, on version: Int) async throws -> Bool {
                 try await asked(by: guestID, in: family, on: node) {
-                    try await Page.press(try #require(PiecePath(path)), on: version, of: page)
+                    try await Page.act(.pressed, at: try #require(PiecePath(path)), on: version, of: page)
                 }
             }
             #expect(try await press("page/order", on: first.version))
@@ -150,6 +150,65 @@ struct PageTests {
         }
     }
 
+    /// What's typed, switched and chosen on a page comes to the closures its code gave each piece,
+    /// with what it was: the words, whether it's on, the option's id, the date as written. A piece
+    /// with nothing for an event, as a field for a press, doesn't take it.
+    @Test(.timeLimit(.minutes(1)))
+    func whatsTypedSwitchedAndChosenComesToItsClosures() async throws {
+        try await withClusterSystem(
+            "pages", store: MemoryEventStore(), hostsVirtualActors: true, people: [ann]
+        ) { node in
+            let code = """
+                actor Diary: Page {
+                    var note = ""
+                    var draft = ""
+                    var sick = false
+                    var mood = "ok"
+                    var day = ""
+
+                    var layout: Layout {
+                        Layout(items: [
+                            .textField(id: "note", text: note, placeholder: "What happened?", onEditing: { self.draft = $0 }, onSubmit: { self.note = $0 }),
+                            .textField(id: "quiet", text: "", placeholder: "Nothing told"),
+                            .divider(),
+                            .grid(id: "grid", columns: 2, cells: [
+                                .toggle(id: "sick", label: "Sick", isOn: sick, onChange: { self.sick = $0 }),
+                                .choice(id: "mood", label: "Mood", options: [ChoiceOption(value: "ok", label: "OK"), ChoiceOption(value: "low", label: "Low")], chosen: mood, onChange: { self.mood = $0 }),
+                            ]),
+                            .list(id: "days", items: [
+                                .dateField(id: "day", label: "Day", date: day.isEmpty ? nil : day, onChange: { self.day = $0 }),
+                            ]),
+                        ])
+                    }
+                }
+                """
+            let page = try await made(code, "Diary", named: "Diary", in: family, by: ann, on: node)
+            func act(_ event: PieceEvent, _ path: String) async throws -> Bool {
+                try await self.as(ann) {
+                    let shown = try await Page.shown(by: page)
+                    return try await Page.act(event, at: try #require(PiecePath(path)), on: shown.version, of: page)
+                }
+            }
+            func read(_ name: String) async throws -> JSONValue {
+                try await self.as(ann) { try await page.read(property: name) }
+            }
+            #expect(try await act(.editing("Rai"), "page/note"))
+            #expect(try await read("draft") == "Rai")
+            #expect(try await act(.submitted("Rain all day"), "page/note"))
+            #expect(try await read("note") == "Rain all day")
+            #expect(try await act(.switched(true), "page/grid/sick"))
+            #expect(try await read("sick") == .bool(true))
+            #expect(try await act(.chose(try PieceID("low")), "page/grid/mood"))
+            #expect(try await read("mood") == "low")
+            #expect(try await act(.dated(try LocalDate("2026-12-01")), "page/days/day"))
+            #expect(try await read("day") == "2026-12-01")
+            // Nothing for it: a field given no closures, a press of a field, an option it hasn't.
+            #expect(try await !act(.submitted("hi"), "page/quiet"))
+            #expect(try await !act(.pressed, "page/note"))
+            #expect(try await !act(.chose(try PieceID("great")), "page/grid/mood"))
+        }
+    }
+
     /// Buttons made in a `for` loop each keep their own pass's value, as in Swift: pressing the
     /// first picks the first, not the loop's last.
     @Test(.timeLimit(.minutes(1)))
@@ -174,7 +233,8 @@ struct PageTests {
             for (pick, value) in [("pick-1", 1), ("pick-2", 2)] {
                 let shown = try await self.as(ann) { try await Page.shown(by: page) }
                 _ = try await self.as(ann) {
-                    try await Page.press(try #require(PiecePath("page/row/\(pick)")), on: shown.version, of: page)
+                    try await Page.act(
+                        .pressed, at: try #require(PiecePath("page/row/\(pick)")), on: shown.version, of: page)
                 }
                 #expect(try await self.as(ann) { try await page.read(property: "picked") } == .integer(Int64(value)))
             }
@@ -321,7 +381,7 @@ struct PageTests {
             }
             #expect(
                 page.contains(
-                    "Protocols its code can conform to:\n- `Page`: conforming to it makes the object a page people can open. What they press there runs what the layout says. Its `layout`, a `Layout`, is what they see."
+                    "Protocols its code can conform to:\n- `Page`: conforming to it makes the object a page people can open. What they press, type, switch or choose there runs what the layout says. Its `layout`, a `Layout`, is what they see."
                 ), "\(page)")
             // No line of code to copy.
             #expect(!page.contains("{ get }"), "\(page)")
@@ -362,8 +422,9 @@ struct PageTests {
             let guest = try await Space.identified(by: family, on: node).scope(of: guestID)
             let heard = try await observing(page, through: .start(guest, in: nil))
             _ = try await self.as(ann) {
-                try await Page.press(
-                    try #require(PiecePath("page/order")), on: try await Page.shown(by: page).version, of: page)
+                try await Page.act(
+                    .pressed, at: try #require(PiecePath("page/order")), on: try await Page.shown(by: page).version,
+                    of: page)
             }
             #expect(try await heard.value == .changed)
             let shown = try await asked(by: guestID, in: family, on: node) { try await Page.shown(by: page) }
@@ -381,8 +442,9 @@ struct PageTests {
             let page = try await made(menu, "Menu", named: "Menu", in: family, by: ann, on: node)
             let heard = try await observing(page, through: .start(ann, in: nil))
             _ = try await self.as(ann) {
-                try await Page.press(
-                    try #require(PiecePath("page/order")), on: try await Page.shown(by: page).version, of: page)
+                try await Page.act(
+                    .pressed, at: try #require(PiecePath("page/order")), on: try await Page.shown(by: page).version,
+                    of: page)
             }
             #expect(try await heard.value == .changed)
         }
@@ -415,11 +477,14 @@ struct PageTests {
             let page = try await made(list, "List", named: "List", in: family, by: ann, on: node)
             try await self.as(ann) {
                 let first = try await Page.shown(by: page)
-                #expect(try await Page.press(try #require(PiecePath("page/eggs/delete")), on: first.version, of: page))
+                #expect(
+                    try await Page.act(
+                        .pressed, at: try #require(PiecePath("page/eggs/delete")), on: first.version, of: page))
                 let next = try await Page.shown(by: page)
                 #expect(next.layout.items.count == 1)
                 await #expect(throws: (any Error).self) {
-                    try await Page.press(try #require(PiecePath("page/milk/delete")), on: next.version, of: page)
+                    try await Page.act(
+                        .pressed, at: try #require(PiecePath("page/milk/delete")), on: next.version, of: page)
                 }
                 guard case .failing(let failure) = try await page.health else {
                     Issue.record("a failed press leaves it working")

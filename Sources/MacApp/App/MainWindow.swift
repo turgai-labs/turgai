@@ -25,7 +25,7 @@ struct MainWindow: View {
             Group {
                 if let page = store.scope(\.openPage, action: \.openPage) {
                     PageContentView(content: page.content, pressRefused: page.pressRefused) {
-                        page.send(.pressed($0))
+                        page.send(.acted($0, $1))
                     }
                     .navigationTitle(page.address.page.rawValue)
                 } else {

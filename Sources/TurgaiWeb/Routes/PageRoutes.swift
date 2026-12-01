@@ -16,10 +16,10 @@ import TurgaiSpaces
 #endif
 
 /// The objects of spaces that are pages, each under its space and its name: its layout at
-/// `/spaces/<space>/objects/<name>/`, its changes at `live` beside it, and its presses at `press`.
+/// `/spaces/<space>/objects/<name>/`, its changes at `live` beside it, and what's done to it at `act`.
 /// An object that doesn't conform to `Page` isn't here.
 ///
-/// A page is one of its space's objects, used as any is: its layout read, its presses called, its
+/// A page is one of its space's objects, used as any is: its layout read, what's done to it called, its
 /// changes followed. Whoever opens one is someone signed in, or a guest, which anyone who is
 /// neither becomes, in the space's guests, the first time they open one of its pages. Their space
 /// says what they may do, and the object is asked with that, as any route asks. What comes back is
@@ -93,7 +93,7 @@ extension TurgaiMainWebApp {
         }
 
         router.get("/spaces/:space/objects/:name") { request, context in
-            // Its layout's own addresses, `live` and `press`, are read from where it is: under its name.
+            // Its layout's own addresses, `live` and `act`, are read from where it is: under its name.
             guard request.uri.path.hasSuffix("/") else {
                 return Response(status: .movedPermanently, headers: [.location: request.uri.path + "/"])
             }
@@ -101,7 +101,7 @@ extension TurgaiMainWebApp {
                 return Response(status: .notFound)
             }
             let document = WidgetDocument(
-                try Widget(shown.layout), version: shown.version, title: "Page", live: "live", press: Self.press
+                try Widget(shown.layout), version: shown.version, title: "Page", live: "live", act: Self.act
             ).render()
             var response = Response(
                 status: .ok,
@@ -146,15 +146,24 @@ extension TurgaiMainWebApp {
                 }
             )
         }
-        router.post("/spaces/:space/objects/:name/press") { request, context in
-            // A press comes from a layout someone opened, so from someone known already.
+        router.post("/spaces/:space/objects/:name/act") { request, context in
+            // What's done to a piece comes from a layout someone opened, so from someone known already.
             guard let asking = try await asking(request, context), asking.guest?.newToken == nil else {
                 return Response(status: .notFound)
             }
             guard let path = request.uri.queryParameters.get("path").flatMap(PiecePath.init),
                 let version = request.uri.queryParameters.get("page", as: Int.self)
             else { return Response(status: .badRequest) }
-            guard let taken = try await answer(asking, { try await Page.press(path, on: version, of: $0) }) else {
+            // What was done, as the page's script posts it.
+            let body = try await request.body.collect(upTo: 64 * 1024)
+            let event: PieceEvent
+            do {
+                event = try JSONDecoder().decode(PieceEvent.self, from: Data(buffer: body))
+            } catch {
+                return Response(status: .badRequest)
+            }
+            guard let taken = try await answer(asking, { try await Page.act(event, at: path, on: version, of: $0) })
+            else {
                 return Response(status: .notFound)
             }
             return Response(status: taken ? .noContent : .conflict)
@@ -165,7 +174,7 @@ extension TurgaiMainWebApp {
     static func liveEvent(_ shown: LayoutShown) throws -> String {
         event(
             WidgetDocument.liveEvent,
-            WidgetView(try Widget(shown.layout), version: shown.version, press: Self.press).render())
+            WidgetView(try Widget(shown.layout), version: shown.version, act: Self.act).render())
     }
 
     /// One server-sent event: every line of `data` a `data:` line of its own.
@@ -174,9 +183,9 @@ extension TurgaiMainWebApp {
             + data.split(separator: "\n", omittingEmptySubsequences: false).map { "data: \($0)\n" }.joined() + "\n"
     }
 
-    /// Where a press of the button at `path`, on the layout shown as `version`, is posted: its
-    /// `press` address, beside its layout.
-    static func press(_ path: PiecePath, version: Int) -> String {
+    /// Where what's done to the piece at `path`, on the layout shown as `version`, is posted: its
+    /// `act` address, beside its layout.
+    static func act(_ path: PiecePath, version: Int) -> String {
         // Every byte but an ASCII letter or digit, percent-encoded.
         let encoded = path.description.utf8.map { byte -> String in
             switch byte {
@@ -186,7 +195,7 @@ extension TurgaiMainWebApp {
             default: "%" + (byte < 16 ? "0" : "") + String(byte, radix: 16, uppercase: true)
             }
         }.joined()
-        return "press?path=\(encoded)&page=\(version)"
+        return "act?path=\(encoded)&page=\(version)"
     }
 }
 

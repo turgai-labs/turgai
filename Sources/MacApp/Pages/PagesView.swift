@@ -18,7 +18,7 @@ struct PageWindow: View {
     }
 
     var body: some View {
-        PageContentView(content: store.content, pressRefused: store.pressRefused) { store.send(.pressed($0)) }
+        PageContentView(content: store.content, pressRefused: store.pressRefused) { store.send(.acted($0, $1)) }
             .navigationTitle(store.address.page.rawValue)
             .task { await store.send(.follow).finish() }
             // Its object was removed: the window closes.

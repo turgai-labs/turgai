@@ -23,7 +23,7 @@ public enum LiveCommand: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case type, id, text, to, answer, conversationID
-        case ref, ask, topic, remembering, space, chat, name, change, path, version
+        case ref, ask, topic, remembering, space, chat, name, change, path, version, event
     }
 
     public init(from decoder: Decoder) throws {
@@ -84,12 +84,13 @@ public enum LiveCommand: Codable, Equatable, Sendable {
                 space: try values.decode(SpaceID.self, forKey: .space),
                 id: try values.decode(UUID.self, forKey: .id),
                 answer: try values.decode(AccessAnswer.self, forKey: .answer))
-        case .pressPage:
-            .pressPage(
+        case .actOnPage:
+            .actOnPage(
                 space: try values.decode(SpaceID.self, forKey: .space),
                 page: MadeObjectID(rawValue: try values.decode(String.self, forKey: .name)),
                 path: try values.decode(PiecePath.self, forKey: .path),
-                version: try values.decode(Int.self, forKey: .version))
+                version: try values.decode(Int.self, forKey: .version),
+                event: try values.decode(PieceEvent.self, forKey: .event))
         }
     }
 
@@ -157,11 +158,12 @@ public enum LiveCommand: Codable, Equatable, Sendable {
                 try values.encode(space, forKey: .space)
                 try values.encode(id, forKey: .id)
                 try values.encode(answer, forKey: .answer)
-            case .pressPage(let space, let page, let path, let version):
+            case .actOnPage(let space, let page, let path, let version, let event):
                 try values.encode(space, forKey: .space)
                 try values.encode(page.rawValue, forKey: .name)
                 try values.encode(path, forKey: .path)
                 try values.encode(version, forKey: .version)
+                try values.encode(event, forKey: .event)
             case .memory, .forgetMemory: break
             }
         }

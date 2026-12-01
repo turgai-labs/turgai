@@ -44,8 +44,9 @@ package struct PageFeature {
         case failed(ScreenFailure)
         /// Its object was removed: it's followed no more, and closes.
         case removed
-        /// A button at this path was pressed.
-        case pressed(PiecePath)
+        /// Something was done to the piece at this path: a button pressed, a field typed in, a
+        /// toggle switched, an option or a date chosen.
+        case acted(PiecePath, PieceEvent)
         /// The press wasn't taken, and why.
         case pressFailed(Failure)
     }
@@ -84,7 +85,7 @@ package struct PageFeature {
                 state.isRemoved = true
                 return .cancel(id: CancelID.following)
 
-            case .pressed(let path):
+            case .acted(let path, let event):
                 guard case .loaded(.shown(let shown)) = state.content else { return .none }
                 let address = state.address
                 state.pressRefused = nil
@@ -93,7 +94,9 @@ package struct PageFeature {
                 return .run { send in
                     do {
                         try await chat.perform(
-                            .pressPage(space: address.space, page: address.page, path: path, version: shown.version))
+                            .actOnPage(
+                                space: address.space, page: address.page, path: path, version: shown.version,
+                                event: event))
                     } catch {
                         await send(.pressFailed(Failure(error)))
                     }

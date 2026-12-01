@@ -36,7 +36,7 @@
                 Group {
                     if let page = store.scope(\.app.openPage, action: \.app.openPage) {
                         PageContentView(content: page.content, pressRefused: page.pressRefused) {
-                            page.send(.pressed($0))
+                            page.send(.acted($0, $1))
                         }
                         .navigationTitle(page.address.page.rawValue)
                     } else {

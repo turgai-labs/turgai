@@ -1773,7 +1773,7 @@ private func answer(
                 _ = try await Timers.of(space, on: system).cancel(name: name)
             }
             return .ok
-        case .pressPage(let space, let page, let path, let version):
+        case .actOnPage(let space, let page, let path, let version, let event):
             guard let space = TurgaiSpaces.SpaceID(space) else { return .failed(notASpace) }
             // On their behalf, as they may read the page: one pressed on a layout since replaced
             // isn't taken, and what it shows now is told on its topic either way.
@@ -1782,7 +1782,7 @@ private func answer(
                 by: ObjectIdentity(rawValue: page.rawValue), reachedBy: try await space.reference(on: system),
                 on: system)
             _ = try await CallChain.$current.withValue(.start(scope, in: nil)) {
-                try await Page.press(path, on: version, of: object)
+                try await Page.act(event, at: path, on: version, of: object)
             }
             return .ok
         case .answerRequest(let space, let id, let answer):

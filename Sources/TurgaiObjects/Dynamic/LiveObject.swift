@@ -48,6 +48,9 @@ public enum Origin: Codable, Sendable, Equatable {
     case task(at: Date)
     /// A button of the layout it shows, by what it says, pressed by whoever had it open.
     case pressed(button: String, at: Date)
+    /// A field, toggle, choice or date of the layout it shows, by its id, typed in, switched or
+    /// chosen by whoever had it open, as `how` says.
+    case used(piece: String, how: String, at: Date)
 }
 
 /// A message an object was sent: which, with what, and when.

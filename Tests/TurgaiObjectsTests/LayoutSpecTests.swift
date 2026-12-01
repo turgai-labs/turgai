@@ -94,10 +94,15 @@ extension PageStyleSpecTests {
             .row(id: "eggs", items: [.text(words: "Eggs"), .button(id: "delete", label: "Delete")]),
             .button(label: "Clear"),
         ])
-        let delete = try rows.button(at: try #require(PiecePath("page/eggs/delete")))
-        #expect(delete?.place == [1, 1] && delete?.label == "Delete")
-        #expect(try rows.button(at: try #require(PiecePath("page/Clear")))?.place == [2])
-        #expect(try rows.button(at: try #require(PiecePath("page/milk/%23text-1"))) == nil)
-        #expect(try rows.button(at: try #require(PiecePath("page/milk"))) == nil)
+        let delete = try rows.piece(at: try #require(PiecePath("page/eggs/delete")))
+        let deleteButton = Widget.button(try Button("delete", "Delete"))
+        #expect(delete?.place == [1, 1] && delete?.piece == deleteButton)
+        #expect(try rows.piece(at: try #require(PiecePath("page/Clear")))?.place == [2])
+        // Any piece is found by its path, what's only shown too; none where there's none.
+        if case .text? = try rows.piece(at: try #require(PiecePath("page/milk/%23text-1")))?.piece {
+        } else {
+            Issue.record("the row's words weren't found")
+        }
+        #expect(try rows.piece(at: try #require(PiecePath("page/milk/nothing"))) == nil)
     }
 }

@@ -32,6 +32,20 @@ public enum Item: Codable, Sendable, Equatable {
     case row(id: String? = nil, items: [Inner], alignment: RowAlignment = .center, spacing: Double = 12)
     /// Things one under another, top to bottom, aligned, `spacing` points apart.
     case column(id: String? = nil, items: [Inner], alignment: ColumnAlignment = .center, spacing: Double = 12)
+    /// Words to type, `placeholder` shown while there are none. What's typed comes to `onEditing` as it's typed, and to `onSubmit` when it's submitted.
+    case textField(id: String, text: String, placeholder: String = "")
+    /// On or off, `label` saying what. Switched, it calls `onChange` with whether it's on.
+    case toggle(id: String, label: String, isOn: Bool)
+    /// One of `options`, `label` saying what, `chosen` the value of the option chosen, or none yet. Chosen, it calls `onChange` with the option's value.
+    case choice(id: String, label: String, options: [ChoiceOption], chosen: String? = nil)
+    /// A day, `date` written year-month-day, or with `includesTime` a day and its time, year-month-dayThour:minute; none chosen yet when it's nil. Chosen, it calls `onChange` with the date, written so.
+    case dateField(id: String, label: String, date: String? = nil, includesTime: Bool = false)
+    /// A line between what's before it and what's after.
+    case divider(id: String? = nil)
+    /// `cells` in reading order, `columns` to a row, every column the same width, `spacing` points apart.
+    case grid(id: String? = nil, columns: Int, cells: [Inner], spacing: Double = 12)
+    /// `items` one under another, scrolling when they don't fit, each with an `id` of its own.
+    case list(id: String, items: [Inner])
 }
 
 /// Something inside a row or a column.
@@ -50,10 +64,24 @@ public enum Inner: Codable, Sendable, Equatable {
     case row(id: String? = nil, items: [Leaf], alignment: RowAlignment = .center, spacing: Double = 12)
     /// Things one under another, top to bottom, aligned, `spacing` points apart.
     case column(id: String? = nil, items: [Leaf], alignment: ColumnAlignment = .center, spacing: Double = 12)
+    /// Words to type, `placeholder` shown while there are none. What's typed comes to `onEditing` as it's typed, and to `onSubmit` when it's submitted.
+    case textField(id: String, text: String, placeholder: String = "")
+    /// On or off, `label` saying what. Switched, it calls `onChange` with whether it's on.
+    case toggle(id: String, label: String, isOn: Bool)
+    /// One of `options`, `label` saying what, `chosen` the value of the option chosen, or none yet. Chosen, it calls `onChange` with the option's value.
+    case choice(id: String, label: String, options: [ChoiceOption], chosen: String? = nil)
+    /// A day, `date` written year-month-day, or with `includesTime` a day and its time, year-month-dayThour:minute; none chosen yet when it's nil. Chosen, it calls `onChange` with the date, written so.
+    case dateField(id: String, label: String, date: String? = nil, includesTime: Bool = false)
+    /// A line between what's before it and what's after.
+    case divider(id: String? = nil)
+    /// `cells` in reading order, `columns` to a row, every column the same width, `spacing` points apart.
+    case grid(id: String? = nil, columns: Int, cells: [Leaf], spacing: Double = 12)
+    /// `items` one under another, scrolling when they don't fit, each with an `id` of its own.
+    case list(id: String, items: [Leaf])
 }
 
-/// Words or a button, at the deepest level.
-@Generable(description: "Words or a button.")
+/// Something at the deepest level: words, a picture, a button, something to type or choose, or a line.
+@Generable(description: "Words, a picture, a button, something to type or choose, or a line.")
 @Describable
 public enum Leaf: Codable, Sendable, Equatable {
     /// Words to read, in a style and colour.
@@ -64,6 +92,28 @@ public enum Leaf: Codable, Sendable, Equatable {
     case image(
         id: String? = nil, url: String, description: String, aspectRatio: AspectRatio = .original, fit: ImageFit = .fit,
         width: Double? = nil)
+    /// Words to type, `placeholder` shown while there are none. What's typed comes to `onEditing` as it's typed, and to `onSubmit` when it's submitted.
+    case textField(id: String, text: String, placeholder: String = "")
+    /// On or off, `label` saying what. Switched, it calls `onChange` with whether it's on.
+    case toggle(id: String, label: String, isOn: Bool)
+    /// One of `options`, `label` saying what, `chosen` the value of the option chosen, or none yet. Chosen, it calls `onChange` with the option's value.
+    case choice(id: String, label: String, options: [ChoiceOption], chosen: String? = nil)
+    /// A day, `date` written year-month-day, or with `includesTime` a day and its time, year-month-dayThour:minute; none chosen yet when it's nil. Chosen, it calls `onChange` with the date, written so.
+    case dateField(id: String, label: String, date: String? = nil, includesTime: Bool = false)
+    /// A line between what's before it and what's after.
+    case divider(id: String? = nil)
+}
+
+/// One option of a choice: the `value` it's chosen by, and what it says.
+@Generable(description: "One option of a choice: the value it's chosen by, and what it says.")
+@Describable
+public struct ChoiceOption: Codable, Sendable, Equatable {
+    /// What it's chosen by.
+    @Guide(description: "What it's chosen by.")
+    public var value: String
+    /// What it says.
+    @Guide(description: "What it says.")
+    public var label: String
 }
 
 // Each thing's `id`, when it's given, is what it is on the layout: the same thing on the layout
@@ -203,6 +253,20 @@ extension Widget {
                 try Stack(
                     id: id, .vertical(alignment: .init(alignment)), try Self.pieces(items, Self.init),
                     spacing: spacing))
+        case .textField(let id, let text, let placeholder):
+            self = try Self.field(id, text, placeholder)
+        case .toggle(let id, let label, let isOn):
+            self = .toggle(try Toggle(id, label, isOn: isOn))
+        case .choice(let id, let label, let options, let chosen):
+            self = try Self.choice(id, label, options, chosen)
+        case .dateField(let id, let label, let date, let includesTime):
+            self = .dateField(try DateField(id, label, date: date, includesTime: includesTime))
+        case .divider(let id):
+            self = .divider(try id.map(Divider.init) ?? Divider())
+        case .grid(let id, let columns, let cells, let spacing):
+            self = .grid(try Grid(id: id, columns: columns, try Self.pieces(cells, Self.init), spacing: spacing))
+        case .list(let id, let items):
+            self = .list(try List(id, try Self.pieces(items, Self.init)))
         }
     }
 
@@ -227,6 +291,20 @@ extension Widget {
                 try Stack(
                     id: id, .vertical(alignment: .init(alignment)), try Self.pieces(items, Self.init),
                     spacing: spacing))
+        case .textField(let id, let text, let placeholder):
+            self = try Self.field(id, text, placeholder)
+        case .toggle(let id, let label, let isOn):
+            self = .toggle(try Toggle(id, label, isOn: isOn))
+        case .choice(let id, let label, let options, let chosen):
+            self = try Self.choice(id, label, options, chosen)
+        case .dateField(let id, let label, let date, let includesTime):
+            self = .dateField(try DateField(id, label, date: date, includesTime: includesTime))
+        case .divider(let id):
+            self = .divider(try id.map(Divider.init) ?? Divider())
+        case .grid(let id, let columns, let cells, let spacing):
+            self = .grid(try Grid(id: id, columns: columns, try Self.pieces(cells, Self.init), spacing: spacing))
+        case .list(let id, let items):
+            self = .list(try List(id, try Self.pieces(items, Self.init)))
         }
     }
 
@@ -241,7 +319,31 @@ extension Widget {
                 try Image(
                     id: id, address: url, description: description, aspectRatio: .init(aspectRatio), fit: .init(fit),
                     width: width))
+        case .textField(let id, let text, let placeholder):
+            self = try Self.field(id, text, placeholder)
+        case .toggle(let id, let label, let isOn):
+            self = .toggle(try Toggle(id, label, isOn: isOn))
+        case .choice(let id, let label, let options, let chosen):
+            self = try Self.choice(id, label, options, chosen)
+        case .dateField(let id, let label, let date, let includesTime):
+            self = .dateField(try DateField(id, label, date: date, includesTime: includesTime))
+        case .divider(let id):
+            self = .divider(try id.map(Divider.init) ?? Divider())
         }
+    }
+
+    /// A field to type in: what's typed is told as it changes, for its code to take or leave.
+    private static func field(_ id: String, _ text: String, _ placeholder: String) throws(WidgetProblem) -> Widget {
+        .textField(try TextField(id, text: text, placeholder: placeholder, tellsChanges: true))
+    }
+
+    /// A choice of its options.
+    private static func choice(_ id: String, _ label: String, _ options: [ChoiceOption], _ chosen: String?)
+        throws(WidgetProblem) -> Widget
+    {
+        var made: [Option] = []
+        for option in options { made.append(try Option(option.value, option.label)) }
+        return .choice(try Choice(id, label, options: made, chosen: chosen))
     }
 
     /// Items, each made a piece.
@@ -252,13 +354,13 @@ extension Widget {
     }
 }
 
-// Where each button is, as a press finds it: its place among the items it's in, which is where its
-// code's closure for it is.
+// Where each piece is, as what's done to it finds it: its place among the items it's in, which is
+// where its code's closures for it are.
 
 extension Layout {
-    /// The button at `path` of it as it's shown, by its place among the items it's in, outermost
-    /// first, and what it says: none when there's none there.
-    func button(at path: PiecePath) throws(LayoutProblem) -> (place: [Int], label: String)? {
+    /// The piece at `path` of it as it's shown, by its place among the items it's in, outermost
+    /// first: none when there's none there.
+    func piece(at path: PiecePath) throws(LayoutProblem) -> (place: [Int], piece: Widget)? {
         var widget = try Widget(self)
         guard path.ids.first == widget.id else { return nil }
         var place: [Int] = []
@@ -267,8 +369,7 @@ extension Layout {
             widget = widget.children[index]
             place.append(index)
         }
-        guard case .button(let button) = widget else { return nil }
-        return (place, button.label.rawValue)
+        return (place, widget)
     }
 }
 
