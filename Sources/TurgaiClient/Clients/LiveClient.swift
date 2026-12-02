@@ -282,7 +282,15 @@ private actor LiveSocket {
         for await _ in ContinuousClock().timer(interval: .seconds(10)) {
             do {
                 try await withCheckedThrowingContinuation { (answered: CheckedContinuation<Void, any Error>) in
+                    // The pong's handler can be called more than once: as a connection dies, once for
+                    // each way it failed. The first call answers the ping; the rest find it answered.
+                    let waiting = LockIsolated<CheckedContinuation<Void, any Error>?>(answered)
                     task.sendPing { error in
+                        let answered = waiting.withValue { waiting in
+                            defer { waiting = nil }
+                            return waiting
+                        }
+                        guard let answered else { return }
                         if let error { answered.resume(throwing: error) } else { answered.resume() }
                     }
                 }
@@ -364,7 +372,12 @@ private actor LiveSocket {
                 } catch {
                     self.answer(ref, with: .failure(error))
                 }
-                try? await Task.sleep(for: Self.replyTimeout)
+                do {
+                    try await Task.sleep(for: Self.replyTimeout)
+                } catch {
+                    // Not waited out: whatever cut the wait short answers it.
+                    return
+                }
                 self.answer(ref, with: .failure(LiveSocketError.noReply))
             }
         }

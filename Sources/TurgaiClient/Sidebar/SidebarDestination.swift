@@ -1,6 +1,7 @@
 import ComposableArchitecture
 import Foundation
 import SwiftUI
+import TurgaiDesign
 import TurgaiModels
 
 extension SidebarFeature {
@@ -21,6 +22,8 @@ extension SidebarFeature {
         case bots(SpaceBots)
         /// The shown space's connections, to configure.
         case connections(SpaceConnections)
+        /// The shown space's settings, its pages pushed over them.
+        case settings(SpaceSettings)
 
         @CasePathable
         package enum Action {
@@ -31,6 +34,7 @@ extension SidebarFeature {
             case choosingSpace(ChoosingSpace.Action)
             case bots(SpaceBots.Action)
             case connections(SpaceConnections.Action)
+            case settings(SpaceSettings.Action)
         }
 
         @CasePathable
@@ -55,6 +59,9 @@ extension SidebarFeature {
 
             package let subject: Subject
             package var name: String
+
+            /// Whether it's a name: something more than spaces.
+            package var canSave: Bool { !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
             /// What its sheet is called.
             package var title: String {
@@ -277,6 +284,10 @@ extension SidebarFeature {
         @ObservableState
         package struct State: Equatable {
             package var search = ""
+
+            package init(search: String = "") {
+                self.search = search
+            }
         }
 
         package enum Action: BindableAction {

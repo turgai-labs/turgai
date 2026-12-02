@@ -1,0 +1,43 @@
+/* The design book's page: dark, as the web one, its type the system's. */
+:root { --ground: #0B1014; --rule: #1E272E; --text: #F4F6F8; --muted: #8B959D; --surface: #182029; }
+body { margin: 0; background: var(--ground); color: var(--text); font-family: -apple-system, "SF Pro Text", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+.cover, .sec { max-width: 1280px; margin: 0 auto; padding: 72px 64px; }
+.sec { border-top: 1px solid var(--rule); }
+h1 { font: 800 72px/1 -apple-system, "SF Pro Display", sans-serif; letter-spacing: -2.5px; margin: 0; }
+.lede { font: 500 22px/30px -apple-system, sans-serif; color: var(--muted); max-width: 900px; margin: 18px 0 32px; }
+.principles { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+.principles div { background: var(--surface); border-radius: 16px; padding: 24px; font: 400 14px/20px -apple-system, sans-serif; color: var(--muted); }
+.principles b { display: block; color: var(--text); font: 700 19px/24px -apple-system, sans-serif; margin-bottom: 10px; }
+h2 { font: 700 40px/44px -apple-system, "SF Pro Display", sans-serif; letter-spacing: -1px; margin: 0 0 12px; }
+h3 { font: 600 18px/24px -apple-system, sans-serif; margin: 36px 0 8px; }
+.sec-lede { color: var(--muted); font: 400 15px/22px -apple-system, sans-serif; max-width: 900px; margin: 0 0 24px; }
+.swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 24px; }
+.swatch b { display: block; font: 600 14px/20px -apple-system, sans-serif; margin-top: 10px; }
+.swatch .hex { color: var(--muted); font: 400 12px/16px ui-monospace, monospace; }
+.swatch p { color: var(--muted); font: 400 13px/18px -apple-system, sans-serif; margin: 6px 0 0; }
+.chips { display: flex; border-radius: 12px; overflow: hidden; box-shadow: inset 0 0 0 1px var(--rule); }
+.chip { flex: 1; height: 72px; }
+.type-row { display: grid; grid-template-columns: 200px auto 1fr; gap: 32px; align-items: center; padding: 18px 0; border-bottom: 1px solid var(--rule); }
+.type-row b { display: block; font: 600 15px/20px -apple-system, sans-serif; }
+.type-row span { color: var(--muted); font: 400 12px/16px -apple-system, sans-serif; }
+.type-row p { color: var(--muted); font: 400 13px/18px -apple-system, sans-serif; margin: 0; }
+.type-sample { background: #FFFFFF; border-radius: 12px; padding: 12px 16px; }
+.type-sample img, .fields img { display: block; zoom: 0.5; }
+.steps { display: grid; gap: 18px; }
+.step { display: grid; grid-template-columns: 260px 220px 1fr; align-items: center; gap: 24px; }
+.step .bar { height: 16px; border-radius: 4px; background: #F4C542; }
+.step b { font: 600 14px/20px -apple-system, sans-serif; }
+.step p { color: var(--muted); font: 400 13px/18px -apple-system, sans-serif; margin: 0; }
+.fields { display: flex; flex-wrap: wrap; gap: 18px; }
+.fields img { border-radius: 16px; }
+.sec > img { zoom: 0.5; background: #FFFFFF; border-radius: 16px; }
+.glass-stage { width: 390px; height: 200px; border-radius: 16px; background-size: cover; display: grid; place-items: center; }
+.glass { width: 60px; height: 60px; border-radius: 50%; display: grid; place-items: center; background: rgba(255, 255, 255, .45); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .6), 0 6px 20px rgba(0, 0, 0, .12); }
+.glass img { zoom: 0.5; }
+.rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 32px; }
+.rules div { background: var(--surface); border-radius: 16px; padding: 20px; font: 400 14px/20px -apple-system, sans-serif; color: var(--muted); }
+.rules b { display: block; color: var(--text); font: 700 17px/22px -apple-system, sans-serif; margin-bottom: 8px; }
+.samples { display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-start; }
+.samples figure { margin: 0; }
+.samples img { zoom: 0.5; border-radius: 24px; display: block; }
+.samples figcaption { color: var(--muted); font: 400 13px/18px -apple-system, sans-serif; margin-top: 10px; }

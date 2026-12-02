@@ -36,26 +36,9 @@ package struct PagesFeature {
             shown[page.id].map(\.preview) ?? page.preview
         }
 
-        /// The tiles, row by row, in the order the pages are listed: a medium one on a row of its
-        /// own, small ones two to a row.
-        package var rows: [TileRow] {
-            var rows: [TileRow] = []
-            var waiting: Tile?
-            for page in listed {
-                let tile = Tile(page: page, preview: preview(of: page))
-                if case .medium = tile.preview {
-                    if let left = waiting { rows.append(.small(left, nil)) }
-                    waiting = nil
-                    rows.append(.medium(tile))
-                } else if let left = waiting {
-                    rows.append(.small(left, tile))
-                    waiting = nil
-                } else {
-                    waiting = tile
-                }
-            }
-            if let left = waiting { rows.append(.small(left, nil)) }
-            return rows
+        /// The tiles, in the order the pages are listed: the board places them.
+        package var tiles: [Tile] {
+            listed.map { Tile(page: $0, preview: preview(of: $0)) }
         }
     }
 
@@ -179,18 +162,4 @@ package struct Tile: Equatable, Identifiable {
     package let preview: PagePreview?
 
     package var id: MadeObjectID { page.id }
-}
-
-/// One row of tiles.
-package enum TileRow: Equatable, Identifiable {
-    /// A medium preview, the row's whole width.
-    case medium(Tile)
-    /// Small ones, the second when there's one.
-    case small(Tile, Tile?)
-
-    package var id: MadeObjectID {
-        switch self {
-        case .medium(let tile), .small(let tile, _): tile.id
-        }
-    }
 }

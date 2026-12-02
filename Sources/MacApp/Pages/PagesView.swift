@@ -3,6 +3,7 @@ import Mosaic
 import MosaicSwiftUI
 import SwiftUI
 import TurgaiClient
+import TurgaiDesign
 import TurgaiModels
 
 /// One page, in a window of its own, drawn as its widget says.

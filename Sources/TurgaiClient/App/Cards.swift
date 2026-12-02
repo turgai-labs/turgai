@@ -1,4 +1,5 @@
 import SwiftUI
+import TurgaiDesign
 
 /// The glass card for the screens before the chat: which server, waiting for it, and signing in.
 package struct CardView: View {
@@ -6,9 +7,12 @@ package struct CardView: View {
         let card: AppFeature.Card
         /// Why the address written isn't one, when it isn't.
         let addressNotice: String?
+        /// Whether something's written to connect to.
+        let canConnect: Bool
 
-        package init(card: AppFeature.Card, addressNotice: String?) {
+        package init(card: AppFeature.Card, addressNotice: String?, canConnect: Bool) {
             self.card = card
+            self.canConnect = canConnect
             self.addressNotice = addressNotice
         }
     }
@@ -48,11 +52,14 @@ package struct CardView: View {
     }
 
     package var body: some View {
-        Group {
+        GlassCard {
             switch presentation.card {
             case .address:
-                AddressView(address: $address, notice: presentation.addressNotice, connect: actions.connect)
-                    .transition(.blurReplace)
+                AddressView(
+                    address: $address, notice: presentation.addressNotice, canConnect: presentation.canConnect,
+                    connect: actions.connect
+                )
+                .transition(.blurReplace)
             case .waiting(let waiting):
                 WaitingView(waiting: waiting, openSetup: actions.openSetup, changeServer: actions.changeServer)
                     .transition(.blurReplace)
@@ -63,92 +70,61 @@ package struct CardView: View {
                 .transition(.blurReplace)
             }
         }
-        .padding(Spacing.page)
-        .glassEffect(.regular, in: .rect(cornerRadius: Corner.card))
     }
 }
 
 /// Which server to talk to, written once: the card's content, for an app with no server of its own.
+/// What it is; the address, and why the last didn't work; connecting.
 private struct AddressView: View {
-    @ScaledMetric(relativeTo: .largeTitle) private var avatar = Size.avatar
-    @ScaledMetric(relativeTo: .body) private var width = Size.card
     @Binding var address: String
-    /// Why what was written isn't an address.
     let notice: String?
+    let canConnect: Bool
     let connect: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.large) {
-            Image.skylark
-                .resizable()
-                .scaledToFit()
-                .frame(width: avatar, height: avatar)
-                .foregroundStyle(Color.turgaiAccent)
-            Text("Your Turgai")
-                .font(.largeTitle.weight(.heavy))
-                .foregroundStyle(.primary)
-            Text("Where it answers: a Mac, a Pi, or a server of yours.")
-                .font(.title3)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if let notice {
-                Text(notice)
-                    .font(.callout)
-                    .foregroundStyle(Color.turgaiAccent)
-                    .fixedSize(horizontal: false, vertical: true)
+        CardColumn {
+            CardHead(title: "Your Turgai", line: "Where it answers: a Mac, a Pi, or a server of yours.")
+            Column(.labelled) {
+                if let notice { ProblemText(notice) }
+                TextField("turgai.local:3333", text: $address)
+                    .textContentType(.URL)
+                    .typedVerbatim()
+                    #if os(iOS)
+                        .keyboardType(.URL)
+                    #endif
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.large)
+                    .onSubmit(connect)
             }
-            TextField("turgai.local:3333", text: $address)
-                .textContentType(.URL)
-                .typedVerbatim()
-                #if os(iOS)
-                    .keyboardType(.URL)
-                #endif
-                .textFieldStyle(.roundedBorder)
-                .controlSize(.large)
-                .onSubmit(connect)
             Button("Connect", action: connect)
                 .buttonStyle(.glassProminent)
                 .tint(.turgaiAccent)
                 .controlSize(.large)
-                .disabled(address.isEmpty)
+                .disabled(!canConnect)
         }
-        .frame(maxWidth: width, alignment: .leading)
     }
 }
 
-/// Signs in to the server, or creates a chat account there: the card's content.
+/// Signs in to the server, or creates a chat account there: the card's content. What it is; the
+/// fields, and why the last try didn't work; signing in, or switching to the other.
 private struct LoginView: View {
-    @ScaledMetric(relativeTo: .largeTitle) private var avatar = Size.avatar
-    @ScaledMetric(relativeTo: .body) private var width = Size.card
     @Binding var form: AppFeature.LoginForm
     let submit: () -> Void
     let switchMode: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.large) {
-            Image.skylark
-                .resizable()
-                .scaledToFit()
-                .frame(width: avatar, height: avatar)
-                .foregroundStyle(Color.turgaiAccent)
-            Text(form.title)
-                .font(.largeTitle.weight(.heavy))
-                .foregroundStyle(.primary)
-                .contentTransition(.opacity)
-            if let notice = form.notice {
-                Text(notice.text)
-                    .font(.callout)
-                    .foregroundStyle(Color.turgaiAccent)
-                    .fixedSize(horizontal: false, vertical: true)
+        CardColumn {
+            CardHead(title: form.title, line: nil)
+            Column(.labelled) {
+                if let notice = form.notice { ProblemText(notice.text) }
+                LoginFields(
+                    username: $form.username, password: $form.password, passwordAgain: $form.passwordAgain,
+                    mode: form.mode, submit: submit)
             }
-            LoginFields(
-                username: $form.username, password: $form.password, passwordAgain: $form.passwordAgain,
-                mode: form.mode, submit: submit)
             LoginActions(
                 title: form.title, switchPrompt: form.switchPrompt, isSubmitting: form.isSubmitting,
                 isFilled: form.isFilled, submit: submit, switchMode: switchMode)
         }
-        .frame(maxWidth: width, alignment: .leading)
         .animation(.smooth, value: form.mode)
     }
 }
@@ -156,50 +132,37 @@ private struct LoginView: View {
 /// Shown until the chat is ready: a bold statement, and the next step; another server can be chosen
 /// instead of one it was told the address of. The card's content.
 private struct WaitingView: View {
-    @ScaledMetric(relativeTo: .largeTitle) private var avatar = Size.avatar
-    @ScaledMetric(relativeTo: .body) private var width = Size.card
     let waiting: AppFeature.Waiting
     let openSetup: () -> Void
     let changeServer: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.large) {
-            Image.skylark
-                .resizable()
-                .scaledToFit()
-                .frame(width: avatar, height: avatar)
-                .foregroundStyle(Color.turgaiAccent)
-            Text(waiting.title)
-                .font(.largeTitle.weight(.heavy))
-                .foregroundStyle(.primary)
-                .contentTransition(.opacity)
-            Text(waiting.message)
-                .font(.title3)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .contentTransition(.opacity)
-            Group {
-                switch waiting.connection {
-                case .checking, .unreachable:
-                    ProgressView()
-                        .controlSize(.small)
-                case .failed:
-                    EmptyView()
-                case .setupPending, .ready:
-                    Button("Open setup", action: openSetup)
-                        .buttonStyle(.glassProminent)
-                        .tint(.turgaiAccent)
-                        .controlSize(.large)
+        CardColumn {
+            CardHead(title: waiting.title, line: waiting.message)
+            // What can be done: the next step, and choosing another server instead.
+            Column(.items) {
+                Group {
+                    switch waiting.connection {
+                    case .checking, .unreachable:
+                        ProgressView()
+                            .controlSize(.small)
+                    case .failed:
+                        EmptyView()
+                    case .setupPending, .ready:
+                        Button("Open setup", action: openSetup)
+                            .buttonStyle(.glassProminent)
+                            .tint(.turgaiAccent)
+                            .controlSize(.large)
+                    }
+                }
+                .transition(.blurReplace)
+                if waiting.canChangeServer {
+                    Button("Change server", action: changeServer)
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Color.signalBlue)
                 }
             }
-            .transition(.blurReplace)
-            if waiting.canChangeServer {
-                Button("Change server", action: changeServer)
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Color.signalBlue)
-            }
         }
-        .frame(maxWidth: width, alignment: .leading)
     }
 }
 
@@ -237,7 +200,7 @@ private struct LoginFields: View {
     let submit: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.medium) {
+        Column(.items) {
             TextField("Username", text: $username)
                 .textContentType(.username)
                 .typedVerbatim()
@@ -247,7 +210,7 @@ private struct LoginFields: View {
                 SecureField("Password again", text: $passwordAgain)
                     .textContentType(.newPassword)
                 Text("Letters, numbers, dots, dashes, or underscores. A password of at least 12 characters.")
-                    .font(.caption)
+                    .font(.support)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -269,7 +232,7 @@ private struct LoginActions: View {
     let switchMode: () -> Void
 
     var body: some View {
-        HStack(spacing: Spacing.large) {
+        Inline(.items) {
             Button(action: submit) {
                 if isSubmitting {
                     ProgressView().controlSize(.small)

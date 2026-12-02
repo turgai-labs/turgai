@@ -100,6 +100,8 @@ package struct BotForm {
         }
         /// The model's name is typed: the provider offers none to pick, or Other… is picked.
         package var typesModelName: Bool { suggestedModels.isEmpty || modelPick == .other }
+        /// What the typed model's field is called: its name, beside the provider's list, or the model.
+        package var modelFieldLabel: String { suggestedModels.isEmpty ? "Model" : "Model Name" }
         /// The provider is being asked for its models.
         package var isAskingModels: Bool { models == .asking }
         /// What asking the provider says, while it's asked or when it couldn't be.

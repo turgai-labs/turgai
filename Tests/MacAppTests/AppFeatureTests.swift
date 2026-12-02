@@ -2,6 +2,7 @@ import ComposableArchitecture
 import Foundation
 import SwiftUI
 import Testing
+import TurgaiDesign
 import TurgaiModels
 
 @testable import MacApp
@@ -642,6 +643,29 @@ struct ShownMessageTests {
         state.open?.participants = [ann, turgai]
         state.open?.told.remove(at: 1)
         #expect(state.said.map(\.caption) == [time, time])
+    }
+
+    /// Messages one after another from the same sender, said within a few minutes of each other,
+    /// are one run, captioned once at its start; someone else, or a while later, starts a new run.
+    @Test
+    func messagesFromTheSameSenderRunTogether() {
+        let ann = ParticipantSummary(kind: .person, id: "account-ann", name: "ann")
+        let bob = ParticipantSummary(kind: .person, id: "account-bob", name: "bob")
+        let said = { (id: Int, author: ParticipantSummary, minute: Int) in
+            Message(
+                id: MessageID(rawValue: UUID(id)), role: .user, text: "\(id)", author: author,
+                at: self.on(hour: 14, minute: minute))
+        }
+        let state = ChatFeature.State(
+            open: .told(
+                ConversationID(rawValue: "dinner"),
+                [
+                    said(0, ann, 0), said(1, ann, 1), said(2, ann, 3),
+                    said(3, bob, 4),
+                    said(4, bob, 20),
+                ], participants: [ann, bob], you: "account-ann", today: on(hour: 18)))
+
+        #expect(state.listed.map(\.startsRun) == [true, false, false, true, true])
     }
 
     /// ⓘ beside a reply shows its turn, which reads its steps over HTTP, by the reply's own id; one

@@ -1,66 +1,68 @@
 import ComposableArchitecture
 import Foundation
 import SwiftUI
+import TurgaiDesign
 import TurgaiModels
 
 /// The shown space's connections: each to change or remove; a Telegram bot added; the one being
 /// written pushed over the list, saved or left with Back.
 @ViewAction(for: SidebarFeature.SpaceConnections.self)
-package struct SpaceConnectionsSheet: View {
+package struct SpaceConnectionsPage: View {
     @Bindable package var store: StoreOf<SidebarFeature.SpaceConnections>
-    package let done: () -> Void
+
+    package init(store: StoreOf<SidebarFeature.SpaceConnections>) {
+        self.store = store
+    }
 
     package var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    ForEach(store.connections) { connection in
-                        ConnectionRow(
-                            connection: connection,
-                            actions: .init(
-                                change: { send(.changeTapped(connection)) },
-                                remove: { send(.removeTapped(connection)) }))
-                    }
-                } footer: {
-                    Text("A Telegram bot added here lets its chats talk to this space's main bot.")
+        Form {
+            Section {
+                ForEach(store.connections) { connection in
+                    ConnectionRow(
+                        connection: connection,
+                        actions: .init(
+                            change: { send(.changeTapped(connection)) },
+                            remove: { send(.removeTapped(connection)) }))
                 }
-                Section {
-                    Button("Add Telegram…", systemImage: "plus") { send(.addTapped) }
-                }
-                if store.editing == nil, let error = store.error { ErrorMessage(error) }
+            } footer: {
+                Text("A Telegram bot added here lets its chats talk to this space's main bot.")
             }
-            .formStyle(.grouped)
-            .navigationTitle(store.title)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(role: .close, action: done) }
+            Section {
+                Button("Add Telegram…", systemImage: "plus") { send(.addTapped) }
             }
-            .navigationDestination(item: $store.scope(\.editing, action: \.editing)) { _ in ConnectionStep(store: store)
-            }
-            // Connections come and go smoothly.
-            .animation(.smooth, value: store.connections.map(\.id))
+            if store.editing == nil, let error = store.error { ErrorMessage(error) }
         }
-        .presentationSizing(.form)
+        .formStyle(.grouped)
+        .navigationTitle(store.title)
+        .navigationDestination(item: $store.scope(\.editing, action: \.editing)) { form in
+            FormStep(
+                title: store.formTitle, error: store.error, confirm: "Save", canConfirm: store.canSave,
+                save: { send(.saveTapped) }
+            ) { ConnectionFields(form: form) }
+        }
+        // Connections come and go smoothly.
+        .animation(.smooth, value: store.connections.map(\.id))
     }
 }
 
-/// The connection being written: new or changed, and saving it; a page of its own, reading the list
-/// it's saved to, so Save follows the connection as it's written.
-@ViewAction(for: SidebarFeature.SpaceConnections.self)
-private struct ConnectionStep: View {
-    let store: StoreOf<SidebarFeature.SpaceConnections>
+/// SpaceConnections, as a sheet of its own: its page, with ✕.
+package struct SpaceConnectionsSheet: View {
+    package let store: StoreOf<SidebarFeature.SpaceConnections>
+    package let done: () -> Void
 
-    var body: some View {
-        Form {
-            if let form = store.scope(\.editing, action: \.editing.presented) { ConnectionFields(form: form) }
-            if let error = store.error { ErrorMessage(error) }
+    package init(store: StoreOf<SidebarFeature.SpaceConnections>, done: @escaping () -> Void) {
+        self.store = store
+        self.done = done
+    }
+
+    package var body: some View {
+        NavigationStack {
+            SpaceConnectionsPage(store: store)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button(role: .close, action: done) }
+                }
         }
-        .formStyle(.grouped)
-        .navigationTitle(store.formTitle)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Save") { send(.saveTapped) }.disabled(!store.canSave)
-            }
-        }
+        .presentationSizing(.form)
     }
 }
 
@@ -74,7 +76,7 @@ private struct ConnectionFields: View {
             Toggle("Connected", isOn: $form.enabled)
         }
         Section {
-            LabeledTextField("Bot Token", text: $form.token, prompt: form.tokenPrompt, isSecure: true)
+            LabeledSecureField("Bot Token", text: $form.token, prompt: form.tokenPrompt)
             LabeledTextField("Chats", text: $form.chatIDs, prompt: "Every chat")
         } header: {
             Text("Telegram")

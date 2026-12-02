@@ -1,5 +1,6 @@
 import IdentifiedCollections
 import TurgaiClient
+import TurgaiDesign
 import TurgaiModels
 
 /// The sidebar's lists as the tests set them: either part set makes them read, with the other as

@@ -1,5 +1,6 @@
 import ComposableArchitecture
 import SwiftUI
+import TurgaiDesign
 import TurgaiModels
 
 /// The shown space's tasks under its conversations, while it has some: their heading, which folds
@@ -7,22 +8,28 @@ import TurgaiModels
 @ViewAction(for: TasksFeature.self)
 package struct TasksSection: View {
     package let store: StoreOf<TasksFeature>
+    /// Opens a task's info, as its app opens it: pushed over the tasks, or in a window.
+    let openInfo: (TaskListing.ID) -> Void
+
+    package init(store: StoreOf<TasksFeature>, openInfo: @escaping (TaskListing.ID) -> Void) {
+        self.store = store
+        self.openInfo = openInfo
+    }
 
     package var body: some View {
         Group {
             if !store.rows.isEmpty {
-                TasksHeading(collapsed: store.collapsed) {
-                    withAnimation(.smooth(duration: 0.25)) { _ = send(.headingTapped) }
+                SectionTitle("Tasks") {
+                    FoldButton(collapsed: store.collapsed) {
+                        withAnimation(.smooth(duration: 0.25)) { _ = send(.headingTapped) }
+                    }
                 }
-                .padding(.top, Spacing.page)
                 .transition(.opacity)
                 if !store.collapsed {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(store.scope(\.rows, action: \.rows)) { item in
-                            TaskItemView(store: item).transition(.opacity)
-                        }
+                    // Each a row of the column's own lazy stack: only those in view are built.
+                    RowList(store.scope(\.rows, action: \.rows), column: .atEdge) { item in
+                        TaskItemView(store: item) { openInfo(item.id) }
                     }
-                    .transition(.opacity)
                 }
             }
         }
@@ -35,13 +42,12 @@ package struct TasksSection: View {
 /// changes it.
 @ViewAction(for: TaskItem.self)
 private struct TaskItemView: View {
-    @Bindable var store: StoreOf<TaskItem>
+    let store: StoreOf<TaskItem>
+    /// Its info opened, as its app opens it.
+    let open: () -> Void
 
     var body: some View {
-        TaskLine(task: store.row) { send(.tapped) }
-            .popover(item: $store.scope(\.info, action: \.info), arrowEdge: .trailing) { info in
-                TaskInfoView(store: info, task: store.row).presentationCompactAdaptation(.popover)
-            }
+        TaskLine(task: store.row, open: open)
             .contextMenu {
                 ForEach(store.row.commands) { (command: TasksFeature.Command) in
                     TaskMenuButton(command: command) { send(.picked(command)) }
@@ -50,77 +56,40 @@ private struct TaskItemView: View {
     }
 }
 
-/// What a task is, as its info shows it: its name over what it does; when it's due and where it's
-/// from; and what can be done to it.
-@ViewAction(for: TaskInfo.self)
-private struct TaskInfoView: View {
-    @ScaledMetric(relativeTo: .body) private var width = Size.note
-    let store: StoreOf<TaskInfo>
+/// What a task is, as its page shows it: its name heading it, over what it does; when it's due and
+/// where it's from; and, in the bar, what can be done to it.
+package struct TaskInfoView: View {
     let task: TasksFeature.Row
+    let pick: (TasksFeature.Command) -> Void
+
+    package init(task: TasksFeature.Row, pick: @escaping (TasksFeature.Command) -> Void) {
+        self.task = task
+        self.pick = pick
+    }
 
     package var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.medium) {
-            VStack(alignment: .leading, spacing: Spacing.tight) {
-                Text(task.title.replacingOccurrences(of: "-", with: " ")).font(.headline)
-                if let does = task.does {
-                    Text(does).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 6) {
-                GridRow {
-                    Text("Due").foregroundStyle(.secondary)
-                    TaskDue(when: task.when, paused: task.paused)
-                }
-                GridRow {
-                    Text("From").foregroundStyle(.secondary)
-                    TaskOwner(owner: task.owner)
-                }
-            }
-            .font(.callout)
-            if !task.commands.isEmpty {
-                HStack {
-                    Spacer(minLength: 0)
-                    ForEach(task.commands) { (command: TasksFeature.Command) in
-                        TaskMenuButton(command: command) { send(.picked(command)) }
-                    }
-                }
-            }
+        // Read, not changed: its name heading it; what it does; when it's due and where it's from;
+        // what can be done to it, in the bar.
+        ScreenColumn {
+            if let does = task.does { Lede(does) }
+            FactList([Fact("Due", task.due), Fact("From", task.from)])
         }
-        .padding(Spacing.large)
-        .frame(width: width, alignment: .leading)
+        .navigationTitle(task.name)
+        .largeTitle()
+        .toolbar { TaskActions(commands: task.commands, pick: pick) }
     }
 }
 
-/// When a task is due, in full: its date, with the day and time, or what its schedule says; and that
-/// it's paused, when it is.
-private struct TaskDue: View {
-    package let when: TaskListing.When
-    package let paused: Bool
+/// What can be done to a task, at the foot of its page.
+private struct TaskActions: ToolbarContent {
+    let commands: [TasksFeature.Command]
+    let pick: (TasksFeature.Command) -> Void
 
-    package var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.tight) {
-            switch when {
-            case .once(let date):
-                Text(date, format: .dateTime.weekday(.wide).day().month(.wide).hour().minute())
-            case .repeating(let schedule):
-                Text(schedule)
+    var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .foot) {
+            ForEach(commands) { (command: TasksFeature.Command) in
+                TaskMenuButton(command: command) { pick(command) }
             }
-            if paused {
-                Text("Paused").foregroundStyle(.secondary)
-            }
-        }
-    }
-}
-
-/// Where a task is from: a chat's schedule or reminder, or its object's code.
-private struct TaskOwner: View {
-    package let owner: TasksFeature.Owner
-
-    package var body: some View {
-        switch owner {
-        case .schedule: Text("A chat's schedule")
-        case .reminder: Text("A chat's reminder")
-        case .object: Text("Its object's code")
         }
     }
 }
@@ -134,31 +103,21 @@ private struct TaskMenuButton: View {
         switch command {
         case .pause: Button("Pause", action: pick)
         case .resume: Button("Resume", action: pick)
-        case .cancelSchedule, .cancelReminder: Button("Cancel", role: .destructive, action: pick)
+        case .cancelSchedule: Button("Cancel Schedule", role: .destructive, action: pick)
+        case .cancelReminder: Button("Cancel Reminder", role: .destructive, action: pick)
         }
     }
 }
 
-/// Tasks, labelling the shown space's tasks under its conversations, and folding them away: its
-/// arrow, at the end, shows while it's pointed at, or while they're folded, as a Mac sidebar's does.
-private struct TasksHeading: View {
-    package let collapsed: Bool
-    package let toggle: () -> Void
+/// The tasks' fold, at the end of their title: its arrow down while they show, to the side while
+/// they're folded away.
+private struct FoldButton: View {
+    let collapsed: Bool
+    let toggle: () -> Void
 
-    package var body: some View {
+    var body: some View {
         Button(action: toggle) {
-            HStack(spacing: Spacing.tight) {
-                SectionLabel(title: "Tasks")
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.secondary)
-                    .rotationEffect(.degrees(collapsed ? 0 : 90))
-            }
-            .padding(.horizontal, Spacing.small)
-            .padding(.bottom, Spacing.small)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(.rect)
+            Image(systemName: "chevron.right").rotationEffect(.degrees(collapsed ? 0 : 90))
         }
         .buttonStyle(.plain)
         .help(collapsed ? "Show tasks" : "Hide tasks")
@@ -169,42 +128,11 @@ private struct TasksHeading: View {
 /// A task, one item: what it's for, its handle as words, over when it's due; clicked, its info
 /// opens.
 private struct TaskLine: View {
-    @Environment(\.rowInset) private var rowInset
     package let task: TasksFeature.Row
     let open: () -> Void
 
     package var body: some View {
-        Button(action: open) {
-            VStack(alignment: .leading, spacing: Spacing.tight) {
-                Text(task.title.replacingOccurrences(of: "-", with: " ")).font(.body).lineLimit(1)
-                    .foregroundStyle(.primary)
-                HStack(spacing: Spacing.tight) {
-                    if task.paused { Text("Paused ·") }
-                    TaskWhen(when: task.when)
-                }
-                .font(.subheadline.monospacedDigit())
-                .lineLimit(1)
-                .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, Spacing.small)
-            .padding(.vertical, rowInset)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-/// When a task is due: its date, with the day and time, or what its schedule says.
-private struct TaskWhen: View {
-    package let when: TaskListing.When
-
-    package var body: some View {
-        switch when {
-        case .once(let date):
-            Text(date, format: .dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute())
-        case .repeating(let schedule):
-            Text(schedule)
-        }
+        Button(action: open) { Row(task.name, detail: task.due) }
+            .buttonStyle(.plain)
     }
 }

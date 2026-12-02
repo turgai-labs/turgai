@@ -1,42 +1,9 @@
 import SwiftUI
+import TurgaiDesign
 
-/// A space's mark: its initial on a stamp of its color, or, outlined, in its deep shade inside the
-/// stamp's outline.
-package struct SpaceMark: View {
-    /// Its side, at its initial's size.
-    @ScaledMetric(relativeTo: .title3) private var side = Size.mark
-    let initial: String
-    let hue: SpaceHue
-    let lean: Lean
-    let fill: StampFill
-
-    package init(initial: String, hue: SpaceHue, lean: Lean, fill: StampFill) {
-        self.initial = initial
-        self.hue = hue
-        self.lean = lean
-        self.fill = fill
-    }
-
-    package var body: some View {
-        Text(initial)
-            .font(.title3.weight(.heavy).width(.condensed))
-            .foregroundStyle(fill == .filled ? hue.ink : hue.deep)
-            .frame(width: side, height: side)
-            .background {
-                switch fill {
-                case .filled: StampBackground(color: hue.color, lean: lean)
-                case .outlined: StampOutline(color: hue.deep, lean: lean)
-                }
-            }
-            .contentShape(.rect)
-    }
-}
-
-/// A conversation: its name, bolder with a dot when something's new in it; on a stamp of its space's
-/// color, bolder, while it's open.
+/// A conversation's row: its name, bolder while it stands out, and who's in it under it; a dot at its
+/// end while something's new in it; while it's open, on its own stamp of its space's colour.
 package struct ConversationLine: View {
-    @ScaledMetric(relativeTo: .body) private var dot = Size.dot
-    @Environment(\.rowInset) private var rowInset
     let entry: SidebarFeature.Entry
     /// Its space's color.
     let hue: SpaceHue
@@ -50,28 +17,42 @@ package struct ConversationLine: View {
 
     package var body: some View {
         Button(action: open) {
-            HStack(spacing: Spacing.small) {
-                Text(entry.title)
-                    .font(.body.weight(entry.standsOut ? .semibold : .regular))
-                    .lineLimit(1)
-                    .foregroundStyle(entry.isOpen ? hue.ink : Color.primary)
-                Spacer(minLength: 0)
-                if entry.unread {
-                    Circle().fill(Color.turgaiAccent).frame(width: dot, height: dot)
-                        .accessibilityLabel("New messages")
-                }
-            }
-            .padding(.horizontal, Spacing.small)
-            .padding(.vertical, rowInset)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            // Inset, so its lean stays inside the column's edges.
-            .background(
-                StampBackground(color: entry.isOpen ? hue.color : .clear, lean: entry.lean)
-                    .padding(.horizontal, Spacing.tight)
-            )
-            .contentShape(.rect)
+            Row(
+                entry.title, detail: entry.detail, titleWeight: entry.standsOut ? .semibold : nil,
+                end: {
+                    if entry.unread { UnreadDot().accessibilityLabel("New messages") }
+                })
         }
         .buttonStyle(.plain)
+        // Open, it's on its own stamp of its space's colour, in its ink, the stamp reaching a little
+        // into the margin so its text stays on it.
+        .foregroundStyle(entry.isOpen ? hue.ink : Color.primary)
+        .background(RowStamp(color: entry.isOpen ? hue.color : .clear, lean: entry.lean))
         .accessibilityAddTraits(entry.isOpen ? .isSelected : [])
+        .modifier(ConversationZoomSource(source: .conversation(entry.id)))
     }
+}
+
+/// Where a conversation coming over the spaces zooms out of, `source`, while the screen zooms
+/// conversations.
+package struct ConversationZoomSource: ViewModifier {
+    @Environment(\.conversationZoom) private var namespace
+    let source: ConversationZoom
+
+    package init(source: ConversationZoom) {
+        self.source = source
+    }
+
+    package func body(content: Content) -> some View {
+        if let namespace {
+            content.matchedTransitionSource(id: source, in: namespace)
+        } else {
+            content
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// Where conversations zoom out of as they come over the spaces: none where they don't.
+    @Entry package var conversationZoom: Namespace.ID?
 }

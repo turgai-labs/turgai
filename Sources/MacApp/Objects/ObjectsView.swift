@@ -1,6 +1,7 @@
 import ComposableArchitecture
 import SwiftUI
 import TurgaiClient
+import TurgaiDesign
 import TurgaiModels
 
 /// The objects the person may see, live: they appear and leave as they check in with the
@@ -20,23 +21,20 @@ struct ObjectsView: View {
             case .loaded(let rows) where rows.isEmpty:
                 Placeholder(title: "No objects yet", message: "Objects appear here as they join the cluster.")
             case .loaded(let rows):
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: Spacing.medium) {
-                        ForEach(rows) { row in
-                            ObjectRowView(row: row)
-                                .opacity(row.available ? 1 : 0.45)
-                                .disabled(!row.available)
-                                .contextMenu {
-                                    if let card = store.state.card(of: row) {
-                                        Button("Show Card…") { openWindow(id: WindowID.card, value: card) }
-                                    }
-                                    if let made = row.made { SharingMenu { send(.share(made, $0)) } }
+                ScreenColumn(.items) {
+                    ForEach(rows) { row in
+                        ObjectRowView(row: row)
+                            .opacity(row.available ? 1 : 0.45)
+                            .disabled(!row.available)
+                            .contextMenu {
+                                if let card = store.state.card(of: row) {
+                                    Button("Show Card…") { openWindow(id: WindowID.card, value: card) }
                                 }
-                        }
+                                if let made = row.made { SharingMenu { send(.share(made, $0)) } }
+                            }
                     }
-                    .padding(Spacing.large)
-                    .animation(.smooth, value: rows)
                 }
+                .animation(.smooth, value: rows)
             }
         }
         .scrollContentBackground(.hidden)
@@ -46,7 +44,6 @@ struct ObjectsView: View {
 
 /// What the panel says while there are no objects to list.
 private struct Placeholder: View {
-    @ScaledMetric(relativeTo: .largeTitle) private var mark = Size.avatar
     let title: String
     let message: String
 
@@ -55,11 +52,7 @@ private struct Placeholder: View {
             Label {
                 Text(title)
             } icon: {
-                Image.skylark
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: mark, height: mark)
-                    .foregroundStyle(Color.turgaiAccent)
+                SkylarkMark()
             }
         } description: {
             Text(message)
@@ -83,32 +76,32 @@ private struct ObjectRowView: View {
     let row: ObjectRow
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.small) {
+        // One object: its name, then what it is and what it answers, close under it.
+        Column(.oneItem) {
             HStack(alignment: .firstTextBaseline) {
                 Text(row.title)
-                    .font(.headline)
+                    .font(.strong)
                     .foregroundStyle(.primary)
                 Spacer()
                 Text(row.node)
-                    .font(.caption.monospaced())
+                    .font(.code)
                     .foregroundStyle(.secondary)
             }
             if let summary = row.summary {
                 Text(summary)
-                    .font(.callout)
+                    .font(.support)
                     .foregroundStyle(.secondary)
             }
             if !row.actions.isEmpty {
                 Text(row.actions.joined(separator: " · "))
-                    .font(.caption.monospaced())
+                    .font(.code)
                     .foregroundStyle(Color.signalBlue)
             }
             if !row.events.isEmpty {
                 Label(row.events.joined(separator: " · "), systemImage: "dot.radiowaves.left.and.right")
-                    .font(.caption.monospaced())
+                    .font(.code)
                     .foregroundStyle(Color.turgaiAccent)
             }
         }
-        .padding(.vertical, Spacing.tight)
     }
 }

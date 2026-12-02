@@ -621,6 +621,12 @@ struct TurgaiSite {
             try tech.render().write(to: techFolder.appending(path: "index.html"), atomically: true, encoding: .utf8)
         }
 
+        // the design book: written, but not linked or listed, until it's ready to be found
+        let book = output.appending(path: DesignBook.path, directoryHint: .isDirectory)
+        try files.createDirectory(at: book, withIntermediateDirectories: true)
+        let bookStyles = try String(contentsOf: resource("design", "css"), encoding: .utf8)
+        try DesignBook.write(to: book, styles: bookStyles)
+
         try files.createDirectory(
             at: output.appending(path: SitePath.video, directoryHint: .isDirectory), withIntermediateDirectories: true)
         for sky in Sky.allCases {

@@ -2,6 +2,8 @@ import AppKit
 import ComposableArchitecture
 import SwiftUI
 import TurgaiClient
+import TurgaiDesign
+import TurgaiModels
 
 /// The Mac app's client: the store its windows show, which asks Turgai on this Mac what to show.
 /// The app bundle runs it beside that Turgai, and tells it when Turgai listens.
@@ -40,13 +42,12 @@ public struct TurgaiWindows: Scene {
                 }
         }
         .defaultLaunchBehavior(.presented)
-        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 960, height: 720)
         .commands { PanelCommands(store: app) }
 
         Window("Objects", id: WindowID.objects) {
             ObjectsView(store: app.scope(\.objects, action: \.objects))
-                .frame(minWidth: 320, minHeight: 400)
+                .windowMinimum(.list)
         }
         .defaultSize(width: 380, height: 600)
 
@@ -54,7 +55,7 @@ public struct TurgaiWindows: Scene {
         WindowGroup("Page", id: WindowID.page, for: PageAddress.self) { $address in
             if let address {
                 PageWindow(address: address)
-                    .frame(minWidth: 320, minHeight: 240)
+                    .windowMinimum(.page)
             }
         }
         .defaultSize(width: 420, height: 560)
@@ -63,10 +64,28 @@ public struct TurgaiWindows: Scene {
         WindowGroup("Card", id: WindowID.card, for: ObjectCardAddress.self) { $address in
             if let address {
                 ObjectCardWindow(address: address)
-                    .frame(minWidth: 480, minHeight: 400)
+                    .windowMinimum(.card)
             }
         }
         .defaultSize(width: 760, height: 820)
+
+        // Every space, found and picked.
+        Window("Spaces", id: WindowID.spaces) {
+            SpacesWindow(sidebar: app.scope(\.sidebar, action: \.sidebar))
+        }
+        .defaultSize(width: 420, height: 560)
+
+        // Each task's info in a window of its own.
+        WindowGroup("Task", id: WindowID.task, for: TaskListing.ID.self) { $id in
+            if let id { TaskWindow(tasks: app.scope(\.sidebar.tasks, action: \.sidebar.tasks), id: id) }
+        }
+        .defaultSize(width: 380, height: 320)
+
+        // Each space's settings in a window of its own.
+        WindowGroup("Space Settings", id: WindowID.spaceSettings, for: SpaceID.self) { $id in
+            if let id { SpaceSettingsWindow(sidebar: app.scope(\.sidebar, action: \.sidebar), id: id) }
+        }
+        .defaultSize(width: 460, height: 560)
 
         // The profile is the app's settings: ⌘, or the person's stamp opens it.
         Settings {
@@ -89,6 +108,9 @@ enum WindowID {
     static let objects = "objects"
     static let card = "card"
     static let page = "page"
+    static let spaces = "spaces"
+    static let task = "task"
+    static let spaceSettings = "space-settings"
 }
 
 /// The menu bar item's Open Chat: the conversations window, in front.

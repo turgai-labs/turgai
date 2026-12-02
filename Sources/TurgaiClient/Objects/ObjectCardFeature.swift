@@ -21,6 +21,39 @@ package struct ObjectCardFeature {
         package init(address: ObjectCardAddress) {
             self.address = address
         }
+
+        /// Its blocks as a page reads them, once they're read.
+        package var shown: Screen<[ShownBlock]> {
+            switch content {
+            case .loading: .loading
+            case .failed(let failure): .failed(failure)
+            case .loaded(let blocks):
+                .loaded(
+                    blocks.enumerated().map { index, block in
+                        ShownBlock(id: index, block: block, place: ShownBlock.place(of: block, first: index == 0))
+                    })
+            }
+        }
+    }
+
+    /// A block as the card reads: the first; one that starts a new part, a heading; or one going on
+    /// with the part before it.
+    package struct ShownBlock: Equatable, Identifiable {
+        package enum Place: Equatable {
+            case first
+            case startsPart
+            case goesOn
+        }
+
+        package let id: Int
+        package let block: CardBlock
+        package let place: Place
+
+        static func place(of block: CardBlock, first: Bool) -> Place {
+            if first { return .first }
+            if case .heading = block { return .startsPart }
+            return .goesOn
+        }
     }
 
     /// A part of a card, in the order it says them: a heading, some text, or a block of code.

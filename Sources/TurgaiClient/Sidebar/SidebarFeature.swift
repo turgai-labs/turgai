@@ -2,26 +2,8 @@ import ComposableArchitecture
 import Foundation
 import OSLog
 import SwiftUI
+import TurgaiDesign
 import TurgaiModels
-
-/// A space's color, one of the brand's signals, worked out from its name: the same name has the
-/// same one wherever and whenever it's shown.
-package enum SpaceHue: CaseIterable, Equatable {
-    case coral
-    case yellow
-    case blue
-
-    package init(name: String) {
-        let hash = name.utf16.reduce(Int32(0)) { hash, unit in (hash &<< 5) &- hash &+ Int32(unit) }
-        self = Self.allCases[Int(hash.magnitude % UInt32(Self.allCases.count))]
-    }
-}
-
-/// How a stamp is drawn: filled with its color, for what's shown, or only its outline.
-package enum StampFill: Equatable {
-    case filled
-    case outlined
-}
 
 /// The window's sidebar, Slack's way: the spaces in use the person is in, on a rail, the one
 /// something was last said in first, and every space, archived ones too, in a list; the one shown,
@@ -68,6 +50,8 @@ package struct SidebarFeature {
     package struct Entry: Equatable, Identifiable {
         package let id: ConversationID
         package let title: String
+        /// What's said under its title: who's in it, when it's more than one.
+        package let detail: String?
         package let unread: Bool
         package let isOpen: Bool
         /// What its menu offers.
@@ -111,6 +95,8 @@ package struct SidebarFeature {
     /// What the shown space's menu offers: inviting people to it, its bots, renaming it, and
     /// archiving it, while it's in use, each to whoever may; using it again, once it's archived.
     package enum SpaceMenuItem: Hashable, Identifiable {
+        /// Its settings: everything else here, on a page of their own.
+        case settings
         case invite
         case bots
         case connections
@@ -125,6 +111,8 @@ package struct SidebarFeature {
     package struct SpaceSection: Equatable, Identifiable {
         package let status: SpaceSummary.Status
         package let choices: [SpaceChoice]
+        /// It's the first listed: nothing above it to stand apart from.
+        package let leads: Bool
 
         package var id: SpaceSummary.Status { status }
         /// What its section is headed.
@@ -161,6 +149,8 @@ package struct SidebarFeature {
         package var tasks = TasksFeature.State()
         /// What's over the window, while something is.
         @Presents package var destination: Destination.State?
+        /// Spaces' settings, each in a window of its own while it's open, where the app has windows.
+        package var settingsWindows: IdentifiedArrayOf<SpaceSettings.State> = []
 
         /// What the open conversation is called: nothing while none is.
         package var openTitle: String {
@@ -197,7 +187,12 @@ package struct SidebarFeature {
         }
 
         /// How many people are in the shown space, once they're counted, when there's more than one.
-        package var shownSpacePeople: Int? { shownSpace.flatMap { peopleCounts[$0.id] }.flatMap { $0 > 1 ? $0 : nil } }
+        package var shownSpacePeople: Int? { shownSpace.flatMap(people(in:)) }
+
+        /// How many people are in `space`, when it's counted and more than one.
+        package func people(in space: SpaceSummary) -> Int? {
+            peopleCounts[space.id].flatMap { $0 > 1 ? $0 : nil }
+        }
 
         /// Whether the shown space is archived.
         package var shownSpaceIsArchived: Bool { shownSpace?.status == .archived }
@@ -207,7 +202,8 @@ package struct SidebarFeature {
             let space = shownSpace
             return conversations.filter { $0.spaceID == space?.id }.map { row in
                 Entry(
-                    id: row.id, title: row.shownTitle, unread: row.unread, isOpen: row.id == selected,
+                    id: row.id, title: row.shownTitle, detail: row.people > 1 ? "\(row.people) people" : nil,
+                    unread: row.unread, isOpen: row.id == selected,
                     menu: Self.menu(of: row, in: space))
             }
         }
@@ -235,13 +231,18 @@ package struct SidebarFeature {
         /// The spaces the Spaces list shows: those in use, then those archived, each the one
         /// something was last said in first, and only those whose names have what's written to find
         /// one.
-        package var spaceSections: [SpaceSection] {
+        package var spaceSections: [SpaceSection] { spaceSections(matching: search) }
+
+        /// The spaces those with `search` in their names, as the Spaces list shows them.
+        package func spaceSections(matching search: String) -> [SpaceSection] {
             let search = search.trimmingCharacters(in: .whitespacesAndNewlines)
             let found = spacesByLatest.filter { search.isEmpty || $0.name.localizedStandardContains(search) }
-            return [SpaceSummary.Status.active, .archived].map { status in
-                SpaceSection(status: status, choices: choices(of: found.filter { $0.status == status }))
+            let listed = [SpaceSummary.Status.active, .archived]
+                .map { status in (status, choices(of: found.filter { $0.status == status })) }
+                .filter { !$0.1.isEmpty }
+            return listed.enumerated().map { index, section in
+                SpaceSection(status: section.0, choices: section.1, leads: index == 0)
             }
-            .filter { !$0.choices.isEmpty }
         }
 
         /// The spaces, the one something was last said in first; those with nothing in them last,
@@ -265,8 +266,13 @@ package struct SidebarFeature {
 
         /// What the shown space's menu offers its person: inviting when they manage its people,
         /// and renaming and archiving when they may configure it.
-        package var shownSpaceMenu: [SpaceMenuItem] {
-            guard let space = shownSpace else { return [] }
+        package var shownSpaceMenu: [SpaceMenuItem] { shownSpace.map(menu(of:)) ?? [] }
+
+        /// Whether the shown space has settings its person may open.
+        package var configuresShownSpace: Bool { !shownSpaceMenu.isEmpty }
+
+        /// What `space`'s menu offers, as its permissions and whether it's in use say.
+        package func menu(of space: SpaceSummary) -> [SpaceMenuItem] {
             let invites: [SpaceMenuItem] = space.permissions.people == .manage ? [.invite] : []
             let bots: [SpaceMenuItem] = space.permissions.bots == .configure ? [.bots] : []
             let connections: [SpaceMenuItem] = space.permissions.connections ? [.connections] : []
@@ -323,6 +329,7 @@ package struct SidebarFeature {
         case spaceRenamed(SpaceSummary)
         case tasks(TasksFeature.Action)
         case destination(PresentationAction<Destination.Action>)
+        case settingsWindows(IdentifiedActionOf<SpaceSettings>)
         case delegate(Delegate)
 
         package enum Delegate: Equatable {
@@ -333,6 +340,8 @@ package struct SidebarFeature {
             /// A space is as `space` says now.
             case spaceChanged(SpaceSummary)
         }
+        /// A new conversation in the shown space: its pencil, or ＋ in the chat.
+        case startConversation
         case view(View)
 
         @CasePathable
@@ -342,6 +351,11 @@ package struct SidebarFeature {
             case selected(ConversationID)
             /// A space picked on the rail: its latest conversation opens, or a new one starts there.
             case spaceSwitched(SpaceID)
+            /// Return in a search of every space, outside the sheet: the first found is shown.
+            case spaceSearchSubmitted(String)
+            /// A window of a space's settings opened, or closed.
+            case settingsWindowOpened(SpaceID)
+            case settingsWindowClosed(SpaceID)
             /// New conversation, in the shown space.
             case newConversationTapped
             /// Something picked from a conversation's menu.
@@ -372,6 +386,7 @@ package struct SidebarFeature {
         }
         Reduce(update)
             .ifLet(\.$destination, action: \.destination)
+            .forEach(\.settingsWindows, action: \.settingsWindows) { SpaceSettings() }
     }
 
     /// What `action` does to the sidebar, and what it asks for.
@@ -431,7 +446,7 @@ package struct SidebarFeature {
         case .view(.spaceSwitched(let id)):
             return switchSpace(to: id, &state)
 
-        case .view(.newConversationTapped):
+        case .view(.newConversationTapped), .startConversation:
             guard state.canStartConversation, let space = state.shownSpace else { return .none }
             return start(in: space.id, as: state.session)
 
@@ -505,6 +520,38 @@ package struct SidebarFeature {
             state.destination = nil
             return .none
 
+        // Archiving it, from its settings: as from its menu.
+        case .destination(.presented(.settings(.delegate(.picked(let item))))):
+            return spaceMenuPicked(item, &state)
+
+        // Its new name, from its settings, which stay open.
+        case .destination(.presented(.settings(.delegate(.renamed(let renaming))))),
+            .settingsWindows(.element(_, .delegate(.renamed(let renaming)))):
+            guard let session = state.session else { return .none }
+            return rename(renaming, as: session)
+
+        // Archiving it, from its settings' window: as from its menu.
+        case .settingsWindows(.element(_, .delegate(.picked(let item)))):
+            return spaceMenuPicked(item, &state)
+
+        case .view(.spaceSearchSubmitted(let search)):
+            guard let first = state.spaceSections(matching: search).first?.choices.first else { return .none }
+            return switchSpace(to: first.id, &state)
+
+        case .view(.settingsWindowOpened(let id)):
+            guard state.settingsWindows[id: id] == nil, let session = state.session,
+                let space = state.spaces.first(where: { $0.id == id })
+            else { return .none }
+            state.settingsWindows.append(
+                SpaceSettings.State(
+                    session: session, space: space, items: state.menu(of: space),
+                    people: state.people(in: space)))
+            return .none
+
+        case .view(.settingsWindowClosed(let id)):
+            state.settingsWindows.remove(id: id)
+            return .none
+
         case .view(.addSpaceTapped):
             guard let session = state.session else { return .none }
             state.destination = .addSpace(AddSpace.State(session: session))
@@ -535,6 +582,10 @@ package struct SidebarFeature {
         case .spaceRenamed(let space):
             guard let index = state.spaces.firstIndex(where: { $0.id == space.id }) else { return .none }
             state.changing { $0.spaces[index] = space }
+            state.destination?.modify(\.settings) { settings in
+                if settings.space.id == space.id { settings.space = space }
+            }
+            state.settingsWindows[id: space.id]?.space = space
             return .none
 
         case .tasks(.delegate(.failed(let why))):
@@ -555,7 +606,7 @@ package struct SidebarFeature {
             return perform(
                 .deleteConversation(id, of: row.spaceID), then: .conversationLeft(id), otherwise: "Couldn't delete it.")
 
-        case .tasks, .destination, .delegate:
+        case .tasks, .destination, .settingsWindows, .delegate:
             return .none
         }
     }
@@ -678,6 +729,13 @@ package struct SidebarFeature {
     private func spaceMenuPicked(_ item: SpaceMenuItem, _ state: inout State) -> Effect<Action> {
         guard let space = state.shownSpace else { return .none }
         switch item {
+        case .settings:
+            guard let session = state.session else { return .none }
+            state.destination = .settings(
+                SpaceSettings.State(
+                    session: session, space: space, items: state.shownSpaceMenu, people: state.shownSpacePeople))
+            return .none
+
         case .invite:
             guard let session = state.session else { return .none }
             state.destination = .inviting(Inviting.State(session: session, space: space))

@@ -1,0 +1,103 @@
+import ComposableArchitecture
+import Foundation
+import SwiftUI
+import Testing
+import TurgaiDesign
+import TurgaiModels
+
+@testable import TurgaiClient
+
+/// Where things are on a screen of spaces, as the app's state says: which side is on top where the
+/// two don't fit side by side, and what's open over them.
+@MainActor
+struct SpacesScreenTests {
+    private let space = SpaceID(rawValue: "family")
+    private let dinner = ConversationID(rawValue: "dinner")
+
+    private func store(_ state: AppFeature.State = AppFeature.State(server: nil)) -> TestStoreOf<AppFeature> {
+        let store = TestStore(initialState: state) {
+            AppFeature()
+        } withDependencies: {
+            // A page opened, or what's remembered, shows nothing yet.
+            $0.chat.events = { AsyncStream { _ in } }
+            $0.chat.ask = { _ in .ok }
+        }
+        // The app's features answer the actions passed on to them; only where things are is
+        // checked here.
+        store.exhaustivity = .off(showSkippedAssertions: false)
+        return store
+    }
+
+    /// A page opens over the spaces, which stay where they are; closed, it's gone.
+    @Test
+    func aPageOpensOverTheSpaces() async {
+        let store = store()
+        let page = PageAddress(space: space, page: MadeObjectID(rawValue: "menu"))
+        await store.send(.view(.pageOpened(page))) { $0.openPage = PageFeature.State(address: page) }
+        await store.send(.openPage(.dismiss)) { $0.openPage = nil }
+    }
+
+    /// A page whose object was removed closes; the spaces stay as they are.
+    @Test
+    func aRemovedPageCloses() async {
+        let store = store()
+        let page = PageAddress(space: space, page: MadeObjectID(rawValue: "menu"))
+        await store.send(.view(.pageOpened(page))) { $0.openPage = PageFeature.State(address: page) }
+        await store.send(.openPage(.presented(.removed))) { $0.openPage = nil }
+    }
+
+    /// The account's sheet follows what's remembered while it's up.
+    @Test
+    func theAccountFollowsTheirMemoryWhileItsUp() async {
+        let store = store()
+        await store.send(.view(.accountShown(true))) { $0.accountShown = true }
+        await store.receive(\.profile.shown)
+        await store.send(.view(.accountShown(false))) { $0.accountShown = false }
+        await store.receive(\.profile.hidden)
+    }
+
+    /// A conversation comes over the spaces, and the sidebar selects it.
+    @Test
+    func aConversationComesOverTheSpaces() async {
+        let store = store()
+        await store.send(.view(.conversationTapped(dinner))) {
+            $0.compactColumn = .detail
+            $0.conversationZoom = .conversation(dinner)
+        }
+        await store.receive(\.sidebar.view.selected)
+    }
+
+    /// Another space shown: its spaces' side first.
+    @Test
+    func switchingSpacesGoesBackToTheSpaces() async {
+        var state = AppFeature.State(server: nil)
+        state.compactColumn = .detail
+        let store = store(state)
+        await store.send(.sidebar(.view(.spaceSwitched(SpaceID(rawValue: "work"))))) {
+            $0.compactColumn = .sidebar
+        }
+    }
+}
+
+/// Every space, as its list sets them out: only the first section listed leads; an empty one isn't
+/// listed, so the next leads in its place.
+@MainActor
+struct SpaceSectionsTests {
+    private func space(_ name: String, _ status: SpaceSummary.Status) -> SpaceSummary {
+        SpaceSummary(
+            id: SpaceID(rawValue: name), name: name,
+            permissions: SpacePermissions(
+                people: .see, bots: .use, requests: nil, tasks: nil, connections: false, deleteConversations: false,
+                configureSpace: false),
+            status: status)
+    }
+
+    @Test
+    func onlyTheFirstSectionListedLeads() {
+        var state = SidebarFeature.State()
+        state.lists.spaces = [space("Family", .active), space("Trip", .archived)]
+        #expect(state.spaceSections.map(\.leads) == [true, false])
+        #expect(state.spaceSections(matching: "trip").map(\.leads) == [true])
+        #expect(state.spaceSections(matching: "trip").map(\.status) == [.archived])
+    }
+}

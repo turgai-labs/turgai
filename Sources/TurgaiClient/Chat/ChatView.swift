@@ -1,5 +1,6 @@
 import ComposableArchitecture
 import SwiftUI
+import TurgaiDesign
 import TurgaiModels
 
 /// The open conversation, its name in the window's toolbar.
@@ -11,6 +12,8 @@ package struct ChatView: View {
     /// Whether the end of the messages is in view: what's new keeps it there; scrolled back, the
     /// messages stay where they are as more come.
     @State private var atEnd = true
+    /// The message field's focus, as the chat's state says.
+    @FocusState private var composerFocused: Bool
 
     package init(title: String, store: StoreOf<ChatFeature>) {
         self.title = title
@@ -36,7 +39,7 @@ package struct ChatView: View {
                 // What's new keeps the end in view while it's in view; scrolled back, nothing moves.
                 .defaultScrollAnchor(atEnd ? .bottom : .top, for: .sizeChanges)
                 .onScrollGeometryChange(for: Bool.self) { geometry in
-                    geometry.visibleRect.maxY >= geometry.contentSize.height - Spacing.section
+                    geometry.showsItsEnd
                 } action: { _, isAtEnd in
                     atEnd = isAtEnd
                 }
@@ -52,7 +55,8 @@ package struct ChatView: View {
             case .opening, .empty, .messages:
                 BottomBar(error: store.error?.message, writing: store.writing) {
                     Composer(
-                        draft: $store.draft, selection: $store.draftSelection, presentation: store.composer,
+                        draft: $store.draft, selection: $store.draftSelection, focused: $composerFocused,
+                        presentation: store.composer,
                         actions: .init(
                             submit: { send(.submitted) }, newLine: { send(.newLineTyped) },
                             moveMark: { send(.markMoved(by: $0)) }, pick: { send(.mentioned($0)) },
@@ -62,133 +66,26 @@ package struct ChatView: View {
         }
         // What the agent did for a reply: beside the conversation, or over it where there's no room.
         .modifier(TurnDetailsPresentation(store: store))
+        .bind($store.composerFocused, to: $composerFocused)
+        // Its name, and under it who's in it, or what's wrong with the connection while something is.
+        .navigationTitle(title)
+        .navigationSubtitle(store.connectionNotice ?? store.participantsLine)
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                ConversationHeader(title: title, participants: store.participantsLine, notice: store.connectionNotice)
+            ToolbarItem(placement: .primaryAction) {
+                Button("New Conversation", systemImage: "plus") { send(.newConversationTapped) }
             }
         }
     }
 }
 
-/// The toolbar's middle: the conversation's name, and what's wrong with the connection while
-/// something is; under them, who's in it.
-private struct ConversationHeader: View {
-    let title: String
-    let participants: String
-    /// What's wrong with the connection: none while it's connected.
-    let notice: String?
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: Spacing.small) {
-                Text(title)
-                    .font(.headline)
-                    .tracking(-0.3)
-                    .lineLimit(1)
-                    .foregroundStyle(.primary)
-                if let notice {
-                    Text(notice).font(.caption).foregroundStyle(Color.turgaiAccent)
-                }
-            }
-            Text(participants)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+extension Whose {
+    /// How its messages are drawn.
+    fileprivate var tone: BubbleTone {
+        switch self {
+        case .yours: .yours
+        case .agent: .agent
+        case .someoneElse: .someoneElse
         }
-        .padding(.horizontal, Spacing.medium)
-    }
-}
-
-/// A message, as the web stamps them: yours on the right in yellow, the agent's on the left in blue,
-/// someone else's on the left in coral; over it, its caption; faded while it's on its way. Its background leans
-/// by `lean`; its text doesn't. What's `beside` it sits just after its end on a Mac; on a phone, where
-/// its end can be the screen's, just after its caption.
-private struct Bubble<Beside: View>: View {
-    let whose: Whose
-    let text: String
-    let lean: Lean
-    let caption: String
-    let delivery: Delivery
-    @ViewBuilder var beside: Beside
-    /// How wide a message runs before it wraps: a comfortable line of its text, at its size.
-    @ScaledMetric(relativeTo: .body) private var readable = Size.readable
-
-    var body: some View {
-        VStack(alignment: whose == .yours ? .trailing : .leading, spacing: Spacing.tight) {
-            HStack(spacing: Spacing.small) {
-                Text(caption)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                #if os(iOS)
-                    beside
-                #endif
-            }
-            .padding(.horizontal, Spacing.tight)
-            switch whose {
-            case .someoneElse:
-                Text(text)
-                    .textSelection(.enabled)
-                    .modifier(Stamp(color: .bubbleSomeoneElse, ink: .inkOnSignal, lean: lean))
-                    .frame(maxWidth: readable, alignment: .leading)
-            case .yours:
-                Text(text)
-                    .textSelection(.enabled)
-                    .modifier(Stamp(color: .bubbleYours, ink: .inkOnSignal, lean: lean))
-                    .frame(maxWidth: readable, alignment: .trailing)
-            case .agent:
-                Text(Self.markdown(text))
-                    .textSelection(.enabled)
-                    .modifier(Stamp(color: .bubbleAgent, ink: .white, lean: lean))
-                    .overlay(alignment: .bottomTrailing) {
-                        #if os(macOS)
-                            beside.alignmentGuide(.trailing) { $0[.leading] - Spacing.small }
-                        #endif
-                    }
-                    .frame(maxWidth: readable, alignment: .leading)
-            }
-        }
-        .opacity(delivery == .sending ? 0.55 : 1)
-        .frame(maxWidth: .infinity, alignment: whose == .yours ? .trailing : .leading)
-    }
-
-    private static func markdown(_ text: String) -> AttributedString {
-        (try? AttributedString(
-            markdown: text,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        )) ?? AttributedString(text)
-    }
-}
-
-/// A bubble's look: `ink` on a stamp of `color` leaning by `lean`.
-private struct Stamp: ViewModifier {
-    let color: Color
-    let ink: Color
-    let lean: Lean
-
-    func body(content: Content) -> some View {
-        content
-            .foregroundStyle(ink)
-            .padding(.horizontal, Spacing.large)
-            .padding(.vertical, Spacing.medium)
-            .background(StampBackground(color: color, lean: lean))
-    }
-}
-
-/// What the bot is doing before it types.
-private struct Working: View {
-    let activity: String
-
-    var body: some View {
-        HStack(spacing: Spacing.small) {
-            ProgressView().controlSize(.small)
-            Text(activity)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, Spacing.large)
-        .padding(.vertical, Spacing.small)
-        // In the conversation, as its messages are: no glass, which is for what floats over it.
-        .background(.fill.secondary, in: .capsule)
     }
 }
 
@@ -216,25 +113,18 @@ private struct Composer: View {
 
     @Binding var draft: String
     @Binding var selection: TextSelection?
+    var focused: FocusState<Bool>.Binding
     let presentation: Presentation
     let actions: Actions
-    /// How tall a line of the field is, and the button beside it, at its text's size: the two
-    /// match, so they line up, a finger's worth at the least.
-    @ScaledMetric(relativeTo: .body) private var line = Size.control
-
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.small) {
+        VStack(alignment: .leading, spacing: 0) {
             if !presentation.suggestions.isEmpty {
                 Suggestions(suggestions: presentation.suggestions, pick: actions.pick)
             }
-            HStack(alignment: .bottom, spacing: Spacing.medium) {
+            FieldRow {
                 TextField("Message · @ to mention", text: $draft, selection: $selection, axis: .vertical)
-                    .textFieldStyle(.plain)
+                    .focused(focused)
                     .lineLimit(1...8)
-                    .padding(.horizontal, Spacing.large)
-                    .padding(.vertical, Spacing.small)
-                    .frame(minHeight: line)
-                    .glassEffect(.regular, in: .rect(cornerRadius: line / 2))
                     // Return sends; Shift-Return starts a new line.
                     .onSubmit(actions.submit)
                     .onKeyPress(.return, phases: .down) { returnKey($0) }
@@ -242,26 +132,8 @@ private struct Composer: View {
                     .onKeyPress(.downArrow) { suggestionsKey { actions.moveMark(1) } }
                     .onKeyPress(.upArrow) { suggestionsKey { actions.moveMark(-1) } }
                     .onKeyPress(.tab) { suggestionsKey(actions.submit) }
-                // As tall as the field's one line: level with it, and with its last as it grows.
-                Group {
-                    switch presentation.button {
-                    case .stop:
-                        Button(action: actions.stop) {
-                            Image(systemName: "stop.fill").font(.title3.weight(.bold))
-                        }
-                        .keyboardShortcut(.cancelAction)
-                        .help("Stop the reply")
-                        .accessibilityLabel("Stop")
-                    case .send:
-                        Button(action: actions.send) {
-                            Image(systemName: "arrow.up").font(.title3.weight(.bold))
-                        }
-                        .keyboardShortcut(.return, modifiers: .command)
-                        .disabled(!presentation.canSend)
-                        .accessibilityLabel("Send")
-                    }
-                }
-                .buttonStyle(SendStampStyle(size: line))
+            } action: {
+                SendOrStop(button: presentation.button, canSend: presentation.canSend, actions: actions)
             }
         }
     }
@@ -280,22 +152,26 @@ private struct Composer: View {
     }
 }
 
-/// Send, on a coral stamp; on a quiet one while there's nothing to send.
-private struct SendStampStyle: ButtonStyle {
-    /// Its side: the field's line.
-    let size: CGFloat
-    @Environment(\.isEnabled) private var isEnabled
+/// The field's button: Stop while a reply is coming; Send otherwise, quiet while there's nothing to
+/// send.
+private struct SendOrStop: View {
+    let button: ChatFeature.ComposerButton
+    let canSend: Bool
+    let actions: Composer.Actions
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(isEnabled ? Color.white : Color.secondary)
-            .frame(width: size, height: size)
-            .background(
-                StampBackground(
-                    color: isEnabled ? .turgaiAccent : Color.primary.opacity(0.1), lean: Lean(degrees: -3))
-            )
-            .scaleEffect(configuration.isPressed ? 0.92 : 1)
-            .contentShape(.rect)
+    var body: some View {
+        switch button {
+        case .stop:
+            Button(action: actions.stop) { Image(systemName: "stop.fill") }
+                .keyboardShortcut(.cancelAction)
+                .help("Stop the reply")
+                .accessibilityLabel("Stop")
+        case .send:
+            Button(action: actions.send) { Image(systemName: "arrow.up") }
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(!canSend)
+                .accessibilityLabel("Send")
+        }
     }
 }
 
@@ -306,42 +182,25 @@ private struct Suggestions: View {
     let pick: (ParticipantSummary) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        FloatingMenu {
             ForEach(suggestions) { (suggestion: ShownSuggestion) in
-                Button {
+                FloatingMenuItem(marked: suggestion.isPicked) {
                     pick(suggestion.participant)
                 } label: {
-                    HStack(spacing: Spacing.small) {
-                        ParticipantIcon(kind: suggestion.participant.kind)
-                        Text(suggestion.participant.name).foregroundStyle(.primary)
-                        if suggestion.joins {
-                            Text("joins").font(.caption).foregroundStyle(.secondary)
-                        }
+                    ParticipantIcon(kind: suggestion.participant.kind)
+                    Text(suggestion.participant.name).foregroundStyle(.primary)
+                    if suggestion.joins {
+                        Text("joins").font(.meta).foregroundStyle(.secondary)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, Spacing.small)
-                    .padding(.vertical, Spacing.small)
-                    .background(
-                        suggestion.isPicked ? Color.turgaiAccent.opacity(0.15) : .clear,
-                        in: .rect(cornerRadius: Corner.panel - Spacing.small)
-                    )
-                    .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
             }
         }
-        .padding(Spacing.small)
-        // As wide as its widest name, its rows' marks across it.
-        .fixedSize(horizontal: true, vertical: false)
-        .glassEffect(.regular, in: .rect(cornerRadius: Corner.panel))
     }
 }
 
 /// The skylark for an agent, a figure for a person, a cube for an object.
 private struct ParticipantIcon: View {
     let kind: ParticipantSummary.Kind
-    /// A glyph's size beside its name, at the name's size.
-    @ScaledMetric(relativeTo: .body) private var size = Size.glyph
 
     var body: some View {
         Group {
@@ -351,7 +210,7 @@ private struct ParticipantIcon: View {
             case .object: Image(systemName: "cube.fill")
             }
         }
-        .frame(width: size, height: size)
+        .glyph()
         .foregroundStyle(Color.turgaiAccent)
     }
 }
@@ -360,8 +219,8 @@ private struct ParticipantIcon: View {
 /// the agent is doing before it types.
 private struct MessageList: View {
     struct Presentation: Equatable {
-        /// What was said, then the reply being typed, then what's sent but not yet taken.
-        let messages: [ShownMessage]
+        /// What was said, then the reply being typed, then what's sent but not yet taken, in runs.
+        let messages: [ListedMessage]
         /// What the agent is doing before it types, while it is.
         let working: String?
     }
@@ -371,20 +230,11 @@ private struct MessageList: View {
     let turnTapped: (MessageID) -> Void
 
     var body: some View {
-        // What the agent is doing comes after the lazy rows, not as one: a row added at the end of
-        // a lazy stack under a bottom anchor can be made and never placed, and the rows go blank.
-        VStack(alignment: .leading, spacing: Spacing.medium) {
-            LazyVStack(alignment: .leading, spacing: Spacing.medium) {
-                ForEach(presentation.messages) { (shown: ShownMessage) in
-                    MessageRow(shown: shown) { turnTapped(shown.id) }
-                }
-            }
-            if let working = presentation.working {
-                Working(activity: working)
-            }
+        MessageRuns(presentation.messages, startsRun: \.startsRun) { (listed: ListedMessage) in
+            MessageRow(shown: listed.shown, caption: listed.caption) { turnTapped(listed.id) }
+        } foot: {
+            if let working = presentation.working { ActivityNote(working) }
         }
-        .padding(.horizontal, Spacing.section)
-        .padding(.vertical, Spacing.medium)
     }
 }
 
@@ -397,53 +247,35 @@ private struct BottomBar<Composer: View>: View {
     @ViewBuilder let composer: Composer
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.small) {
-            if let error {
-                Text(error)
-                    .font(.callout)
-                    .foregroundStyle(Color.turgaiAccent)
-                    .padding(.horizontal, Spacing.large)
-                    .padding(.vertical, Spacing.small)
-                    .glassEffect(.regular, in: .capsule)
-            }
+        ScreenFoot {
+            if let error { FloatingProblem(error) }
             switch writing {
-            case .composer:
-                composer
-            case .closed(let why):
-                Text(why)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, Spacing.large)
-                    .padding(.vertical, Spacing.medium)
-                    .frame(maxWidth: .infinity)
-                    .glassEffect(.regular, in: .rect(cornerRadius: Corner.panel))
+            case .composer: composer
+            case .closed(let why): FloatingNote(why)
             }
         }
-        // Glass floats as far from the window's edges as the panel and the headline do; the
-        // messages keep wider margins.
-        .padding([.horizontal, .bottom], Spacing.small)
     }
 }
 
 /// A message, and for a reply of the agent's, ⓘ just after it that shows the turn that made it:
 /// one view, stamping in as it comes.
 private struct MessageRow: View {
-    @ScaledMetric(relativeTo: .body) private var glyph = Size.glyph
     let shown: ShownMessage
+    /// Who said it and when, over the first of a run; nothing over the rest.
+    let caption: String?
     let turnTapped: () -> Void
 
     var body: some View {
-        Bubble(
-            whose: shown.whose, text: shown.text, lean: shown.id.lean, caption: shown.caption,
-            delivery: shown.delivery
+        MessageBubble(
+            Self.words(of: shown), tone: shown.whose.tone, lean: shown.id.lean, caption: caption,
+            sending: shown.delivery == .sending
         ) {
             if shown.hasTurn {
                 Button(action: turnTapped) {
                     // Filled while its turn is shown.
                     Image(systemName: shown.showsTurn ? "info.circle.fill" : "info.circle")
-                        .frame(width: glyph, height: glyph)
-                        // A finger's worth to press, around the glyph, taking no more room.
-                        .tapArea(around: glyph)
+                        .glyph()
+                        .glyphTapArea()
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
@@ -453,13 +285,26 @@ private struct MessageRow: View {
         }
         .transition(.scale(scale: 0.78).combined(with: .opacity))
     }
+
+    /// Its words: an agent's as Markdown, inline; anyone else's as written.
+    private static func words(of shown: ShownMessage) -> Text {
+        guard shown.whose == .agent else { return Text(shown.text) }
+        do {
+            return Text(
+                try AttributedString(
+                    markdown: shown.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+        } catch {
+            // What isn't Markdown reads as it was written.
+            return Text(shown.text)
+        }
+    }
 }
 
 // What the conversation's views show, as its state has it.
 extension ChatFeature.State {
     fileprivate var messageList: MessageList.Presentation {
         MessageList.Presentation(
-            messages: said + (typing.map { [$0] } ?? []) + sending, working: working)
+            messages: listed, working: working)
     }
 
     fileprivate var composer: Composer.Presentation {

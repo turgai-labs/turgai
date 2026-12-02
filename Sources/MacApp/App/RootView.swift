@@ -1,6 +1,7 @@
 import ComposableArchitecture
 import SwiftUI
 import TurgaiClient
+import TurgaiDesign
 
 @ViewAction(for: AppFeature.self)
 struct RootView: View {
@@ -19,7 +20,7 @@ struct RootView: View {
             case .card(let card):
                 CardView(
                     address: $store.address, login: $store.login,
-                    presentation: .init(card: card, addressNotice: store.addressNotice),
+                    presentation: .init(card: card, addressNotice: store.addressNotice, canConnect: store.canConnect),
                     actions: .init(
                         connect: { send(.addressSubmitted) }, openSetup: { send(.openSetupTapped) },
                         changeServer: { send(.changeServerTapped) }, submit: { send(.submitTapped) },
@@ -29,7 +30,7 @@ struct RootView: View {
             }
         }
         .animation(.smooth, value: store.screen)
-        .frame(minWidth: 640, minHeight: 480)
+        .windowMinimum(.main)
         .task { send(.appeared) }
         // Whether it's active, as the system says: the app decides what that changes.
         .onChange(of: scenePhase) { _, phase in send(.scenePhaseChanged(phase)) }

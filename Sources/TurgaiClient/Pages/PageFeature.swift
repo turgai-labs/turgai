@@ -53,16 +53,21 @@ package struct PageFeature {
             /// Something was done to the piece at this path: a button pressed, a field typed in, a
             /// toggle switched, an option or a date chosen.
             case acted(PiecePath, PieceEvent)
+            /// ✕, where it's presented over what it was opened from.
+            case closeTapped
         }
     }
 
     @Dependency(\.chat) package var chat
+    @Dependency(\.dismiss) var dismiss
 
     private enum CancelID { case following }
 
     package var body: some ReducerOf<Self> {
         Reduce { state, action in
             switch action {
+            case .view(.closeTapped):
+                return .run { _ in await dismiss() }
             case .view(.follow):
                 let address = state.address
                 return .run { send in

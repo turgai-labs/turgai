@@ -1,6 +1,7 @@
 import ComposableArchitecture
 import SwiftUI
 import TurgaiClient
+import TurgaiDesign
 import TurgaiModels
 
 /// The left panel and the button it shrinks into, as one glass shape: shown, the panel of `size`;

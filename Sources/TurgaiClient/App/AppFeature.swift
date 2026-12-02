@@ -2,6 +2,7 @@ import ComposableArchitecture
 import Foundation
 import OSLog
 import SwiftUI
+import TurgaiDesign
 import TurgaiModels
 
 #if os(macOS)
@@ -209,6 +210,8 @@ package struct AppFeature {
         package var server: Server?
         /// The server's address as it's being written, before one is chosen.
         package var address = ""
+        /// Whether something's written to connect to.
+        package var canConnect: Bool { !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         /// Why what was written isn't an address.
         package var addressNotice: String?
         package var connection = Connection.checking
@@ -219,15 +222,22 @@ package struct AppFeature {
         package var objects = ObjectsFeature.State()
         /// The space's pages.
         package var pages = PagesFeature.State()
-        /// The page open beside the spaces, in place of the conversation: none while it's the
-        /// conversation that's open.
-        package var openPage: PageFeature.State?
+        /// The page open: beside the spaces in place of the conversation on a Mac, over them on a
+        /// phone; none while it's the conversation that's open.
+        @Presents package var openPage: PageFeature.State?
         /// Who's signed in, and what's remembered about them.
         package var profile = ProfileFeature.State()
         /// What waits for their answer in their spaces.
         package var requests = RequestsFeature.State()
         /// The window's panel of spaces and their conversations.
         package var showsSidebar = true
+        /// Which side is on top where the spaces and the conversation don't fit side by side: the
+        /// conversation, once one's open.
+        package var compactColumn = NavigationSplitViewColumn.sidebar
+        /// What the open conversation zooms out of as it comes over the spaces: the agent, or its row.
+        package var conversationZoom = ConversationZoom.agent
+        /// Whether the account is up, over everything, where it's shown as a sheet.
+        package var accountShown = false
         /// Why this sign-in isn't kept for next time, until it's dismissed: none while it is.
         package var sessionNotKept: String?
 
@@ -267,7 +277,7 @@ package struct AppFeature {
         case pages(PagesFeature.Action)
         /// The open page closed: what it shows is no longer followed.
         case pageClosed
-        case openPage(PageFeature.Action)
+        case openPage(PresentationAction<PageFeature.Action>)
         case profile(ProfileFeature.Action)
         case requests(RequestsFeature.Action)
         case view(View)
@@ -288,9 +298,18 @@ package struct AppFeature {
             case openSetupTapped
             case modeChanged(LoginForm.Mode)
             case submitTapped
-            /// The page at `address` open beside the spaces, in place of the conversation.
+            /// The page at `address` opened from its tile.
             case pageOpened(PageAddress)
             case sidebarToggled
+            /// A conversation picked in the sidebar: it opens, on top where only one side fits.
+            case conversationTapped(ConversationID)
+            /// Which side is on top where only one fits, as the split view says.
+            case compactColumnChanged(NavigationSplitViewColumn)
+            /// The agent pressed: the conversation something was last said in, or a new one where
+            /// there's none.
+            case agentTapped
+            /// The account shown as a sheet, or closed.
+            case accountShown(Bool)
         }
     }
 
@@ -306,52 +325,54 @@ package struct AppFeature {
     package var body: some ReducerOf<Self> {
         CombineReducers {
             BindingReducer()
-            Scope(\.sidebar, action: \.sidebar) {
-                SidebarFeature()
-            }
-            Scope(\.chat, action: \.chat) {
-                ChatFeature()
-            }
-            Scope(\.objects, action: \.objects) {
-                ObjectsFeature()
-            }
-            Scope(\.pages, action: \.pages) {
-                PagesFeature()
-            }
-            Scope(\.profile, action: \.profile) {
-                ProfileFeature()
-            }
-            Scope(\.requests, action: \.requests) {
-                RequestsFeature()
-            }
+            features
             Reduce(relay)
-                .ifLet(\.openPage, action: \.openPage) {
+                .ifLet(\.$openPage, action: \.openPage) {
                     PageFeature()
                 }
+            Reduce(connection)
+            Reduce(account)
         }
         // Whoever's signed in: their spaces and conversations heard, and who they are read, until
         // they sign out, whatever window shows.
-        .onChange(of: \.account) { before, state in
-            switch (before, state.account) {
-            case (_, .signedIn(let session)):
-                .merge(.send(.sidebar(.signedIn(session))), .send(.profile(.signedIn(session))))
-            case (.signedIn, _):
-                .send(.sidebar(.signedOut))
-            case (_, .signedOut), (_, .unknown):
-                .none
-            }
-        }
+        .onChange(of: \.account) { before, state in Self.accountChanged(from: before, to: state.account) }
         // The space the sidebar shows: its objects, pages and tasks followed, from the first it
         // shows, on a switch, and when the shown one is archived; none while it shows none.
         // What waits for an answer is followed in each of their spaces, as their spaces are now.
         .onChange(of: \.sidebar.spaces) { _, state in
             .send(.requests(.spacesChanged(state.sidebar.spaces)))
         }
-        .onChange(of: \.sidebar.shownSpaceID) { _, state in
-            let space = state.sidebar.shownSpaceID
-            return .merge(
-                .send(.objects(.spaceChanged(space))), .send(.pages(.spaceChanged(space))),
-                .send(.sidebar(.tasks(.follow(space)))))
+        .onChange(of: \.sidebar.shownSpaceID) { _, state in Self.follow(state.sidebar.shownSpaceID) }
+    }
+
+    /// The space shown now, `space`, its objects, pages and tasks followed; none while there's none.
+    private static func follow(_ space: SpaceID?) -> Effect<Action> {
+        .merge(
+            .send(.objects(.spaceChanged(space))), .send(.pages(.spaceChanged(space))),
+            .send(.sidebar(.tasks(.follow(space)))))
+    }
+
+    /// What someone signing in or out tells the sidebar and the profile.
+    private static func accountChanged(from before: Account, to after: Account) -> Effect<Action> {
+        switch (before, after) {
+        case (_, .signedIn(let session)):
+            .merge(.send(.sidebar(.signedIn(session))), .send(.profile(.signedIn(session))))
+        case (.signedIn, _):
+            .send(.sidebar(.signedOut))
+        case (_, .signedOut), (_, .unknown):
+            .none
+        }
+    }
+
+    /// The app's own features, each on its part of the state.
+    private var features: some ReducerOf<Self> {
+        CombineReducers {
+            Scope(\.sidebar, action: \.sidebar) { SidebarFeature() }
+            Scope(\.chat, action: \.chat) { ChatFeature() }
+            Scope(\.objects, action: \.objects) { ObjectsFeature() }
+            Scope(\.pages, action: \.pages) { PagesFeature() }
+            Scope(\.profile, action: \.profile) { ProfileFeature() }
+            Scope(\.requests, action: \.requests) { RequestsFeature() }
         }
     }
 
@@ -372,11 +393,15 @@ package struct AppFeature {
             state.openPage = nil
             return .send(.chat(.spaceChanged(space)))
 
+        case .view(.conversationTapped), .view(.compactColumnChanged), .view(.agentTapped), .view(.accountShown),
+            .sidebar(.started), .sidebar(.view(.spaceSwitched)):
+            return arrange(&state, action)
+
         case .view(.pageOpened(let address)):
             // The page that's open already stays as it is.
             guard state.openPage?.address != address else { return .none }
             state.openPage = PageFeature.State(address: address)
-            return .send(.openPage(.view(.follow)))
+            return .send(.openPage(.presented(.view(.follow))))
         case .pageClosed:
             state.openPage = nil
             return .none
@@ -384,18 +409,27 @@ package struct AppFeature {
             guard case .signedIn = state.account else { return .none }
             return signOut(&state, notice: nil)
 
+        // ＋ in the chat: the sidebar starts a conversation in the shown space, and opens it.
+        case .chat(.delegate(.newConversation)):
+            return .send(.sidebar(.startConversation))
+
         // The server doesn't take the session: signed out, as one that ran out is.
         case .chat(.sessionRefused(let session)):
             return .send(.sessionExpired(session))
 
         // The open page's object was removed: it closes, and the conversation is what's open.
-        case .openPage(.removed):
+        case .openPage(.presented(.removed)):
             state.openPage = nil
             return .none
 
-        case .binding, .sidebar, .chat, .objects, .pages, .profile, .openPage, .requests:
+        default:
             return .none
+        }
+    }
 
+    /// What `action` does to the server: its address, whether it answers, and the window around it.
+    private func connection(_ state: inout State, _ action: Action) -> Effect<Action> {
+        switch action {
         case .view(.sidebarToggled):
             state.showsSidebar.toggle()
             return .none
@@ -443,6 +477,14 @@ package struct AppFeature {
             guard let server = state.server else { return .none }
             return check(server.address)
 
+        default:
+            return .none
+        }
+    }
+
+    /// What `action` does to the account: the kept session, signing in and out.
+    private func account(_ state: inout State, _ action: Action) -> Effect<Action> {
+        switch action {
         case .sessionLoaded(let session):
             guard let session, session.expiresAt > now else {
                 state.account = .signedOut
@@ -550,6 +592,39 @@ package struct AppFeature {
             guard state.account == .signedIn(session) else { return .none }
             return signOut(&state, notice: .sessionEnded)
 
+        default:
+            return .none
+        }
+    }
+
+    /// Which side is on top, where only one fits, and what's over them, as `action` moves them.
+    private func arrange(_ state: inout State, _ action: Action) -> Effect<Action> {
+        switch action {
+        case .view(.conversationTapped(let id)):
+            state.compactColumn = .detail
+            state.conversationZoom = .conversation(id)
+            return .send(.sidebar(.view(.selected(id))))
+        case .view(.compactColumnChanged(let column)):
+            state.compactColumn = column
+            return .none
+        case .view(.agentTapped):
+            state.conversationZoom = .agent
+            guard let latest = state.sidebar.entries.first else { return .send(.sidebar(.startConversation)) }
+            state.compactColumn = .detail
+            return .send(.sidebar(.view(.selected(latest.id))))
+        case .view(.accountShown(let shown)):
+            state.accountShown = shown
+            return .send(.profile(shown ? .shown : .hidden))
+        // A conversation just started opens.
+        case .sidebar(.started):
+            state.compactColumn = .detail
+            return .none
+        // Another space: its spaces' side first.
+        case .sidebar(.view(.spaceSwitched)):
+            state.compactColumn = .sidebar
+            return .none
+        default:
+            return .none
         }
     }
 
@@ -561,6 +636,8 @@ package struct AppFeature {
         state.profile = ProfileFeature.State()
         state.openPage = nil
         state.sessionNotKept = nil
+        state.compactColumn = .sidebar
+        state.accountShown = false
         return .merge(
             .cancel(id: CancelID.expiry),
             .send(.chat(.disconnect)),
@@ -648,4 +725,10 @@ extension AppFeature {
             }
         }
     }
+}
+
+/// What a conversation coming over the spaces zooms out of: the agent at their foot, or its own row.
+package enum ConversationZoom: Hashable, Sendable {
+    case agent
+    case conversation(ConversationID)
 }

@@ -2,6 +2,7 @@ import ComposableArchitecture
 import Mosaic
 import MosaicSwiftUI
 import SwiftUI
+import TurgaiDesign
 import TurgaiModels
 
 /// A page's content, as its widget says, pressed where it can be, with why the last press wasn't
@@ -30,16 +31,10 @@ package struct PageContentView: View {
             ContentUnavailableView(
                 "This page can't be shown", systemImage: "rectangle.slash", description: Text(verbatim: reason))
         case .loaded(.shown(let shown)):
-            VStack(spacing: 0) {
-                if let pressRefused {
-                    Text(verbatim: pressRefused)
-                        .font(.callout)
-                        .foregroundStyle(Color.turgaiAccent)
-                        .padding(.top)
-                }
-                ScrollView {
-                    WidgetView(shown.widget, act: act).padding().frame(maxWidth: .infinity, alignment: .top)
-                }
+            VStack(alignment: .leading, spacing: 0) {
+                if let pressRefused { ProblemLine(pressRefused) }
+                // The page on the screen's margins, with air at its foot.
+                ScreenColumn { WidgetView(shown.widget, act: act) }
             }
             .animation(.smooth, value: shown)
         }
@@ -51,58 +46,30 @@ package struct PageContentView: View {
 /// menu. Nothing while there are none.
 package struct PageTiles: View {
     let store: StoreOf<PagesFeature>
+    /// Opens a page, as the app opens it: over the spaces, or in a window of its own.
     let open: (PageAddress) -> Void
-    let openInWindow: ((PageAddress) -> Void)?
 
-    package init(
-        store: StoreOf<PagesFeature>, open: @escaping (PageAddress) -> Void,
-        openInWindow: ((PageAddress) -> Void)? = nil
-    ) {
+    package init(store: StoreOf<PagesFeature>, open: @escaping (PageAddress) -> Void) {
         self.store = store
         self.open = open
-        self.openInWindow = openInWindow
     }
 
     package var body: some View {
-        Grid(horizontalSpacing: Self.gap, verticalSpacing: Self.gap) {
-            ForEach(store.rows) { row in
-                TileRowView(row: row, address: store.state.address(of:), open: open, openInWindow: openInWindow)
-                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
-            }
-        }
-        .padding(.top, Spacing.medium)
-        // Pages come, go and move into place, as they're listed.
-        .animation(.smooth(duration: 0.25), value: store.rows)
-    }
-
-    /// How far apart tiles are, across and down.
-    nonisolated static let gap = Spacing.small
-}
-
-/// One row of tiles.
-private struct TileRowView: View {
-    let row: TileRow
-    let address: (PageListing) -> PageAddress?
-    let open: (PageAddress) -> Void
-    let openInWindow: ((PageAddress) -> Void)?
-
-    var body: some View {
-        GridRow {
-            switch row {
-            case .medium(let tile):
-                PageTile(tile: tile, address: address(tile.page), open: open, openInWindow: openInWindow)
-                    .gridCellColumns(2)
-            case .small(let left, let right):
-                PageTile(tile: left, address: address(left.page), open: open, openInWindow: openInWindow)
-                if let right {
-                    PageTile(tile: right, address: address(right.page), open: open, openInWindow: openInWindow)
+        // Its title, and its pages on the grid, each a widget in its cells.
+        if !store.tiles.isEmpty {
+            SectionTitle("Pages")
+            WidgetGrid {
+                ForEach(store.tiles) { tile in
+                    PageTile(tile: tile, address: store.state.address(of: tile.page), open: open)
+                        .inGrid(tile.size)
                         .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                } else {
-                    Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
                 }
             }
+            // Pages come, go and move into place, as they're listed.
+            .animation(.smooth(duration: 0.25), value: store.tiles)
         }
     }
+
 }
 
 /// One page's widget, its name under it: pressed, it opens.
@@ -110,63 +77,87 @@ private struct PageTile: View {
     let tile: Tile
     let address: PageAddress?
     let open: (PageAddress) -> Void
-    let openInWindow: ((PageAddress) -> Void)?
 
     var body: some View {
         Button {
             if let address { open(address) }
         } label: {
-            VStack(spacing: Spacing.tight) {
-                TileCard(tile: tile)
-                Text(tile.page.title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
+            Widget(tile.page.title, size: tile.size, tone: .surface) { TileContent(tile: tile) }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TilePress())
+        .modifier(PageZoomSource(address: address))
         // One that can't be reached now shows, dimmed, and doesn't open.
         .opacity(tile.page.available ? 1 : 0.45)
         .disabled(!tile.page.available)
-        .contextMenu {
-            if let address, let openInWindow {
-                Button("Open in New Window") { openInWindow(address) }
-            }
+        .accessibilityLabel(tile.page.title)
+    }
+}
+
+/// Where a page's sheet zooms out of, where the app opens pages as sheets: its tile.
+private struct PageZoomSource: ViewModifier {
+    @Environment(\.pageZoom) private var namespace
+    let address: PageAddress?
+
+    func body(content: Content) -> some View {
+        if let namespace, let address {
+            content.matchedTransitionSource(id: address, in: namespace)
+        } else {
+            content
         }
     }
 }
 
-/// What a tile draws on its card, only to see: a preview laid out at the card's own size, inside
-/// its margins, what doesn't fit cut off, as a widget is; or, for a page that gives none, what the
-/// page is.
-private struct TileCard: View {
+extension EnvironmentValues {
+    /// Where pages' sheets zoom out of their tiles, in an app that opens pages as sheets; none where
+    /// a page opens beside the spaces.
+    @Entry package var pageZoom: Namespace.ID?
+}
+
+/// A tile, pressed: it gives a little under the finger.
+private struct TilePress: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.smooth(duration: 0.15), value: configuration.isPressed)
+    }
+}
+
+/// What a tile shows under its head, only to see: its page's preview, at its widget's size, what
+/// doesn't fit cut off; or, for a page that gives none, what the page is.
+private struct TileContent: View {
     let tile: Tile
 
     var body: some View {
         Group {
             switch tile.preview {
-            case .small(let widget):
-                Drawn(widget: widget).aspectRatio(1, contentMode: .fit).transition(.blurReplace)
-            case .medium(let widget):
-                TwoTilesWide { Drawn(widget: widget) }.transition(.blurReplace)
-            case nil:
-                Plain(summary: tile.page.summary).aspectRatio(1, contentMode: .fit).transition(.blurReplace)
+            case .small(let widget), .medium(let widget): Drawn(widget: widget)
+            case nil: Plain(summary: tile.page.summary)
             }
         }
+        .transition(.blurReplace)
         // What it shows changes smoothly: words cross-fade, and what moves, moves.
         .contentTransition(.opacity)
         .animation(.smooth, value: tile.preview)
-        .clipped()
-        .contentShape(.rect(cornerRadius: Corner.panel, style: .continuous))
-        .background(.background, in: .rect(cornerRadius: Corner.panel, style: .continuous))
     }
 }
 
-/// `widget`, laid out in what it's offered, inside its margins.
+extension Tile {
+    /// Its widget's size: a medium preview's, the grid's width; a small one's, or none, two cells.
+    var size: WidgetSize {
+        switch preview {
+        case .medium: .medium
+        case .small, nil: .small
+        }
+    }
+}
+
+/// `widget`, laid out in what it's offered.
 private struct Drawn: View {
     let widget: Mosaic.Widget
 
     var body: some View {
         WidgetView(widget) { _, _ in }
-            .padding(Spacing.large)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .allowsHitTesting(false)
     }
 }
@@ -178,29 +169,14 @@ private struct Plain: View {
     var body: some View {
         if let summary {
             Text(verbatim: summary)
-                .font(.caption)
+                .font(.support)
                 .foregroundStyle(.secondary)
-                .lineLimit(6)
-                .padding(Spacing.large)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
             Image(systemName: "doc.text")
-                .font(.title2)
+                .font(.heading)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-    }
-}
-
-/// Its content as wide as it's offered, two tiles and the gap between them, and as high as one
-/// tile is wide.
-private struct TwoTilesWide: Layout {
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.replacingUnspecifiedDimensions().width
-        return CGSize(width: width, height: (width - PageTiles.gap) / 2)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for subview in subviews { subview.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size)) }
     }
 }

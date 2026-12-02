@@ -1,6 +1,8 @@
 import ComposableArchitecture
+import Foundation
 import Mosaic
 import Testing
+import TurgaiDesign
 import TurgaiModels
 
 @testable import MacApp
@@ -125,11 +127,11 @@ struct PageFeatureTests {
         await task.cancel()
     }
 
-    /// Tiles go row by row in the order their pages are listed: a medium one takes a row of its
-    /// own, small ones two to a row, as do pages with no preview.
+    /// Tiles go in the order their pages are listed; a medium preview's takes the board's width,
+    /// a small one's, or a page's with none, two cells.
     @Test
-    func mediumTilesTakeARowAndSmallOnesPairUp() throws {
-        let widget = Widget.text(try Text("degrees", "7°"))
+    func tilesGoInTheirPagesOrder() throws {
+        let widget = Mosaic.Widget.text(try Text("degrees", "7°"))
         func page(_ name: String, _ preview: PagePreview?) -> PageListing {
             PageListing(id: MadeObjectID(rawValue: name), title: name, summary: nil, preview: preview)
         }
@@ -139,11 +141,19 @@ struct PageFeatureTests {
         ]
         var state = PagesFeature.State(space: address.space)
         state.listing = .loaded(IdentifiedArray(uniqueElements: pages))
-        let tile = { (page: PageListing) in Tile(page: page, preview: page.preview) }
+        #expect(state.tiles == pages.map { Tile(page: $0, preview: $0.preview) })
+    }
+
+    /// On a board 288 points wide, cells 63: two smalls share a row; a small before a medium keeps
+    /// its half; every other size takes the row; rows 12 apart.
+    @Test
+    func theBoardPlacesWidgetsInTheirCells() {
+        let places = WidgetGrid.places(of: [.small, .medium, .small, .small, .small, .slim], width: 288)
         #expect(
-            state.rows == [
-                .small(tile(pages[0]), nil), .medium(tile(pages[1])), .small(tile(pages[2]), tile(pages[3])),
-                .small(tile(pages[4]), nil),
+            places == [
+                CGRect(x: 0, y: 0, width: 138, height: 138), CGRect(x: 0, y: 150, width: 288, height: 138),
+                CGRect(x: 0, y: 300, width: 138, height: 138), CGRect(x: 150, y: 300, width: 138, height: 138),
+                CGRect(x: 0, y: 450, width: 138, height: 138), CGRect(x: 0, y: 600, width: 288, height: 63),
             ])
     }
 
@@ -154,7 +164,7 @@ struct PageFeatureTests {
         let (events, heard) = AsyncStream.makeStream(of: LiveEvent.self)
         let asked = LockIsolated<[LiveAsk]>([])
         let first = try shown(0, version: 7)
-        let small = Widget.text(try Text("small", "Small"))
+        let small = Mosaic.Widget.text(try Text("small", "Small"))
         let second = PageShown(widget: first.widget, version: 8, preview: .small(small))
         let menu = PageListing(id: address.page, title: "Menu", summary: nil)
         let store = TestStore(initialState: PagesFeature.State()) {

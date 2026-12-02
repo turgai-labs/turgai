@@ -2,6 +2,7 @@ import ComposableArchitecture
 import Foundation
 import OSLog
 import SwiftUI
+import TurgaiDesign
 import TurgaiModels
 
 /// The open conversation, over the app's one connection: its history, live turns, and sending; and
@@ -98,6 +99,9 @@ package struct ChatFeature {
         @Presents package var turnDetails: TurnDetails.State?
         /// What's typed to say in it.
         package var draft = ""
+        /// Whether the message field has the keyboard: it does as a conversation opens, ready to say
+        /// something in it.
+        package var composerFocused = false
         /// Where the cursor is in the draft, or what's selected: none until the field says, or
         /// after the draft is changed here.
         package var draftSelection: TextSelection?
@@ -143,7 +147,17 @@ package struct ChatFeature {
                     message.id, whose: whose, text: message.text,
                     name: posted
                         ? message.author?.name : named ? (whose == .yours ? "You" : message.author?.name) : nil,
-                    when: Self.when(message.at, today: today), delivery: .said, hasTurn: whose == .agent && !posted)
+                    when: Self.when(message.at, today: today), at: message.at, delivery: .said,
+                    hasTurn: whose == .agent && !posted)
+            }
+        }
+
+        /// Everything shown, in runs, as people read a conversation: a message right after one from the
+        /// same sender, said within a few minutes of it, continues that run, and isn't captioned again.
+        package var listed: [ListedMessage] {
+            let all = said + (typing.map { [$0] } ?? []) + sending
+            return all.indices.map { index in
+                ListedMessage(shown: all[index], startsRun: index == 0 || !all[index].continues(all[index - 1]))
             }
         }
 
@@ -154,7 +168,7 @@ package struct ChatFeature {
                     ? nil
                     : shown(
                         typed.id, whose: .agent, text: typed.text, name: named ? typed.author?.name : nil,
-                        when: "typing…", delivery: .said)
+                        when: "typing…", at: nil, delivery: .said)
             }
         }
 
@@ -163,7 +177,7 @@ package struct ChatFeature {
             (open?.pending ?? []).filter { request in !messages.contains { $0.id == request.id } }.map { request in
                 shown(
                     request.id, whose: .yours, text: request.text, name: named ? "You" : nil, when: "sending…",
-                    delivery: .sending)
+                    at: nil, delivery: .sending)
             }
         }
 
@@ -184,12 +198,12 @@ package struct ChatFeature {
 
         /// The message `id`: a reply of the agent's has the turn that made it, to open.
         private func shown(
-            _ id: MessageID, whose: Whose, text: String, name: String?, when: String, delivery: Delivery,
-            hasTurn: Bool? = nil
+            _ id: MessageID, whose: Whose, text: String, name: String?, when: String, at: Date?,
+            delivery: Delivery, hasTurn: Bool? = nil
         ) -> ShownMessage {
             let caption = ((name.map { [$0] } ?? []) + [when]).joined(separator: " · ")
             return ShownMessage(
-                id: id, whose: whose, text: text, caption: caption, delivery: delivery,
+                id: id, whose: whose, name: name, at: at, text: text, caption: caption, delivery: delivery,
                 hasTurn: hasTurn ?? (whose == .agent),
                 showsTurn: turnDetails?.reply == id)
         }
@@ -315,9 +329,17 @@ package struct ChatFeature {
         /// Stopping wasn't done, and why.
         case stopFailed(Failure)
         case view(View)
+        case delegate(Delegate)
+
+        package enum Delegate: Equatable {
+            /// A new conversation, asked for from the chat: the sidebar starts it.
+            case newConversation
+        }
 
         @CasePathable
         package enum View {
+            /// ＋ in its toolbar: a new conversation.
+            case newConversationTapped
             /// ⓘ beside a reply: its turn opens, and its steps are read.
             case turnTapped(MessageID)
             /// `participant` was picked from `@`'s suggestions: the draft is said to them.
@@ -346,182 +368,189 @@ package struct ChatFeature {
 
     package var body: some ReducerOf<Self> {
         BindingReducer()
-        Reduce { state, action in
-            switch action {
-            case .binding:
-                return .none
+        Reduce(update)
+            .ifLet(\.$turnDetails, action: \.turnDetails) { TurnDetails() }
+    }
 
-            case .connect(let session):
-                state.connection = .connecting
-                state.session = session
-                return .run { [shown = state.open?.id, space = state.space?.id] send in
-                    let why: String
+    /// What each action does to the chat, and the work it starts.
+    private func update(_ state: inout State, _ action: Action) -> Effect<Action> {
+        switch action {
+        case .binding:
+            return .none
+
+        case .connect(let session):
+            state.connection = .connecting
+            state.session = session
+            return .run { [shown = state.open?.id, space = state.space?.id] send in
+                let why: String
+                do {
+                    let events = await chat.connect(session)
+                    // A connection made again shows what was shown before.
+                    if let shown, let space { try await chat.send(.open(spaceID: space, conversationID: shown)) }
+                    for try await event in events {
+                        await send(.received(event))
+                    }
+                    why = "The server closed the connection."
+                } catch is SessionRefused {
+                    await send(.sessionRefused(session))
+                    return
+                } catch {
+                    why = error.localizedDescription
+                }
+                await send(.closed(why: why))
+                // Reconnect after a pause, unless cancelled by `.disconnect`.
+                try await clock.sleep(for: .seconds(2))
+                await send(.connect(session))
+            }
+            .cancellable(id: CancelID.socket, cancelInFlight: true)
+
+        case .disconnect:
+            state = State()
+            return .merge(
+                .cancel(id: CancelID.socket),
+                .run { _ in await chat.disconnect() }
+            )
+
+        case .sessionRefused:
+            return .none
+
+        case .closed(let why):
+            state.connection = .disconnected(why: why)
+            state.open?.turn = nil
+            return .none
+
+        case .open(let id, let space):
+            guard id != state.open?.id else { return .none }
+            state = State(
+                connection: state.connection, session: state.session, space: space, open: OpenConversation(id: id))
+            state.composerFocused = true
+            return .merge(
+                .run { _ in
+                    // Not sent while the connection is away: it's opened again as it's back.
                     do {
-                        let events = await chat.connect(session)
-                        // A connection made again shows what was shown before.
-                        if let shown, let space { try await chat.send(.open(spaceID: space, conversationID: shown)) }
-                        for try await event in events {
-                            await send(.received(event))
-                        }
-                        why = "The server closed the connection."
-                    } catch is SessionRefused {
-                        await send(.sessionRefused(session))
-                        return
+                        try await chat.send(.open(spaceID: space.id, conversationID: id))
                     } catch {
-                        why = error.localizedDescription
+                        log.info("Opened once the connection is back: \(error, privacy: .public)")
                     }
-                    await send(.closed(why: why))
-                    // Reconnect after a pause, unless cancelled by `.disconnect`.
-                    try await clock.sleep(for: .seconds(2))
-                    await send(.connect(session))
+                },
+                loadParticipants(of: id, in: space.id, as: state.session),
+                loadSpacePeople(of: space, for: id, as: state.session)
+            )
+
+        case .close(let space):
+            state = State(connection: state.connection, session: state.session, space: space)
+            return .none
+
+        case .spaceChanged(let space):
+            guard state.space?.id == space.id else { return .none }
+            state.space = space
+            return .none
+
+        case .participantsLoaded(let conversation, let participants):
+            guard state.open?.id == conversation else { return .none }
+            state.open?.participants = participants
+            return .none
+
+        case .spacePeopleLoaded(let conversation, let people):
+            guard state.open?.id == conversation else { return .none }
+            state.open?.spacePeople = people
+            return .none
+
+        case .view(.turnTapped(let id)):
+            guard let session = state.session, let space = state.space?.id, let conversation = state.open?.id
+            else { return .none }
+            state.turnDetails = TurnDetails.State(
+                session: session, space: space, conversation: conversation, reply: id)
+            return .send(.turnDetails(.presented(.load)))
+
+        case .turnDetails, .delegate:
+            return .none
+
+        case .view(.newConversationTapped):
+            return .send(.delegate(.newConversation))
+
+        case .view(.mentioned(let participant)):
+            mention(participant, in: &state)
+            return .none
+
+        case .view(.submitted):
+            guard let picked = state.picked else { return send(&state) }
+            mention(picked, in: &state)
+            return .none
+
+        case .view(.newLineTyped):
+            let end = state.draft.endIndex
+            let range =
+                if case .selection(let range)? = state.draftSelection?.indices, range.upperBound <= end {
+                    range
+                } else {
+                    end..<end
                 }
-                .cancellable(id: CancelID.socket, cancelInFlight: true)
+            let before = state.draft.distance(from: state.draft.startIndex, to: range.lowerBound)
+            state.draft.replaceSubrange(range, with: "\n")
+            state.draftSelection = TextSelection(
+                insertionPoint: state.draft.index(state.draft.startIndex, offsetBy: before + 1))
+            return .none
 
-            case .disconnect:
-                state = State()
-                return .merge(
-                    .cancel(id: CancelID.socket),
-                    .run { _ in await chat.disconnect() }
-                )
+        case .view(.markMoved(let step)):
+            let suggestions = state.suggestions
+            guard let picked = state.picked, let at = suggestions.firstIndex(of: picked) else { return .none }
+            state.marked = suggestions[(at + step + suggestions.count) % suggestions.count]
+            return .none
 
-            case .sessionRefused:
+        case .received(let event):
+            switch event.payload {
+            case .conversationJoined, .conversationSaid, .conversationTitled, .conversationLeft,
+                .conversationDeleted, .spaces, .conversations, .spaceJoined, .spaceListed, .spaceLeft, .memory,
+                .objects, .pages,
+                .page, .pageFailed, .pageRemoved, .tasks, .taskKept, .taskEnded, .requests:
+                // What the sidebar, the profile, the objects and the pages hear for themselves.
                 return .none
-
-            case .closed(let why):
-                state.connection = .disconnected(why: why)
-                state.open?.turn = nil
+            case .reply:
+                // The client hands replies to what pushed them: none comes here.
                 return .none
-
-            case .open(let id, let space):
-                guard id != state.open?.id else { return .none }
-                state = State(
-                    connection: state.connection, session: state.session, space: space, open: OpenConversation(id: id))
-                return .merge(
-                    .run { _ in
-                        // Not sent while the connection is away: it's opened again as it's back.
-                        do {
-                            try await chat.send(.open(spaceID: space.id, conversationID: id))
-                        } catch {
-                            log.info("Opened once the connection is back: \(error, privacy: .public)")
-                        }
-                    },
-                    loadParticipants(of: id, in: space.id, as: state.session),
-                    loadSpacePeople(of: space, for: id, as: state.session)
-                )
-
-            case .close(let space):
-                state = State(connection: state.connection, session: state.session, space: space)
-                return .none
-
-            case .spaceChanged(let space):
-                guard state.space?.id == space.id else { return .none }
-                state.space = space
-                return .none
-
-            case .participantsLoaded(let conversation, let participants):
-                guard state.open?.id == conversation else { return .none }
-                state.open?.participants = participants
-                return .none
-
-            case .spacePeopleLoaded(let conversation, let people):
-                guard state.open?.id == conversation else { return .none }
-                state.open?.spacePeople = people
-                return .none
-
-            case .view(.turnTapped(let id)):
-                guard let session = state.session, let space = state.space?.id, let conversation = state.open?.id
-                else { return .none }
-                state.turnDetails = TurnDetails.State(
-                    session: session, space: space, conversation: conversation, reply: id)
-                return .send(.turnDetails(.presented(.load)))
-
-            case .turnDetails:
-                return .none
-
-            case .view(.mentioned(let participant)):
-                mention(participant, in: &state)
-                return .none
-
-            case .view(.submitted):
-                guard let picked = state.picked else { return send(&state) }
-                mention(picked, in: &state)
-                return .none
-
-            case .view(.newLineTyped):
-                let end = state.draft.endIndex
-                let range =
-                    if case .selection(let range)? = state.draftSelection?.indices, range.upperBound <= end {
-                        range
-                    } else {
-                        end..<end
-                    }
-                let before = state.draft.distance(from: state.draft.startIndex, to: range.lowerBound)
-                state.draft.replaceSubrange(range, with: "\n")
-                state.draftSelection = TextSelection(
-                    insertionPoint: state.draft.index(state.draft.startIndex, offsetBy: before + 1))
-                return .none
-
-            case .view(.markMoved(let step)):
-                let suggestions = state.suggestions
-                guard let picked = state.picked, let at = suggestions.firstIndex(of: picked) else { return .none }
-                state.marked = suggestions[(at + step + suggestions.count) % suggestions.count]
-                return .none
-
-            case .received(let event):
-                switch event.payload {
-                case .conversationJoined, .conversationSaid, .conversationTitled, .conversationLeft,
-                    .conversationDeleted, .spaces, .conversations, .spaceJoined, .spaceListed, .spaceLeft, .memory,
-                    .objects, .pages,
-                    .page, .pageFailed, .pageRemoved, .tasks, .taskKept, .taskEnded, .requests:
-                    // What the sidebar, the profile, the objects and the pages hear for themselves.
-                    return .none
-                case .reply:
-                    // The client hands replies to what pushed them: none comes here.
-                    return .none
-                default:
-                    // Only the shown conversation's: one shown before may still be heard a moment.
-                    guard event.conversationID == nil || event.conversationID == state.open?.id else {
-                        return .none
-                    }
-                    // A message of yours that brought someone in: who's in it is read again.
-                    let broughtIn = Self.bringsIn(event.payload, in: state)
-                    apply(event.payload, to: &state)
-                    guard broughtIn, let id = state.open?.id, let space = state.space?.id else { return .none }
-                    return loadParticipants(of: id, in: space, as: state.session)
-                }
-
-            case .view(.sendTapped):
-                return send(&state)
-
-            case .view(.stopTapped):
-                guard state.composerButton == .stop, let id = state.open?.id, let space = state.space?.id else {
+            default:
+                // Only the shown conversation's: one shown before may still be heard a moment.
+                guard event.conversationID == nil || event.conversationID == state.open?.id else {
                     return .none
                 }
-                return .run { send in
-                    do {
-                        try await chat.perform(.stopConversation(id, of: space))
-                    } catch {
-                        await send(.stopFailed(Failure(error)))
-                    }
-                }
+                // A message of yours that brought someone in: who's in it is read again.
+                let broughtIn = Self.bringsIn(event.payload, in: state)
+                apply(event.payload, to: &state)
+                guard broughtIn, let id = state.open?.id, let space = state.space?.id else { return .none }
+                return loadParticipants(of: id, in: space, as: state.session)
+            }
 
-            case .stopFailed(let failure):
-                state.open?.error = Self.notDone("It wasn't stopped", failure)
-                return .none
+        case .view(.sendTapped):
+            return send(&state)
 
-            case .sendFailed(let request):
-                guard state.open?.pending.contains(where: { $0.id == request.id }) == true else { return .none }
-                state.open?.pending.removeAll { $0.id == request.id }
-                if state.draft.isEmpty {
-                    state.draft = request.text
-                    state.draftSelection = nil
-                }
-                state.open?.error = ChatError(
-                    code: "send_failed", message: "That message didn't go through. Try again.")
+        case .view(.stopTapped):
+            guard state.composerButton == .stop, let id = state.open?.id, let space = state.space?.id else {
                 return .none
             }
+            return .run { send in
+                do {
+                    try await chat.perform(.stopConversation(id, of: space))
+                } catch {
+                    await send(.stopFailed(Failure(error)))
+                }
+            }
+
+        case .stopFailed(let failure):
+            state.open?.error = Self.notDone("It wasn't stopped", failure)
+            return .none
+
+        case .sendFailed(let request):
+            guard state.open?.pending.contains(where: { $0.id == request.id }) == true else { return .none }
+            state.open?.pending.removeAll { $0.id == request.id }
+            if state.draft.isEmpty {
+                state.draft = request.text
+                state.draftSelection = nil
+            }
+            state.open?.error = ChatError(
+                code: "send_failed", message: "That message didn't go through. Try again.")
+            return .none
         }
-        .ifLet(\.$turnDetails, action: \.turnDetails) { TurnDetails() }
     }
 
     /// Why something asked of it wasn't done, as the window's banner says it.
@@ -662,6 +691,10 @@ package struct ChatFeature {
 package struct ShownMessage: Equatable, Identifiable {
     package let id: MessageID
     package let whose: Whose
+    /// Who said it, when that's shown.
+    package let name: String?
+    /// When it was said; nothing while it's typed or sending.
+    package let at: Date?
     package let text: String
     /// Who said it, when that's shown, and when: `Ann · 14:03`.
     package let caption: String
@@ -670,6 +703,30 @@ package struct ShownMessage: Equatable, Identifiable {
     package let hasTurn: Bool
     /// Its turn is open beside it.
     package let showsTurn: Bool
+}
+
+extension ShownMessage {
+    /// How long after the one before a message from the same sender still continues its run.
+    private static let runGap: TimeInterval = 5 * 60
+
+    /// Whether it carries on from `previous`: the same sender, and said soon after it, or still on
+    /// its way.
+    func continues(_ previous: ShownMessage) -> Bool {
+        guard whose == previous.whose, name == previous.name else { return false }
+        guard let at, let before = previous.at else { return true }
+        return at.timeIntervalSince(before) < Self.runGap
+    }
+}
+
+/// A message as the conversation lists it: whether it starts a run, and is captioned, or carries
+/// one on.
+package struct ListedMessage: Equatable, Identifiable {
+    package let shown: ShownMessage
+    package let startsRun: Bool
+
+    package var id: MessageID { shown.id }
+    /// Who said it and when, over the first of a run; nothing over the rest.
+    package var caption: String? { startsRun ? shown.caption : nil }
 }
 
 /// Whether a message is said, or still on its way.

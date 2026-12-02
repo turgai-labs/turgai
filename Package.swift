@@ -98,6 +98,7 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-system.git", from: "1.5.0"),
         .package(url: "https://github.com/hummingbird-project/hummingbird-websocket.git", from: "2.2.0"),
         .package(url: "https://github.com/elementary-swift/elementary.git", from: "0.9.0"),
+        .package(url: "https://github.com/pointfreeco/swift-snapshot-testing.git", from: "1.17.0"),
         .package(url: "https://github.com/elementary-swift/elementary-htmx.git", from: "0.7.0"),
         .package(url: "https://github.com/hummingbird-community/hummingbird-elementary.git", from: "0.6.0"),
         .package(
@@ -281,6 +282,7 @@ let package = Package(
             name: "TurgaiSite",
             dependencies: [
                 "TurgaiBrand",
+                "TurgaiDesign",
                 .product(name: "Elementary", package: "elementary"),
             ],
             resources: [
@@ -395,17 +397,23 @@ let package = Package(
             ]
         ),
         .target(
+            // Turgai's design system: its values (colour, type, space, layout) and the elements every
+            // app is built from, on every platform.
+            name: "TurgaiDesign",
+            resources: [
+                .process("Resources/Assets.xcassets")
+            ]
+        ),
+        .target(
             // What the apps show and do, talking only to a server, wherever it runs: the Mac app
             // and the iPhone app each draw it their own way.
             name: "TurgaiClient",
             dependencies: [
+                "TurgaiDesign",
                 "TurgaiModels",
                 .product(name: "ComposableArchitecture", package: "swift-composable-architecture"),
                 .product(name: "Mosaic", package: "mosaic"),
                 .product(name: "MosaicSwiftUI", package: "mosaic"),
-            ],
-            resources: [
-                .process("Resources/Assets.xcassets")
             ]
         ),
         .target(
@@ -413,6 +421,7 @@ let package = Package(
             name: "MacApp",
             dependencies: [
                 "TurgaiClient",
+                "TurgaiDesign",
                 "TurgaiModels",
                 .product(name: "ComposableArchitecture", package: "swift-composable-architecture"),
                 .product(name: "Mosaic", package: "mosaic"),
@@ -435,6 +444,7 @@ let package = Package(
             name: "PhoneApp",
             dependencies: [
                 "TurgaiClient",
+                "TurgaiDesign",
                 "TurgaiModels",
                 .product(name: "ComposableArchitecture", package: "swift-composable-architecture"),
                 .product(name: "Mosaic", package: "mosaic"),
@@ -521,19 +531,26 @@ let package = Package(
             resources: [.copy("Corpus")]
         ),
         .testTarget(
-            name: "PhoneAppTests",
+            // The apps' screens, drawn from their features' state, each checked against its recorded
+            // picture; the design book shows the same pictures.
+            name: "ScreenTests",
             dependencies: [
-                "PhoneApp",
                 "TurgaiClient",
+                "TurgaiDesign",
                 "TurgaiModels",
                 .product(name: "ComposableArchitecture", package: "swift-composable-architecture"),
-            ]
+                .product(name: "Mosaic", package: "mosaic"),
+                .product(name: "SnapshotTesting", package: "swift-snapshot-testing"),
+            ],
+            // The recorded pictures: read by the tests and the design book, not built.
+            exclude: ["__Snapshots__"]
         ),
         .testTarget(
             name: "MacAppTests",
             dependencies: [
                 "MacApp",
                 "TurgaiClient",
+                "TurgaiDesign",
                 "TurgaiModels",
                 .product(name: "ComposableArchitecture", package: "swift-composable-architecture"),
             ]

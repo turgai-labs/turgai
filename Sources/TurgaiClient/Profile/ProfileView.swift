@@ -1,5 +1,6 @@
 import ComposableArchitecture
 import SwiftUI
+import TurgaiDesign
 
 /// The signed-in person's profile: their initial on a stamp of their messages' yellow and their
 /// name; what's remembered about them, and Forget Everything…, which asks again; Sign Out. Whatever
@@ -46,20 +47,15 @@ package struct ProfileView: View {
 
 /// Who they are: their initial on a stamp, and their name as the window's headline.
 private struct ProfileHeading: View {
-    @ScaledMetric(relativeTo: .largeTitle) private var avatar = Size.avatar
     package let initial: String
     package let name: String
 
     package var body: some View {
-        HStack(spacing: Spacing.large) {
-            Text(initial)
-                .font(.largeTitle.weight(.heavy))
-                .foregroundStyle(Color.inkOnSignal)
-                .frame(width: avatar, height: avatar)
-                .background(StampBackground(color: .bubbleYours, lean: Lean(degrees: 4)))
+        // As a space heads its settings: the stamp, and the name beside it.
+        Inline(.items) {
+            PersonMark(initial: initial, scale: .heading)
             Text(name)
-                .font(.title2.weight(.heavy).width(.condensed))
-                .tracking(-0.3)
+                .font(.heading)
                 .lineLimit(1)
                 .foregroundStyle(.primary)
         }
@@ -67,8 +63,6 @@ private struct ProfileHeading: View {
 }
 
 /// What's remembered about them, a line for each name, under the names it's under; or why there's
-/// nothing to show. Above it, the switch that has what they say remembered or not; Forget
-/// What's remembered about them, a row for each name, under the names it's under; or why there's
 /// nothing to show.
 private struct MemoryContent: View {
     let shown: ProfileFeature.MemoryShown
@@ -82,7 +76,7 @@ private struct MemoryContent: View {
                 MemoryLineView(line: line).transition(.opacity)
             }
         case .note(let note):
-            Text(note).foregroundStyle(.secondary)
+            Text(note).font(.support).foregroundStyle(.secondary)
         }
     }
 }
@@ -93,17 +87,23 @@ private struct MemoryLineView: View {
     package let line: ProfileFeature.MemoryLine
 
     package var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Spacing.small) {
-            Text(line.name)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(line.said == nil ? Color.primary : Color.secondary)
+        // A name that groups others leads them; a name with what was said for it is its key, quiet,
+        // before what was said.
+        Inline(.labelled, alignment: .firstTextBaseline) {
             if let said = line.said {
+                Text(line.name)
+                    .font(.text)
+                    .foregroundStyle(.secondary)
                 Text(said)
-                    .font(.body)
+                    .font(.text)
                     .foregroundStyle(.primary)
                     .textSelection(.enabled)
+            } else {
+                Text(line.name)
+                    .font(.strong)
+                    .foregroundStyle(.primary)
             }
         }
-        .padding(.leading, CGFloat(line.depth) * Spacing.large)
+        .outlined(depth: line.depth)
     }
 }

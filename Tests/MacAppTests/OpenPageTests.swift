@@ -67,8 +67,8 @@ struct OpenPageTests {
         }
 
         await store.send(.view(.pageOpened(menu))) { $0.openPage = PageFeature.State(address: menu) }
-        await store.receive(\.openPage.view.follow)
-        await store.receive(\.openPage.shown) { $0.openPage?.content = .loaded(.shown(shown)) }
+        await store.receive(\.openPage.presented.view.follow)
+        await store.receive(\.openPage.presented.shown) { $0.openPage?.content = .loaded(.shown(shown)) }
         await store.send(.view(.pageOpened(menu)))
         await store.send(.pageClosed) { $0.openPage = nil }
         await store.finish()
@@ -80,7 +80,7 @@ struct OpenPageTests {
     @Test
     func aRemovedPageCloses() async {
         let store = store(open: menu)
-        await store.send(.openPage(.removed)) { $0.openPage = nil }
+        await store.send(.openPage(.presented(.removed))) { $0.openPage = nil }
     }
 
     /// The page that's open, opened again, stays as it is: what it shows isn't thrown away.

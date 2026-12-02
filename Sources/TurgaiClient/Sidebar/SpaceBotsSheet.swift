@@ -1,61 +1,99 @@
 import ComposableArchitecture
 import Foundation
 import SwiftUI
+import TurgaiDesign
 import TurgaiModels
 
 /// The shown space's bots: each to change, make its main one or remove; a new one added; the one
 /// being written pushed over the list, saved or left with Back.
 @ViewAction(for: SidebarFeature.SpaceBots.self)
-package struct SpaceBotsSheet: View {
+package struct SpaceBotsPage: View {
     @Bindable package var store: StoreOf<SidebarFeature.SpaceBots>
+
+    package init(store: StoreOf<SidebarFeature.SpaceBots>) {
+        self.store = store
+    }
+
+    package var body: some View {
+        BotsForm(
+            bots: store.bots, error: store.editing == nil ? store.error : nil,
+            actions: .init(
+                change: { send(.changeTapped($0)) }, makeMain: { send(.mainTapped($0)) },
+                remove: { send(.removeTapped($0)) }, add: { send(.addTapped) })
+        )
+        .navigationTitle(store.title)
+        .navigationDestination(item: $store.scope(\.editing, action: \.editing)) { form in
+            FormStep(
+                title: store.formTitle, error: store.error, confirm: "Save", canConfirm: store.canSave,
+                save: { send(.saveTapped) }
+            ) { BotFields(store: form) }
+        }
+        // Bots come and go smoothly.
+        .animation(.smooth, value: store.bots.map(\.id))
+    }
+}
+
+/// SpaceBots, as a sheet of its own: its page, with ✕.
+package struct SpaceBotsSheet: View {
+    package let store: StoreOf<SidebarFeature.SpaceBots>
     package let done: () -> Void
+
+    package init(store: StoreOf<SidebarFeature.SpaceBots>, done: @escaping () -> Void) {
+        self.store = store
+        self.done = done
+    }
 
     package var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    ForEach(store.bots) { bot in
-                        SpaceBotRow(
-                            bot: bot,
-                            actions: .init(
-                                change: { send(.changeTapped(bot)) }, makeMain: { send(.mainTapped(bot)) },
-                                remove: { send(.removeTapped(bot)) }))
-                    }
+            SpaceBotsPage(store: store)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button(role: .close, action: done) }
                 }
-                Section {
-                    Button("Add Bot…", systemImage: "plus") { send(.addTapped) }
-                }
-                if store.editing == nil, let error = store.error { ErrorMessage(error) }
-            }
-            .formStyle(.grouped)
-            .navigationTitle(store.title)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(role: .close, action: done) }
-            }
-            .navigationDestination(item: $store.scope(\.editing, action: \.editing)) { _ in BotStep(store: store) }
-            // Bots come and go smoothly.
-            .animation(.smooth, value: store.bots.map(\.id))
         }
         .presentationSizing(.form)
     }
 }
 
-/// The bot being written: new or changed, and saving it; a page of its own, reading the list
-/// it's saved to, so Save follows the bot as it's written.
-@ViewAction(for: SidebarFeature.SpaceBots.self)
-private struct BotStep: View {
-    let store: StoreOf<SidebarFeature.SpaceBots>
+/// The bots' form: each a row, one added under them, and what went wrong last, while no bot's being
+/// written.
+private struct BotsForm: View {
+    struct Actions {
+        let change: (SpaceBot) -> Void
+        let makeMain: (SpaceBot) -> Void
+        let remove: (SpaceBot) -> Void
+        let add: () -> Void
+    }
+
+    let bots: [SpaceBot]
+    let error: String?
+    let actions: Actions
 
     var body: some View {
         Form {
-            if let form = store.scope(\.editing, action: \.editing.presented) { BotFields(store: form) }
-            if let error = store.error { ErrorMessage(error) }
+            BotsSection(bots: bots, change: actions.change, makeMain: actions.makeMain, remove: actions.remove)
+            Section {
+                Button("Add Bot…", systemImage: "plus", action: actions.add)
+            }
+            if let error { ErrorMessage(error) }
         }
         .formStyle(.grouped)
-        .navigationTitle(store.formTitle)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Save") { send(.saveTapped) }.disabled(!store.canSave)
+    }
+}
+
+/// The space's bots, each a row: pressed, it's changed; its menu or a swipe makes it the main one,
+/// or removes it.
+private struct BotsSection: View {
+    let bots: [SpaceBot]
+    let change: (SpaceBot) -> Void
+    let makeMain: (SpaceBot) -> Void
+    let remove: (SpaceBot) -> Void
+
+    var body: some View {
+        Section {
+            ForEach(bots) { bot in
+                SpaceBotRow(
+                    bot: bot,
+                    actions: .init(change: { change(bot) }, makeMain: { makeMain(bot) }, remove: { remove(bot) }))
             }
         }
     }

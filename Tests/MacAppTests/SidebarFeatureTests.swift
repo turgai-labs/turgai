@@ -339,6 +339,58 @@ struct SidebarFeatureTests {
             ])
     }
 
+    /// A space's settings push the page of what's picked, which reads what it shows; its name too,
+    /// saved by the sidebar while the settings stay open.
+    @Test
+    func aSpacesSettingsPushTheirPages() async {
+        let family = SpaceSummary(id: familySpace, name: "Family", permissions: adminMay, status: .active)
+        var state = SidebarFeature.State()
+        state.session = session
+        state.lists.spaces = [family]
+        state.shownSpaceID = familySpace
+        let store = TestStore(initialState: state) {
+            SidebarFeature()
+        } withDependencies: {
+            $0.server.bots = { _, _ in [] }
+            $0.server.renameSpace = { _, id, name in
+                SpaceSummary(id: id, name: name, permissions: adminMay, status: .active)
+            }
+        }
+
+        let items = store.state.shownSpaceMenu
+        #expect(items.contains(.bots) && items.contains(.rename))
+        await store.send(.view(.spaceMenuPicked(.settings))) {
+            $0.destination = .settings(.init(session: self.session, space: family, items: items, people: nil))
+        }
+        await store.send(.destination(.presented(.settings(.view(.picked(.bots)))))) {
+            $0.destination?.modify(\.settings) { $0.path[id: 0] = .bots(.init(session: self.session, space: family)) }
+        }
+        await store.receive(\.destination.presented.settings.path)
+        await store.receive(\.destination.presented.settings.path)
+
+        // Its name is a page of its own; saved, it goes back, the space is renamed, and the settings,
+        // still open, say its new name.
+        await store.send(.destination(.presented(.settings(.view(.picked(.rename)))))) {
+            $0.destination?.modify(\.settings) {
+                $0.path[id: 1] = .rename(.init(subject: .space(familySpace), name: "Family"))
+            }
+        }
+        await store.send(\.destination.presented.settings.path[id: 1].rename.binding.name, "Home") {
+            $0.destination?.modify(\.settings) {
+                $0.path[id: 1] = .rename(.init(subject: .space(familySpace), name: "Home"))
+            }
+        }
+        await store.send(.destination(.presented(.settings(.view(.nameSaved))))) {
+            $0.destination?.modify(\.settings) { $0.path.removeLast() }
+        }
+        await store.receive(\.destination.presented.settings.delegate.renamed)
+        let home = SpaceSummary(id: familySpace, name: "Home", permissions: adminMay, status: .active)
+        await store.receive(\.spaceRenamed) {
+            $0.lists.spaces = [home]
+            $0.destination?.modify(\.settings) { $0.space = home }
+        }
+    }
+
     /// Bots… lists the shown space's bots; one added, changed, made main or removed is saved, and
     /// they're read again; a refusal says why, the form still open.
     @Test
@@ -542,7 +594,9 @@ struct SidebarFeatureTests {
         #expect(state.shownSpace == family)
         #expect(
             state.entries == [
-                .init(id: dinner.id, title: "plan dinner", unread: false, isOpen: true, menu: [.rename, .delete])
+                .init(
+                    id: dinner.id, title: "plan dinner", detail: nil, unread: false, isOpen: true,
+                    menu: [.rename, .delete])
             ])
         #expect(state.spaceChoices.map(\.initial) == ["F", "T", "W"])
         #expect(state.spaceChoices.map(\.unread) == [false, true, false])
@@ -761,9 +815,11 @@ struct ChatOpeningTests {
 
         let turgai = SpaceSummary(
             id: turgaiSpace, name: "Turgai", permissions: memberMay, status: .active)
+        // Opened, its message field has the keyboard.
         await store.send(.open(trip, in: turgai)) {
             $0.open = ChatFeature.OpenConversation(id: trip)
             $0.space = turgai
+            $0.composerFocused = true
         }
         #expect(sent.value == [.open(spaceID: turgaiSpace, conversationID: trip)])
         #expect(store.state.pane == .opening)

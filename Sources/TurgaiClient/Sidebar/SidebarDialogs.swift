@@ -1,10 +1,12 @@
 import ComposableArchitecture
 import SwiftUI
+import TurgaiDesign
 import TurgaiModels
 
 /// The sidebar's dialogs, over the whole window, so they show whatever's hidden: renaming a
-/// conversation or a space, adding a space, inviting people, or every space to pick one; and
-/// asking before a space is archived or a conversation deleted.
+/// conversation or a space, adding a space, inviting people, its bots, connections and settings;
+/// and asking before a space is archived or a conversation deleted. Every space, to pick one, each
+/// app shows its own way.
 @ViewAction(for: SidebarFeature.self)
 package struct SidebarDialogs: ViewModifier {
     @Bindable package var store: StoreOf<SidebarFeature>
@@ -25,23 +27,19 @@ package struct SidebarDialogs: ViewModifier {
         let inviting = adding.sheet(
             item: $store.scope(\.$destination, action: \.destination).inviting
         ) { InviteSheet(store: $0, done: dismiss) }
-        let choosing = inviting.sheet(
-            item: $store.scope(\.$destination, action: \.destination).choosingSpace
-        ) { SpacesSheet(store: $0, sections: store.spaceSections, pick: pick, submit: submit, done: dismiss) }
-        let configuringBots = choosing.sheet(
+        let configuringBots = inviting.sheet(
             item: $store.scope(\.$destination, action: \.destination).bots
         ) { SpaceBotsSheet(store: $0, done: dismiss) }
-        return configuringBots.sheet(
+        let configuringConnections = configuringBots.sheet(
             item: $store.scope(\.$destination, action: \.destination).connections
         ) { SpaceConnectionsSheet(store: $0, done: dismiss) }
-    }
-
-    private func pick(_ space: SpaceID) {
-        send(.spacePicked(space))
-    }
-
-    private func submit() {
-        send(.spacesSubmitted)
+        return configuringConnections.sheet(
+            item: $store.scope(\.$destination, action: \.destination).settings
+        ) { settings in
+            SpaceSettingsView(store: settings) {
+                ToolbarItem(placement: .cancellationAction) { Button(role: .close, action: dismiss) }
+            }
+        }
     }
 
     private func dismiss() {
@@ -98,55 +96,52 @@ private struct AddSpaceSheet: View {
                     Button(store.confirmTitle) { send(.confirmTapped) }.disabled(!store.canConfirm)
                 }
             }
-            .navigationDestination(item: $store.scope(\.bot, action: \.bot)) { _ in AddSpaceBotStep(store: store) }
+            .navigationDestination(item: $store.scope(\.bot, action: \.bot)) { bot in
+                FormStep(
+                    title: "Its Bot", error: store.error, confirm: "Make Space", canConfirm: store.canMake,
+                    save: { send(.makeTapped) }
+                ) { BotFields(store: bot) }
+            }
         }
         .presentationSizing(.form)
     }
 }
 
-/// A new space's first bot, and making the space with it: a page of its own, reading the space
-/// being added, so Make Space follows the bot as it's written.
-@ViewAction(for: SidebarFeature.AddSpace.self)
-private struct AddSpaceBotStep: View {
-    let store: StoreOf<SidebarFeature.AddSpace>
+/// An invite to a space: its link, to copy or share, while it's made a moment, or why it couldn't be.
+@ViewAction(for: SidebarFeature.Inviting.self)
+package struct InvitePage: View {
+    package let store: StoreOf<SidebarFeature.Inviting>
 
-    var body: some View {
+    package init(store: StoreOf<SidebarFeature.Inviting>) {
+        self.store = store
+    }
+
+    package var body: some View {
         Form {
-            if let bot = store.scope(\.bot, action: \.bot.presented) { BotFields(store: bot) }
-            if let error = store.error { ErrorMessage(error) }
-        }
-        .formStyle(.grouped)
-        .navigationTitle("Its Bot")
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Make Space") { send(.makeTapped) }.disabled(!store.canMake)
+            InviteLinkSection(invite: store.invite, space: store.space.name)
+            if let link = store.link {
+                Section {
+                    Button("Copy Link", systemImage: "doc.on.doc") { send(.copyTapped) }
+                    ShareLink(item: link) { Label("Share Link…", systemImage: "square.and.arrow.up") }
+                }
             }
         }
+        .formStyle(.grouped)
+        .navigationTitle("Invite People")
     }
 }
 
-/// An invite to a space: its link, to copy or share, while it's made a moment, or why it couldn't be.
-@ViewAction(for: SidebarFeature.Inviting.self)
-private struct InviteSheet: View {
+/// Invite, as a sheet of its own: its page, with ✕.
+struct InviteSheet: View {
     let store: StoreOf<SidebarFeature.Inviting>
     let done: () -> Void
 
     var body: some View {
         NavigationStack {
-            Form {
-                InviteLinkSection(invite: store.invite, space: store.space.name)
-                if let link = store.link {
-                    Section {
-                        Button("Copy Link", systemImage: "doc.on.doc") { send(.copyTapped) }
-                        ShareLink(item: link) { Label("Share Link…", systemImage: "square.and.arrow.up") }
-                    }
+            InvitePage(store: store)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button(role: .close, action: done) }
                 }
-            }
-            .formStyle(.grouped)
-            .navigationTitle("Invite People")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(role: .close, action: done) }
-            }
         }
         .presentationSizing(.form)
     }
@@ -163,7 +158,7 @@ private struct InviteLinkSection: View {
             case .making:
                 ProgressView()
             case .made(let link):
-                Text(verbatim: link).font(.callout.monospaced()).textSelection(.enabled)
+                Text(verbatim: link).font(.code).textSelection(.enabled)
             case .failed:
                 ErrorMessage("Couldn't make an invite. Try again.")
             }
@@ -174,30 +169,41 @@ private struct InviteLinkSection: View {
 }
 
 /// Every space the person is in, those in use, then those archived, to find one by its name and
-/// show it.
-private struct SpacesSheet: View {
+/// show it; ＋ makes or joins another.
+package struct SpacesChooser<Closing: ToolbarContent>: View {
     @Bindable var store: StoreOf<SidebarFeature.ChoosingSpace>
     let sections: [SidebarFeature.SpaceSection]
     let pick: (SpaceID) -> Void
     /// Return in the search: the first found is shown.
     let submit: () -> Void
-    let done: () -> Void
+    /// ＋: a space to make or join.
+    let add: () -> Void
+    /// What its bar has to close it: ✕ on a sheet, nothing in a window, which closes itself.
+    let closing: Closing
 
-    var body: some View {
+    package init(
+        store: StoreOf<SidebarFeature.ChoosingSpace>, sections: [SidebarFeature.SpaceSection],
+        pick: @escaping (SpaceID) -> Void, submit: @escaping () -> Void, add: @escaping () -> Void,
+        @ToolbarContentBuilder closing: () -> Closing
+    ) {
+        self.store = store
+        self.sections = sections
+        self.pick = pick
+        self.submit = submit
+        self.add = add
+        self.closing = closing()
+    }
+
+    package var body: some View {
         NavigationStack {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: Spacing.small, pinnedViews: .sectionHeaders) {
-                    ForEach(sections) { (section: SidebarFeature.SpaceSection) in
-                        Section {
-                            ForEach(section.choices) { (choice: SidebarFeature.SpaceChoice) in
-                                SpaceListRow(choice: choice) { pick(choice.id) }
-                            }
-                        } header: {
-                            Text(section.title).font(.headline).accessibilityAddTraits(.isHeader)
-                        }
+            // Only the spaces in view are built. Each section its title over its spaces.
+            ScreenColumn {
+                ForEach(sections) { (section: SidebarFeature.SpaceSection) in
+                    SectionTitle(section.title)
+                    RowList(section.choices, column: .afterMark) { (choice: SidebarFeature.SpaceChoice) in
+                        SpaceListRow(choice: choice) { pick(choice.id) }
                     }
                 }
-                .padding(Spacing.large)
             }
             .overlay {
                 if sections.isEmpty { ContentUnavailableView.search(text: store.search) }
@@ -205,11 +211,16 @@ private struct SpacesSheet: View {
             .searchable(text: $store.search, prompt: "Find a space")
             .onSubmit(of: .search, submit)
             .navigationTitle("Spaces")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(role: .close, action: done) }
+            .toolbar { closing }
+            // A new one, always in reach under the list.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                ScreenFoot {
+                    Button(action: add) { Label("New Space", systemImage: "plus") }.buttonStyle(PrimaryPill())
+                }
             }
         }
         .presentationSizing(.form)
+        .presentationDetents([.medium, .large])
     }
 }
 
@@ -220,12 +231,39 @@ private struct SpaceListRow: View {
 
     var body: some View {
         Button(action: pick) {
-            Label {
-                Text(choice.space.name).foregroundStyle(.primary)
-            } icon: {
-                SpaceMark(initial: choice.initial, hue: choice.hue, lean: choice.lean, fill: choice.fill)
-            }
+            Row(
+                choice.space.name,
+                mark: { SpaceMark(initial: choice.initial, hue: choice.hue, lean: choice.lean, fill: choice.fill) },
+                end: { EmptyView() })
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(choice.isShown ? .isSelected : [])
+    }
+}
+
+/// Every space, as a sheet over the window, zooming out of where it was asked for, where the
+/// platform zooms: one presentation, for every app that shows every space.
+@ViewAction(for: SidebarFeature.self)
+package struct SpacesSheet: ViewModifier {
+    /// Where it zooms out of, in `namespace`: the space's heading.
+    package static let source = "spaces"
+    @Bindable package var store: StoreOf<SidebarFeature>
+    let namespace: Namespace.ID
+
+    package init(store: StoreOf<SidebarFeature>, namespace: Namespace.ID) {
+        self.store = store
+        self.namespace = namespace
+    }
+
+    package func body(content: Content) -> some View {
+        content.sheet(item: $store.scope(\.$destination, action: \.destination).choosingSpace) { choosing in
+            SpacesChooser(
+                store: choosing, sections: store.spaceSections, pick: { send(.spacePicked($0)) },
+                submit: { send(.spacesSubmitted) }, add: { send(.addSpaceTapped) }
+            ) {
+                ToolbarItem(placement: .cancellationAction) { Button(role: .close) { send(.dialogClosed) } }
+            }
+            .zooming(from: Self.source, in: namespace)
+        }
     }
 }

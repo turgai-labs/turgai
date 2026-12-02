@@ -1,5 +1,6 @@
 import ComposableArchitecture
 import SwiftUI
+import TurgaiDesign
 import TurgaiModels
 
 /// How a reply's turn is shown: beside the conversation, where there's room for it; or as a sheet
@@ -78,25 +79,25 @@ struct TurnStepsView: View {
     var body: some View {
         // Its heading and its steps scroll as one; only the steps in view are built, however many
         // the turn took.
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: Spacing.medium) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(turn.heading)
-                        .font(.headline)
-                    Spacer()
-                    Text(turn.summary).font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                }
+        // What it answered, apart from its steps; the steps a group; how it failed, if it did, apart
+        // again at the end.
+        ScreenColumn(.groups) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(turn.heading).font(.strong)
+                Spacer()
+                Text(turn.summary).font(.meta).foregroundStyle(.secondary)
+            }
+            Column(.items) {
                 if turn.steps.isEmpty {
-                    Text("No tool calls").font(.callout).foregroundStyle(.secondary)
+                    Text("No tool calls").font(.support).foregroundStyle(.secondary)
                 }
                 ForEach(Array(turn.steps.enumerated()), id: \.offset) { _, step in
                     StepRow(step: step, startedAt: turn.startedAt)
                 }
-                if let failure = turn.failure {
-                    Text(failure).font(.callout).foregroundStyle(Color.turgaiAccent).textSelection(.enabled)
-                }
             }
-            .padding(Spacing.large)
+            if let failure = turn.failure {
+                ProblemText(failure).textSelection(.enabled)
+            }
         }
         .scrollBounceBehavior(.basedOnSize)
     }
@@ -107,16 +108,18 @@ private struct StepRow: View {
     let startedAt: Date
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.tight) {
+        Column(.oneItem) {
             HStack(alignment: .firstTextBaseline) {
-                Image(systemName: step.symbol).foregroundStyle(step.failed ? Color.turgaiAccent : .secondary)
-                Text(step.title).font(.callout.weight(.medium))
+                Image(systemName: step.symbol)
+                    .font(.text)
+                    .foregroundStyle(step.failed ? Color.turgaiAccent : .secondary)
+                Text(step.title).font(.text)
                 Spacer()
                 Text(step.offset(from: startedAt))
-                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    .font(.meta).foregroundStyle(.secondary)
             }
             Text(step.detail)
-                .font(.system(.caption, design: .monospaced))
+                .font(.code)
                 .foregroundStyle(step.failed ? Color.turgaiAccent : .primary)
                 .textSelection(.enabled)
                 .lineLimit(12)
