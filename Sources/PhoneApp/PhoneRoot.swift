@@ -16,7 +16,7 @@
                 switch store.screen {
                 case .card(let card):
                     ColorField()
-                    ScrollView {
+                    ScreenCentre {
                         CardView(
                             address: $store.address, login: $store.login,
                             presentation: .init(
@@ -26,11 +26,7 @@
                                 changeServer: { send(.changeServerTapped) }, submit: { send(.submitTapped) },
                                 switchMode: { send(.modeChanged($0)) })
                         )
-                        .standingAlone()
                     }
-                    // Centred while it fits; scrolling once it doesn't, as with large text.
-                    .defaultScrollAnchor(.center, for: .alignment)
-                    .scrollBounceBehavior(.basedOnSize)
                     .transition(.opacity)
                 case .chat:
                     SpacesScreen(store: store)

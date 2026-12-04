@@ -258,26 +258,20 @@ extension View {
 
 /// A small control made a finger's worth to press: its tappable area at least `Size.control`
 /// square around what's drawn, `side` points across, without changing its size or layout.
-package struct TapArea: ViewModifier {
+struct TapArea: ViewModifier {
     let side: CGFloat
     @ScaledMetric(relativeTo: .body) private var control = Size.control
 
-    package func body(content: Content) -> some View {
+    func body(content: Content) -> some View {
         content.contentShape(.rect.inset(by: min(0, (side - control) / 2)))
     }
 }
 
 extension View {
     /// Its tappable area at least a finger's worth around it, `side` points across as drawn.
-    package func tapArea(around side: CGFloat) -> some View {
+    func tapArea(around side: CGFloat) -> some View {
         modifier(TapArea(side: side))
     }
-}
-
-extension EnvironmentValues {
-    /// Above and below a row's text: a pointer's worth by default; a finger's where people touch,
-    /// as a touch screen's app sets it.
-    @Entry package var rowInset: CGFloat = Spacing.tight
 }
 
 /// Turgai's type: the parts text plays, each set once on a platform text style, so it reads at

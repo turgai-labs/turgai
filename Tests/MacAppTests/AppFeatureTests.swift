@@ -65,6 +65,7 @@ struct AppFeatureTests {
         await store.receive(\.sidebar.loaded) {
             $0.sidebar.lists = .loaded(SidebarFeature.Lists(spaces: [], conversations: []))
         }
+        await store.receive(\.profile.serverAnswers)
 
         await clock.advance(by: .seconds(60))
         await store.receive(\.sessionExpired) {
@@ -122,6 +123,7 @@ struct AppFeatureTests {
         await store.receive(\.sidebar.loaded) {
             $0.sidebar.lists = .loaded(SidebarFeature.Lists(spaces: [], conversations: []))
         }
+        await store.receive(\.profile.serverAnswers)
 
         refusing.finish(throwing: SessionRefused())
         await store.receive(\.chat.sessionRefused)
@@ -166,6 +168,8 @@ struct AppFeatureTests {
         await store.receive(\.sidebar.loaded) {
             $0.sidebar.lists = .loaded(SidebarFeature.Lists(spaces: [], conversations: []))
         }
+        // The server answers: who they are is known already, so nothing's read again.
+        await store.receive(\.profile.serverAnswers)
         #expect(store.state.profile.initial == "A")
         await store.send(.profile(.view(.signOutTapped))) {
             $0.account = .signedOut
@@ -320,6 +324,7 @@ struct RegistrationTests {
         await store.receive(\.sidebar.loaded) {
             $0.sidebar.lists = .loaded(SidebarFeature.Lists(spaces: [], conversations: []))
         }
+        await store.receive(\.profile.serverAnswers)
         await clock.advance(by: .seconds(60))
         await store.receive(\.sessionExpired) {
             $0.account = .signedOut

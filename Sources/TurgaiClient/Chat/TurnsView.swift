@@ -3,52 +3,20 @@ import SwiftUI
 import TurgaiDesign
 import TurgaiModels
 
-/// How a reply's turn is shown: beside the conversation, where there's room for it; or as a sheet
-/// over it, where there isn't, as an app with a narrow window says.
-package enum DetailsPresentation: Sendable {
-    case inspector
-    case sheet
-}
-
-extension EnvironmentValues {
-    @Entry package var detailsPresentation = DetailsPresentation.inspector
-}
-
-/// What the agent did for a reply, presented as the environment says: an inspector beside the
-/// conversation, or a sheet over it, which keeps showing it until it's gone.
-struct TurnDetailsPresentation: ViewModifier {
-    @Bindable var store: StoreOf<ChatFeature>
-    @Environment(\.detailsPresentation) private var presentation
-
-    func body(content: Content) -> some View {
-        switch presentation {
-        case .inspector:
-            content.inspector(isPresented: Binding($store.scope(\.turnDetails, action: \.turnDetails))) {
-                if let details = store.scope(\.turnDetails, action: \.turnDetails.presented) {
-                    TurnDetailsView(store: details)
-                }
-            }
-        case .sheet:
-            content.sheet(item: $store.scope(\.turnDetails, action: \.turnDetails)) { details in
-                NavigationStack {
-                    TurnDetailsView(store: details)
-                        .navigationTitle("What the Agent Did")
-                        .toolbarTitleDisplayMode(.inline)
-                }
-                .presentationDetents([.medium, .large])
-            }
-        }
-    }
-}
-
 /// A reply's turn: what the agent did, a moment while it's read, or why it couldn't be; ✕ closes
 /// it, in the inspector's bar or the sheet's.
 @ViewAction(for: TurnDetails.self)
-struct TurnDetailsView: View {
-    let store: StoreOf<TurnDetails>
+package struct TurnDetailsView: View {
+    package let store: StoreOf<TurnDetails>
 
-    var body: some View {
+    package init(store: StoreOf<TurnDetails>) {
+        self.store = store
+    }
+
+    package var body: some View {
         TurnDetailsContent(steps: store.steps)
+            .navigationTitle("What the Agent Did")
+            .toolbarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(role: .close) { send(.closeTapped) } }
             }

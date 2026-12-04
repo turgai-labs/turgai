@@ -253,11 +253,15 @@ package struct ChatFeature {
         }
 
         /// What's under the messages: the composer, or, once its space is archived, that nothing new
-        /// is said in it.
-        package var writing: Writing {
-            space?.status == .archived
-                ? .closed("This space is archived: its conversations can be read, and nothing new is said in them.")
-                : .composer
+        /// is said in it; nothing while no conversation is open, or the one asked for can't be.
+        package var writing: Writing? {
+            switch pane {
+            case .nothingOpen, .refused: nil
+            case .opening, .empty, .messages:
+                space?.status == .archived
+                    ? .closed("This space is archived: its conversations can be read, and nothing new is said in them.")
+                    : .composer
+            }
         }
 
         /// Something's typed, there's a connection to send it on, and a conversation that's open.
@@ -381,12 +385,11 @@ package struct ChatFeature {
         case .connect(let session):
             state.connection = .connecting
             state.session = session
-            return .run { [shown = state.open?.id, space = state.space?.id] send in
+            return .run { send in
                 let why: String
                 do {
+                    // A connection made again shows what was shown before: the connection remembers it.
                     let events = await chat.connect(session)
-                    // A connection made again shows what was shown before.
-                    if let shown, let space { try await chat.send(.open(spaceID: space, conversationID: shown)) }
                     for try await event in events {
                         await send(.received(event))
                     }
@@ -426,11 +429,12 @@ package struct ChatFeature {
             state.composerFocused = true
             return .merge(
                 .run { _ in
-                    // Not sent while the connection is away: it's opened again as it's back.
+                    // Sent as the connection opens, while it's opening; with none yet, the connection
+                    // made next shows it.
                     do {
                         try await chat.send(.open(spaceID: space.id, conversationID: id))
                     } catch {
-                        log.info("Opened once the connection is back: \(error, privacy: .public)")
+                        log.info("Opened once there's a connection: \(error, privacy: .public)")
                     }
                 },
                 loadParticipants(of: id, in: space.id, as: state.session),

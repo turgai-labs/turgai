@@ -12,33 +12,84 @@ import TurgaiModels
 package struct SpacesScreen: View {
     @Bindable package var store: StoreOf<AppFeature>
     @Environment(\.isNarrow) private var isNarrow
-    /// Where every space zooms out of, the space's heading, and where a page zooms out of, its tile.
-    @Namespace private var spaces
-    @Namespace private var pages
-    /// Where a conversation zooms out of: the agent, or its row.
-    @Namespace private var conversations
+    /// What opens zooming out of where it was asked for: every space, out of the space's heading;
+    /// a page, out of its tile.
+    @Namespace private var zoom
 
     package init(store: StoreOf<AppFeature>) {
         self.store = store
     }
 
     package var body: some View {
-        // The two sides, then what opens over them.
-        let split: SpacesSplit<SpacesSide<SpaceList>, ConversationSide<ChatView>> = SpacesSplit(column: column) {
-            SpacesSide(title: store.sidebar.shownSpaceName, bar: bar, actions: barActions, spaces: spaces) {
-                SpaceList(store: sidebar, pages: store.scope(\.pages, action: \.pages), opening: opening)
-            }
+        // The two sides, then what opens over them: a page, zooming out of its tile; what waits for an
+        // answer; the account.
+        SpacesSplit(column: column) {
+            side
         } conversation: {
-            ConversationSide(
-                notKept: store.sessionNotKept, hue: store.sidebar.shownSpaceHue,
-                zoom: ConversationZoomFrom(source: store.conversationZoom, namespace: conversations),
-                dismissNotKept: dismissNotKept
-            ) {
-                ChatView(title: store.sidebar.openTitle, store: store.scope(\.chat, action: \.chat))
+            conversation
+        }
+        // The space's field, behind the whole window.
+        .background { WorkingField(hue: hue) }
+        // What the agent did for a reply: beside the window's sides, or over them where there's no
+        // room.
+        .inspector(isPresented: turnBeside) {
+            // A bar of its own, with its title and ✕: it's beside the sides, in no stack of theirs.
+            if let details = turnDetails { NavigationStack { TurnDetailsView(store: details) } }
+        }
+        .sheet(item: turnOver) { (details: StoreOf<TurnDetails>) in
+            NavigationStack { TurnDetailsView(store: details) }.presentationDetents([.medium, .large])
+        }
+        .sheet(item: openPage) { (page: StoreOf<PageFeature>) in PageSheet(page: page, namespace: zoom) }
+        .confirmationDialog($store.scope(\.requests.dialog, action: \.requests.dialog))
+        .sheet(isPresented: accountShown) {
+            ClosingSheet(close: closeAccount) { ProfileView(store: profile) }
+        }
+    }
+
+    /// A reply's turn, beside the sides, where the window has room for it.
+    private var turnBeside: Binding<Bool> {
+        isNarrow ? .constant(false) : Binding($store.scope(\.chat.turnDetails, action: \.chat.turnDetails))
+    }
+
+    /// A reply's turn, over the sides, where the window is narrow.
+    private var turnOver: Binding<StoreOf<TurnDetails>?> {
+        isNarrow ? $store.scope(\.chat.turnDetails, action: \.chat.turnDetails) : .constant(nil)
+    }
+
+    /// The reply's turn that's open.
+    private var turnDetails: StoreOf<TurnDetails>? {
+        store.scope(\.chat.turnDetails, action: \.chat.turnDetails.presented)
+    }
+
+    /// The shown space's colour, its field's.
+    private var hue: SpaceHue { store.sidebar.shownSpaceHue }
+
+    /// The page open over the spaces.
+    private var openPage: Binding<StoreOf<PageFeature>?> { $store.scope(\.openPage, action: \.openPage) }
+
+    /// Whether the account's open over the spaces.
+    private var accountShown: Binding<Bool> { $store.accountShown.sending(\.view.accountShown) }
+
+    private var profile: StoreOf<ProfileFeature> { store.scope(\.profile, action: \.profile) }
+
+    private var closeAccount: () -> Void { { send(.accountShown(false)) } }
+
+    /// The spaces' side: the shown space's column, under its bar.
+    private var side: SpacesSide<SpaceList<PageTiles>> {
+        SpacesSide(title: store.sidebar.shownSpaceName, bar: bar, actions: barActions, spaces: zoom) {
+            SpaceList(store: sidebar, opening: opening, zoom: zoom) {
+                PageTiles(store: store.scope(\.pages, action: \.pages), zoom: zoom, open: opening.page)
             }
         }
-        SpacesPresenting(store: store, spaces: spaces, pages: pages) { split }
-            .environment(\.conversationZoom, conversations)
+    }
+
+    /// The open conversation's side.
+    private var conversation: ConversationSide<ChatView> {
+        ConversationSide(
+            notKept: store.sessionNotKept, dismissNotKept: dismissNotKept
+        ) {
+            ChatView(title: store.sidebar.openTitle, store: store.scope(\.chat, action: \.chat))
+        }
     }
 
     private var sidebar: StoreOf<SidebarFeature> { store.scope(\.sidebar, action: \.sidebar) }
@@ -71,32 +122,6 @@ package struct SpacesScreen: View {
             addSpace: { sidebar.send(.view(.addSpaceTapped)) },
             openSettings: { sidebar.send(.view(.spaceMenuPicked(.settings))) },
             openAccount: { send(.accountShown(true)) }, openAgent: { send(.agentTapped) })
-    }
-}
-
-/// What opens over the spaces, presented over `content`: the sidebar's dialogs and every space,
-/// zooming out of the space's head; a page, zooming out of its tile; what waits for an answer; the
-/// account. Part of the screen, which holds the store.
-@ViewAction(for: AppFeature.self)
-private struct SpacesPresenting<Content: View>: View {
-    @Bindable var store: StoreOf<AppFeature>
-    let spaces: Namespace.ID
-    let pages: Namespace.ID
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        let sidebarPresented =
-            content
-            .modifier(SidebarDialogs(store: store.scope(\.sidebar, action: \.sidebar)))
-            .modifier(SpacesSheet(store: store.scope(\.sidebar, action: \.sidebar), namespace: spaces))
-            .environment(\.pageZoom, pages)
-        sidebarPresented
-            .sheet(item: $store.scope(\.openPage, action: \.openPage)) { page in PageSheet(page: page, namespace: pages)
-            }
-            .modifier(RequestDialog(store: store.scope(\.requests, action: \.requests)))
-            .sheet(isPresented: $store.accountShown.sending(\.view.accountShown)) {
-                AccountSheet(profile: store.scope(\.profile, action: \.profile)) { send(.accountShown(false)) }
-            }
     }
 }
 
@@ -157,17 +182,6 @@ private struct SpacesSide<List: View>: View {
                     actions: .init(switchTo: actions.switchTo, add: actions.addSpace, all: actions.openSpaces))
             }
             .toolbar { SpacesToolbar(bar: bar, actions: actions, spaces: spaces) }
-            // Where the conversation isn't beside the spaces, the agent at their foot, where the
-            // conversation's field is once it's open.
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if bar.showsAgent {
-                    ScreenFoot(alignment: .trailing) {
-                        AgentButton(open: actions.openAgent).modifier(ConversationZoomSource(source: .agent))
-                    }
-                }
-            }
-            // Rows a finger's worth tall.
-            .fingerRows()
             // A ground of its own, apart from the conversation, its cards standing out on it: light,
             // and the space's field showing through.
             .sideGround()
@@ -175,7 +189,8 @@ private struct SpacesSide<List: View>: View {
 }
 
 /// The spaces' bar: the space heading it, zooming every space out of it; its settings and the
-/// account.
+/// account; and, where the conversation isn't beside the spaces, the conversation button, the
+/// screen's primary action, at the trailing end of the bottom toolbar.
 private struct SpacesToolbar: ToolbarContent {
     let bar: SpacesBar
     let actions: SpacesBar.Actions
@@ -184,7 +199,7 @@ private struct SpacesToolbar: ToolbarContent {
     var body: some ToolbarContent {
         ToolbarItem(placement: .screenHead) {
             SpaceHeader(presentation: bar.header, open: actions.openSpaces)
-                .matchedTransitionSource(id: SpacesSheet.source, in: spaces)
+                .matchedTransitionSource(id: SpacesChooser.zoomSource, in: spaces)
         }
         ToolbarItem(placement: .primaryAction) {
             SpaceSettingsButton(available: bar.configures, open: actions.openSettings)
@@ -192,16 +207,17 @@ private struct SpacesToolbar: ToolbarContent {
         ToolbarItem(placement: .primaryAction) { AccountButton(initial: bar.initial, open: actions.openAccount) }
             // A person's picture, as the system has it: not on the bar's glass.
             .sharedBackgroundVisibility(.hidden)
+        if bar.showsAgent {
+            ToolbarSpacer(.flexible, placement: .foot)
+            ToolbarItem(placement: .foot) { AgentButton(open: actions.openAgent) }
+        }
     }
 }
 
 /// The open conversation, `chat`, beside the spaces or over them; over it, a note while the sign-in
 /// isn't kept; the space's field behind both sides.
 private struct ConversationSide<Chat: View>: View {
-    @Environment(\.isNarrow) private var isNarrow
     let notKept: String?
-    let hue: SpaceHue
-    let zoom: ConversationZoomFrom
     let dismissNotKept: () -> Void
     @ViewBuilder let chat: Chat
 
@@ -210,20 +226,11 @@ private struct ConversationSide<Chat: View>: View {
             .safeAreaInset(edge: .top) {
                 if let notKept { SessionNotKeptNote(reason: notKept, dismiss: dismissNotKept) }
             }
-            .inlineTitle()
-            // A reply's turn over the conversation where the window is narrow; beside it where it
-            // isn't.
-            .environment(\.detailsPresentation, isNarrow ? .sheet : .inspector)
-            .splitViewGround(WorkingField(hue: hue))
-            // Coming over the spaces, it zooms out of what opened it.
-            .zooming(from: zoom.source, in: zoom.namespace)
+            .toolbarTitleDisplayMode(.inline)
+            // Its foot is its own field, not a toolbar: the spaces' bottom toolbar is hidden as it comes.
+            .withoutBottomBar()
+            .clearSplitViewGround()
     }
-}
-
-/// What a conversation zooms out of, and where those it can are.
-private struct ConversationZoomFrom {
-    let source: ConversationZoom
-    let namespace: Namespace.ID
 }
 
 /// The page opened, as a sheet zooming out of its tile: its name in the bar, with ✕.
@@ -237,41 +244,26 @@ private struct PageSheet: View {
                 page.send(.view(.acted($0, $1)))
             }
             .navigationTitle(page.address.page.rawValue)
-            .inlineTitle()
+            .toolbarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(role: .close) { page.send(.view(.closeTapped)) }
                 }
             }
         }
-        .zooming(from: page.address, in: namespace)
+        .zooming(from: page.address.page, in: namespace)
     }
 }
 
-/// The account, as a sheet over everything, with ✕ to close it.
-private struct AccountSheet: View {
-    let profile: StoreOf<ProfileFeature>
-    let close: () -> Void
-
-    var body: some View {
-        NavigationStack {
-            ProfileView(store: profile, signedOut: close)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button(role: .close, action: close) }
-                }
-        }
-    }
-}
-
-/// The agent, at the screen's foot where a conversation's send is: glass in the listening blue, its
-/// light drifting inside; pressed, it carries on the latest conversation.
+/// The conversation button: speech bubbles, as chat apps have it, in the system's prominent style;
+/// pressed, it carries on the latest conversation.
 private struct AgentButton: View {
     let open: () -> Void
 
     var body: some View {
-        Button(action: open) { AgentLight() }
-            .buttonStyle(FootActionStyle(tint: .agentLightDeep))
-            .accessibilityLabel("Open the last conversation")
+        Button("Open the last conversation", systemImage: "bubble.left.and.bubble.right", action: open)
+            .labelStyle(.iconOnly)
+            .buttonStyle(.glassProminent)
     }
 }
 
@@ -282,7 +274,7 @@ private struct AccountButton: View {
 
     var body: some View {
         Button(action: open) {
-            PersonMark(initial: initial).markTapArea()
+            PersonMark(initial: initial).mark()
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Account")

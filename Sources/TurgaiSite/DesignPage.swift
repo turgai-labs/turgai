@@ -23,28 +23,31 @@ enum DesignBook {
 enum Recorded {
     /// Where the tests keep them: beside this package's sources.
     static let folder = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        .deletingLastPathComponent().appending(path: "Tests/ScreenTests/__Snapshots__", directoryHint: .isDirectory)
+        .deletingLastPathComponent().appending(path: "Tests/ScreenPictures/__Snapshots__", directoryHint: .isDirectory)
     /// Where the book keeps its copy, from its page.
     static let path = "pictures"
+    /// The device the book's elements are shown as drawn on.
+    static let mainDevice = "iphone-17"
 
     /// Each picture the book shows, by name: its path from the page, in `shown`. One that isn't
     /// recorded stops the book being written.
     static func pictures(in shown: URL) throws -> [String: String] {
         var named: [String: (suite: String, file: String)] = [:]
-        for role in TypeRole.all { named["type-\(role.id)"] = ("DesignSystemPictures", "types.\(role.id)-iphone") }
-        for hue in SpaceHue.allCases { named["field-\(hue)"] = ("DesignSystemPictures", "fields.\(hue)-iphone") }
-        named["stamps"] = ("DesignSystemPictures", "stamps.all-iphone")
+        for role in TypeRole.all {
+            named["type-\(role.id)"] = ("DesignSystemPictures", "types.\(role.id)-\(mainDevice)")
+        }
+        for hue in SpaceHue.allCases { named["field-\(hue)"] = ("DesignSystemPictures", "fields.\(hue)-\(mainDevice)") }
+        named["stamps"] = ("DesignSystemPictures", "stamps.all-\(mainDevice)")
         for size in WidgetSize.allCases {
-            named["widget-\(size.rawValue)"] = ("DesignSystemPictures", "widgets.\(size.rawValue)-iphone")
+            named["widget-\(size.rawValue)"] = ("DesignSystemPictures", "widgets.\(size.rawValue)-\(mainDevice)")
             named["widget-\(size.rawValue)-measured"] = (
-                "DesignSystemPictures", "widgets.\(size.rawValue)-measured-iphone"
+                "DesignSystemPictures", "widgets.\(size.rawValue)-measured-\(mainDevice)"
             )
         }
-        named["pill"] = ("DesignSystemPictures", "elements.pill-iphone")
-        named["agent"] = ("DesignSystemPictures", "elements.agent-iphone")
-        for screen in ["aSpacesColumn", "everySpace"] {
-            named[screen] = ("SpaceScreenTests", "\(screen).iphone")
-            named["\(screen)-measured"] = ("SpaceScreenTests", "\(screen).iphone-measured")
+        named["pill"] = ("DesignSystemPictures", "elements.pill-\(mainDevice)")
+        for screen in ["theSpaces", "aTask"] {
+            named[screen] = ("SpaceScreenTests", "\(screen).narrow")
+            named["\(screen)-measured"] = ("SpaceScreenTests", "\(screen).narrow-measured")
         }
         return try named.mapValues { picture in
             let path = "\(Recorded.path)/\(picture.suite)/\(picture.file).png"
@@ -55,10 +58,15 @@ enum Recorded {
     }
 }
 
-/// A screen the tests draw on an iPhone: what it's called, and its picture in each look it's drawn
-/// in.
+/// A screen the tests draw: what it's called, and how it looks on each device it's drawn on.
 struct RecordedScreen {
     let title: String
+    let devices: [DeviceLooks]
+}
+
+/// A screen on one device: the device, and its picture in each look it's drawn in.
+struct DeviceLooks {
+    let device: String
     let looks: [ScreenLook]
 }
 
@@ -70,27 +78,53 @@ struct ScreenLook {
 
 extension Recorded {
     /// How a screen is looked at, by its picture's name after the device: in the order they're shown.
-    private static let looks = [
+    fileprivate static let looks = [
         ("", "As it is"), ("-measured", "Measured"), ("-dark", "Dark"), ("-large-text", "Large text"),
     ]
 
-    /// Every screen the screen tests draw on an iPhone, by its test's name, in every look it's drawn
-    /// in: a screen the tests draw is in the book without the book being told of it.
+    /// The window sizes screens are drawn at, by their pictures' names, in the order they're shown.
+    private static let windows = [("narrow", "Narrow"), ("middle", "Middle"), ("wide", "Wide")]
+
+    /// Every screen the screen tests draw, by its test's name, at each window size it's drawn at, and
+    /// for a size drawn showing more than one thing, each, in every look: a screen the tests draw is
+    /// in the book without the book being told of it. The spaces first.
     static func screens(in shown: URL) throws -> [RecordedScreen] {
         let suite = "SpaceScreenTests"
         let files = Set(try FileManager.default.contentsOfDirectory(atPath: shown.appending(path: suite).path))
-        let tests = Set(
-            files.compactMap { $0.split(separator: ".iphone").first.map(String.init) }
-                .filter { files.contains("\($0).iphone.png") })
-        return tests.sorted().map { test in
-            RecordedScreen(
-                title: title(of: test),
-                looks: looks.compactMap { suffix, name in
-                    let file = "\(test).iphone\(suffix).png"
-                    return files.contains(file) ? ScreenLook(name: name, path: "\(path)/\(suite)/\(file)") : nil
-                })
+        let tests = Set(files.compactMap { file in file.split(separator: ".").first.map(String.init) })
+        return tests.sorted { first, second in first == "theSpaces" || (second != "theSpaces" && first < second) }
+            .compactMap { test in
+                let sizes = windows.flatMap { window, name in drawn(test, at: window, named: name, in: files) }
+                return sizes.isEmpty ? nil : RecordedScreen(title: title(of: test), devices: sizes)
+            }
+    }
+
+    /// `test`'s pictures at `window`: as it is, then each thing it's drawn showing on top, as
+    /// `narrow-conversation` names it.
+    private static func drawn(_ test: String, at window: String, named name: String, in files: Set<String>)
+        -> [DeviceLooks]
+    {
+        let prefix = "\(test).\(window)-"
+        let looked = Recorded.looks.dropFirst().map { $0.0 }
+        let showing = Set(
+            files.compactMap { file -> String? in
+                guard file.hasPrefix(prefix), file.hasSuffix(".png") else { return nil }
+                var rest = "-" + file.dropFirst(prefix.count).dropLast(".png".count)
+                if let look = looked.first(where: { rest.hasSuffix($0) }) { rest.removeLast(look.count) }
+                return rest.isEmpty ? nil : String(rest.dropFirst())
+            })
+        return ([window] + showing.sorted().map { "\(window)-\($0)" }).compactMap { key in
+            let looks = Recorded.looks.compactMap { suffix, look -> ScreenLook? in
+                let file = "\(test).\(key)\(suffix).png"
+                return files.contains(file) ? ScreenLook(name: look, path: "\(path)/\(suite(of: file))") : nil
+            }
+            let label = key == window ? name : "\(name), \(key.dropFirst(window.count + 1)) on top"
+            return looks.isEmpty ? nil : DeviceLooks(device: label, looks: looks)
         }
     }
+
+    /// Where a screen's picture `file` is kept, from the pictures' folder.
+    private static func suite(of file: String) -> String { "SpaceScreenTests/\(file)" }
 
     /// A test's name as words: `aTasksPage`, "A tasks page".
     private static func title(of test: String) -> String {
@@ -105,7 +139,7 @@ extension Recorded {
 /// A picture the book shows that the screen tests don't record.
 struct NotRecorded: Error, CustomStringConvertible {
     let path: String
-    var description: String { "\(path) isn't recorded: run the screen tests on an iPhone" }
+    var description: String { "\(path) isn't recorded: run the screen host's picture tests" }
 }
 
 /// The book's page: its foundations, written from the design system's values; its elements and the
@@ -127,7 +161,7 @@ struct BookPage: HTMLDocument {
 
     var body: some HTML {
         Cover()
-        ScreensSection(screens: screens)
+        // The foundations, then what's made of them, then the app's screens, each a section of its own.
         ColourSection()
         TypeSection(pictures: pictures)
         SpaceSection()
@@ -135,28 +169,73 @@ struct BookPage: HTMLDocument {
         WidgetsSection(pictures: pictures)
         LayoutSection(pictures: pictures)
         ElementsSection(pictures: pictures)
+        for (index, screen) in screens.enumerated() { ScreenSection(screen: screen, number: index) }
     }
 }
 
-/// Every screen of the apps, as the screen tests draw it on an iPhone, in each look.
-struct ScreensSection: HTML {
-    let screens: [RecordedScreen]
+/// A screen of the app, a section of its own: its name, and a switch between the window sizes it's
+/// drawn at, showing the chosen size's pictures, one for each look.
+struct ScreenSection: HTML {
+    let screen: RecordedScreen
+    /// Which screen of the book it is: what its switch is told apart by.
+    let number: Int
 
     var body: some HTML {
         section(.class("sec")) {
-            h2 { "Screens" }
+            h2 { screen.title }
             p(.class("sec-lede")) {
-                "Every screen, drawn by the app's own code from its features' state, as the screen tests record it on an iPhone: as it is, with its measures, dark, and with large text. A screen the tests draw is here without the book being told of it. "
-                "The tests' drawing leaves out glass, so a glass field or widget is missing in the light pictures; on the device it's there."
+                "As the app shows it, drawn in an app window at each size the system gives one, which arranges it as it does for that size."
             }
-            for screen in screens {
-                h3 { screen.title }
-                div(.class("samples")) {
-                    for look in screen.looks {
-                        figure {
-                            img(.src(look.path), .alt("\(screen.title), \(look.name.lowercased())"))
-                            figcaption { look.name }
-                        }
+            SizeSwitch(sizes: screen.devices, name: "screen-\(number)")
+        }
+    }
+}
+
+/// The window sizes as a switch, without a script: a radio button for each, the first chosen, their
+/// labels as the switch's segments, and the chosen size's pictures shown, the others hidden.
+struct SizeSwitch: HTML {
+    let sizes: [DeviceLooks]
+    let name: String
+
+    var body: some HTML {
+        div(.class("sizes")) {
+            for index in sizes.indices { SizeChoice(name: name, index: index) }
+            div(.class("seg")) {
+                for (index, size) in sizes.enumerated() { label(.for("\(name)-\(index)")) { size.device } }
+            }
+            div(.class("panels")) {
+                for size in sizes { SizeShots(size: size) }
+            }
+        }
+    }
+}
+
+/// One size's radio button: the first chosen.
+struct SizeChoice: HTML {
+    let name: String
+    let index: Int
+
+    var body: some HTML {
+        if index == 0 {
+            input(.type(.radio), .name(name), .id("\(name)-\(index)"), .checked)
+        } else {
+            input(.type(.radio), .name(name), .id("\(name)-\(index)"))
+        }
+    }
+}
+
+/// One window size's pictures, a figure for each look: the look, and the size under it.
+struct SizeShots: HTML {
+    let size: DeviceLooks
+
+    var body: some HTML {
+        div(.class("flow")) {
+            for look in size.looks {
+                figure(.class("shot")) {
+                    img(.src(look.path), .alt("\(size.device), \(look.name.lowercased())"))
+                    figcaption {
+                        b { look.name }
+                        span { size.device }
                     }
                 }
             }
@@ -274,14 +353,21 @@ struct SpaceSection: HTML {
                 "Each step means one relationship. Inside a group is always clearly less than around it."
             }
             div(.class("steps")) {
-                for step in Spacing.steps {
-                    div(.class("step")) {
-                        div(.class("bar"), .style("width:\(Int(step.points) * 4)px")) { "" }
-                        b { "\(step.name) · \(Int(step.points)) pt" }
-                        p { step.use }
-                    }
-                }
+                for step in Spacing.steps { SpaceStepRow(step: step) }
             }
+        }
+    }
+}
+
+/// A step of space: drawn to scale, its name and size, and what it's for.
+struct SpaceStepRow: HTML {
+    let step: SpaceStep
+
+    var body: some HTML {
+        div(.class("step")) {
+            div(.class("bar"), .style("width:\(Int(step.points) * 4)px")) { "" }
+            b { "\(step.name) · \(Int(step.points)) pt" }
+            p { step.use }
         }
     }
 }
@@ -296,11 +382,11 @@ struct GridSection: HTML {
             p(.class("sec-lede")) { GridNumbers.lede }
             div(.class("samples")) {
                 figure {
-                    img(.src(pictures["aSpacesColumn"] ?? ""), .alt("A space's column"))
-                    figcaption { "A space's column, as the app draws it, 402 points wide." }
+                    img(.src(pictures["theSpaces"] ?? ""), .alt("The spaces"))
+                    figcaption { "The spaces, as the app shows them in a window 402 points wide." }
                 }
                 figure {
-                    img(.src(pictures["aSpacesColumn-measured"] ?? ""), .alt("A space's column, measured"))
+                    img(.src(pictures["theSpaces-measured"] ?? ""), .alt("The spaces, measured"))
                     figcaption { "Its measures: the margins, each block's padding, a line every 4 points." }
                 }
             }
@@ -338,19 +424,25 @@ struct WidgetsSection: HTML {
                 "Every block on a grid is a widget: its head (icon, name in capitals, ›), then a headline or a value, then a quiet line; padded 16 all round, from its top. Sized in cells, never by what it holds."
             }
             div(.class("samples")) {
-                for size in WidgetSize.allCases {
-                    figure {
-                        img(.src(pictures["widget-\(size.rawValue)"] ?? ""), .alt(size.rawValue))
-                        figcaption { size.rawValue.capitalized }
-                    }
-                    figure {
-                        img(
-                            .src(pictures["widget-\(size.rawValue)-measured"] ?? ""), .alt("\(size.rawValue), measured")
-                        )
-                        figcaption { "\(size.rawValue.capitalized), its padding shaded" }
-                    }
-                }
+                for size in WidgetSize.allCases { WidgetFigures(size: size, pictures: pictures) }
             }
+        }
+    }
+}
+
+/// A widget of one size: as it is, and its padding shaded.
+struct WidgetFigures: HTML {
+    let size: WidgetSize
+    let pictures: [String: String]
+
+    var body: some HTML {
+        figure {
+            img(.src(pictures["widget-\(size.rawValue)"] ?? ""), .alt(size.rawValue))
+            figcaption { size.rawValue.capitalized }
+        }
+        figure {
+            img(.src(pictures["widget-\(size.rawValue)-measured"] ?? ""), .alt("\(size.rawValue), measured"))
+            figcaption { "\(size.rawValue.capitalized), its padding shaded" }
         }
     }
 }
@@ -368,11 +460,11 @@ struct LayoutSection: HTML {
             LayoutRules()
             div(.class("samples")) {
                 figure {
-                    img(.src(pictures["everySpace"] ?? ""), .alt("Every space"))
-                    figcaption { "Every space, as the app lists them: rows with a mark's column." }
+                    img(.src(pictures["aTask"] ?? ""), .alt("A task's page"))
+                    figcaption { "A task's page: its title, a line under it, its facts as a list, what can be done." }
                 }
                 figure {
-                    img(.src(pictures["everySpace-measured"] ?? ""), .alt("Every space, measured"))
+                    img(.src(pictures["aTask-measured"] ?? ""), .alt("A task's page, measured"))
                     figcaption { "Its measures." }
                 }
             }
@@ -427,11 +519,6 @@ struct ElementsSection: HTML {
             img(.src(pictures["stamps"] ?? ""), .alt("Stamps"))
             h3 { "The primary pill" }
             img(.src(pictures["pill"] ?? ""), .alt("The primary pill"))
-            h3 { "The agent" }
-            p(.class("sec-lede")) { "Its light, on the bar's glass. Glass drawn as a blur here." }
-            div(.class("glass-stage"), .style("background-image:url(\(pictures["field-blue"] ?? ""))")) {
-                div(.class("glass")) { img(.src(pictures["agent"] ?? ""), .alt("The agent's light")) }
-            }
         }
     }
 }

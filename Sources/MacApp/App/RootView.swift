@@ -18,14 +18,17 @@ struct RootView: View {
                 MainWindow(session: session, store: store)
                     .transition(.opacity)
             case .card(let card):
-                CardView(
-                    address: $store.address, login: $store.login,
-                    presentation: .init(card: card, addressNotice: store.addressNotice, canConnect: store.canConnect),
-                    actions: .init(
-                        connect: { send(.addressSubmitted) }, openSetup: { send(.openSetupTapped) },
-                        changeServer: { send(.changeServerTapped) }, submit: { send(.submitTapped) },
-                        switchMode: { send(.modeChanged($0)) })
-                )
+                ScreenCentre {
+                    CardView(
+                        address: $store.address, login: $store.login,
+                        presentation: .init(
+                            card: card, addressNotice: store.addressNotice, canConnect: store.canConnect),
+                        actions: .init(
+                            connect: { send(.addressSubmitted) }, openSetup: { send(.openSetupTapped) },
+                            changeServer: { send(.changeServerTapped) }, submit: { send(.submitTapped) },
+                            switchMode: { send(.modeChanged($0)) })
+                    )
+                }
                 .transition(.opacity)
             }
         }

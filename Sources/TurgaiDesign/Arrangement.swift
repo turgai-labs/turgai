@@ -67,17 +67,6 @@ package struct Inline<Content: View>: View {
 }
 
 extension View {
-    /// Its rows a finger's worth tall: for a screen read by touch.
-    package func fingerRows() -> some View { environment(\.rowInset, Spacing.medium) }
-
-    /// Set in by `depth` levels, as an outline's lines are.
-    package func outlined(depth: Int) -> some View { padding(.leading, CGFloat(depth) * Spacing.large) }
-
-    /// Standing alone on a screen: on its margins, with air above and below it, across it.
-    package func standingAlone() -> some View {
-        onScreenMargins().padding(.vertical, Spacing.page).frame(maxWidth: .infinity)
-    }
-
     /// A window at least `size` big.
     package func windowMinimum(_ size: WindowSize) -> some View {
         frame(minWidth: size.minimum.width, minHeight: size.minimum.height)
@@ -317,30 +306,19 @@ package struct UnreadBadge: View {
     }
 }
 
-/// A mark's frame, at a title's size.
+/// A mark's frame, at a title's size, pressed anywhere a finger's worth around it, taking no more
+/// room.
 private struct MarkFrame: ViewModifier {
     @ScaledMetric(relativeTo: .title3) private var side = Size.mark
 
     func body(content: Content) -> some View {
-        content.frame(width: side, height: side)
-    }
-}
-
-/// A finger's worth to press around a mark, taking no more room than the mark.
-private struct MarkTapArea: ViewModifier {
-    @ScaledMetric(relativeTo: .title3) private var side = Size.mark
-
-    func body(content: Content) -> some View {
-        content.tapArea(around: side)
+        content.frame(width: side, height: side).tapArea(around: side)
     }
 }
 
 extension View {
-    /// Set as a mark is, at a title's size.
-    package func markFrame() -> some View { modifier(MarkFrame()) }
-
-    /// Pressed anywhere a finger's worth around it, as a mark, taking no more room.
-    package func markTapArea() -> some View { modifier(MarkTapArea()) }
+    /// Set as a mark is, at a title's size; pressed anywhere a finger's worth around it.
+    package func mark() -> some View { modifier(MarkFrame()) }
 }
 
 /// A rule between a panel's columns, short of their ends.
@@ -394,17 +372,15 @@ package struct SettingsRowLabel: View {
     }
 
     package var body: some View {
-        HStack(spacing: Spacing.medium) {
+        Row(title) {
             Image(systemName: systemImage)
                 .font(.support)
                 .foregroundStyle(Color.inkOnSignal)
                 .frame(width: tile, height: tile)
                 .background(tint, in: .rect(cornerRadius: Corner.well))
-            Text(title).font(.text).foregroundStyle(.primary)
-            Spacer(minLength: 0)
+        } end: {
             Image(systemName: "chevron.right").font(.meta).foregroundStyle(.tertiary)
         }
-        .contentShape(.rect)
     }
 }
 
@@ -497,5 +473,26 @@ package struct ColumnHead<Content: View>: View {
             .onScreenMargins()
             .padding(.vertical, Spacing.medium)
         Divider()
+    }
+}
+
+/// `content` as a sheet of its own: a page of a navigation stack, with ✕ to `close` it, sized as a
+/// form where the platform sizes sheets.
+package struct ClosingSheet<Content: View>: View {
+    let close: () -> Void
+    let content: Content
+
+    package init(close: @escaping () -> Void, @ViewBuilder content: () -> Content) {
+        self.close = close
+        self.content = content()
+    }
+
+    package var body: some View {
+        NavigationStack {
+            content.toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(role: .close, action: close) }
+            }
+        }
+        .presentationSizing(.form)
     }
 }

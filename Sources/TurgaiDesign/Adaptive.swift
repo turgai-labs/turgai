@@ -14,20 +14,21 @@ extension View {
         #endif
     }
 
-    /// A screen's title set large at its head, scrolling small into the bar, where the platform does
-    /// that; its bar's own way otherwise.
-    package func largeTitle() -> some View {
+    /// A screen with no bottom toolbar of its own: the one of what it's pushed over is hidden as it
+    /// comes, where the platform has one.
+    package func withoutBottomBar() -> some View {
         #if os(iOS)
-            toolbarTitleDisplayMode(.large)
+            toolbarVisibility(.hidden, for: .bottomBar)
         #else
             self
         #endif
     }
 
-    /// A screen's title set small in its bar, where the platform sets titles more than one way.
-    package func inlineTitle() -> some View {
+    /// A screen's title set large at its head, scrolling small into the bar, where the platform does
+    /// that; its bar's own way otherwise.
+    package func largeTitle() -> some View {
         #if os(iOS)
-            toolbarTitleDisplayMode(.inline)
+            toolbarTitleDisplayMode(.large)
         #else
             self
         #endif
@@ -45,7 +46,7 @@ extension ToolbarItemPlacement {
         #endif
     }
 
-    /// What's done most on a screen, at its foot where the platform has a bar there; with its other
+    /// A screen's main action, at its foot where the platform has a bar there; with its other
     /// actions otherwise.
     package static var foot: ToolbarItemPlacement {
         #if os(iOS)
@@ -57,14 +58,14 @@ extension ToolbarItemPlacement {
 }
 
 extension View {
-    /// `ground` behind both sides of a split view, where the platform lets a split view have one;
-    /// behind this view otherwise. Set on the split view's detail.
-    package func splitViewGround(_ ground: some View) -> some View {
+    /// A split view's side with no ground of its own, nor the split view, so what's behind the
+    /// window shows through, where the platform gives them one.
+    package func clearSplitViewGround() -> some View {
         #if os(iOS)
             containerBackground(.clear, for: .navigation)
-                .containerBackground(for: .navigationSplitView) { ground }
+                .containerBackground(.clear, for: .navigationSplitView)
         #else
-            background { ground }
+            self
         #endif
     }
 }
@@ -77,6 +78,17 @@ extension View {
             containerBackground(.ultraThinMaterial, for: .navigation)
         #else
             self
+        #endif
+    }
+}
+
+extension Spacing {
+    /// Above and below a row's text: a finger's worth where people touch; a pointer's otherwise.
+    package static var row: CGFloat {
+        #if os(iOS)
+            medium
+        #else
+            tight
         #endif
     }
 }

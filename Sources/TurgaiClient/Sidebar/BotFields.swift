@@ -4,49 +4,40 @@ import SwiftUI
 import TurgaiDesign
 import TurgaiModels
 
-/// A bot's fields, as sections of the form they're in: its name; its instructions; where its model
-/// runs and which, picked from what the provider offers or typed; and, for a server of your own,
-/// how much the model reads.
+/// A bot's fields: its name; its instructions; where its model runs and which, picked from what the
+/// provider offers or typed; and, for a server of your own, how much the model reads.
 package struct BotFields: View {
     @Bindable package var store: StoreOf<BotForm>
 
     package var body: some View {
-        Section {
-            LabeledContent("Name") {
-                TextField("Name", text: $store.name, prompt: Text("Helper"))
-                    .labelsHidden()
-                    .multilineTextAlignment(.trailing)
+        Column(.items) {
+            LabelledField("Name") { TextField("Name", text: $store.name, prompt: Text("Helper")) }
+            LabelledField("Instructions") {
+                TextField(
+                    "Instructions", text: $store.instructions, prompt: Text("What it does, and how it answers"),
+                    axis: .vertical
+                )
+                .lineLimit(4...10)
             }
-        }
-        Section {
-            TextField(
-                "Instructions", text: $store.instructions, prompt: Text("What it does, and how it answers"),
-                axis: .vertical
-            )
-            .labelsHidden()
-            .lineLimit(4...10)
-        } header: {
-            Text("Instructions")
-        }
-        BotModelSection(
-            form: store.state, provider: $store.provider, address: $store.address, apiKey: $store.apiKey,
-            modelPick: $store.modelPick, model: $store.model)
-        if store.asksWindow {
-            Section {
-                LabeledTextField("Context Window", text: $store.contextWindow, prompt: "Automatic")
-            } header: {
-                Text("Advanced")
-            } footer: {
-                Text("How much of the conversation the model reads, in tokens. Empty, the model's own.")
+            BotModelFields(
+                form: store.state, provider: $store.provider, address: $store.address, apiKey: $store.apiKey,
+                modelPick: $store.modelPick, model: $store.model)
+            if store.asksWindow {
+                LabelledField(
+                    "Context Window",
+                    note: "How much of the conversation the model reads, in tokens. Empty, the model's own."
+                ) {
+                    TextField("Context Window", text: $store.contextWindow, prompt: Text("Automatic")).typedVerbatim()
+                }
             }
         }
     }
 }
 
 /// Where a bot's model runs and which: its provider, the address and key it needs, and the model,
-/// picked from what the provider offers or typed.
-private struct BotModelSection: View {
-    /// The form as it is: what the section shows.
+/// picked from what the provider offers or typed; under them, what asking the provider says.
+private struct BotModelFields: View {
+    /// The form as it is: what the fields show.
     let form: BotForm.State
     @Binding var provider: ModelProvider
     @Binding var address: String
@@ -55,18 +46,23 @@ private struct BotModelSection: View {
     @Binding var model: String
 
     var body: some View {
-        Section {
+        LabelledField("Provider") {
             Picker("Provider", selection: $provider) {
                 ForEach(ModelProvider.allCases, id: \.self) { provider in Text(provider.title).tag(provider) }
             }
             .pickerStyle(.menu)
-            if form.asksAddress {
-                LabeledTextField("Address", text: $address, prompt: form.addressPrompt)
+            .labelsHidden()
+        }
+        if form.asksAddress {
+            LabelledField("Address") {
+                TextField("Address", text: $address, prompt: Text(form.addressPrompt)).typedVerbatim()
             }
-            if form.asksKey {
-                LabeledSecureField("API Key", text: $apiKey, prompt: form.keyPrompt)
-            }
-            if !form.suggestedModels.isEmpty {
+        }
+        if form.asksKey {
+            LabelledField("API Key") { SecureField("API Key", text: $apiKey, prompt: Text(form.keyPrompt)) }
+        }
+        if !form.suggestedModels.isEmpty {
+            LabelledField("Model") {
                 Picker("Model", selection: $modelPick) {
                     ForEach(form.suggestedModels, id: \.self) { model in
                         Text(model).tag(BotForm.State.ModelPick.listed(model))
@@ -75,15 +71,15 @@ private struct BotModelSection: View {
                     Text("Other…").tag(BotForm.State.ModelPick.other)
                 }
                 .pickerStyle(.menu)
+                .labelsHidden()
             }
-            if form.typesModelName {
-                LabeledTextField(form.modelFieldLabel, text: $model, prompt: "Its name")
-            }
-        } header: {
-            Text("Model")
-        } footer: {
-            ModelsStatus(asking: form.isAskingModels, note: form.modelsNote)
         }
+        if form.typesModelName {
+            LabelledField(form.modelFieldLabel) {
+                TextField(form.modelFieldLabel, text: $model, prompt: Text("Its name")).typedVerbatim()
+            }
+        }
+        ModelsStatus(asking: form.isAskingModels, note: form.modelsNote)
     }
 }
 
@@ -96,53 +92,8 @@ private struct ModelsStatus: View {
         if let note {
             Inline(.labelled) {
                 if asking { ProgressView().controlSize(.small) }
-                Text(note)
+                Text(note).font(.support).foregroundStyle(.secondary)
             }
-        }
-    }
-}
-
-/// A form's row: its label, and its value typed after it, as written, its prompt saying what an
-/// empty one means.
-package struct LabeledTextField: View {
-    let label: String
-    @Binding var text: String
-    let prompt: String
-
-    package init(_ label: String, text: Binding<String>, prompt: String) {
-        self.label = label
-        self._text = text
-        self.prompt = prompt
-    }
-
-    package var body: some View {
-        LabeledContent(label) {
-            TextField(label, text: $text, prompt: Text(prompt))
-                .typedVerbatim()
-                .labelsHidden()
-                .multilineTextAlignment(.trailing)
-        }
-    }
-}
-
-/// A form's row for a secret: its label, and its value hidden as it's typed after it, its prompt
-/// saying what an empty one means.
-package struct LabeledSecureField: View {
-    let label: String
-    @Binding var text: String
-    let prompt: String
-
-    package init(_ label: String, text: Binding<String>, prompt: String) {
-        self.label = label
-        self._text = text
-        self.prompt = prompt
-    }
-
-    package var body: some View {
-        LabeledContent(label) {
-            SecureField(label, text: $text, prompt: Text(prompt))
-                .labelsHidden()
-                .multilineTextAlignment(.trailing)
         }
     }
 }
@@ -184,11 +135,12 @@ package struct FormStep<Fields: View>: View {
     }
 
     package var body: some View {
-        Form {
-            fields
-            if let error { ErrorMessage(error) }
+        ScreenColumn {
+            Column(.groups) {
+                fields
+                if let error { ProblemText(error) }
+            }
         }
-        .formStyle(.grouped)
         .navigationTitle(title)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) { Button(confirm, action: save).disabled(!canConfirm) }

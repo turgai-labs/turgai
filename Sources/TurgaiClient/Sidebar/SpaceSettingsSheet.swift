@@ -18,7 +18,6 @@ package struct SpaceSettingsView<Closing: ToolbarContent>: View {
     package var body: some View {
         NavigationStack(path: $store.scope(\.path, action: \.path)) {
             SpaceSettingsForm(settings: store.state) { send(.picked($0)) }
-                .formStyle(.grouped)
                 .navigationTitle("Settings")
                 .toolbar { closing }
         } destination: { page in
@@ -40,41 +39,39 @@ private struct SpaceSettingsForm: View {
     let pick: (SidebarFeature.SpaceMenuItem) -> Void
 
     var body: some View {
-        Form {
-            Section {
+        ScreenColumn {
+            Column(.items) {
                 SpaceSettingsHead(mark: settings.mark, people: settings.people)
                 if settings.offersRename {
                     SettingsRow("Rename", systemImage: "pencil", tint: .signalBlue) { pick(.rename) }
                 }
             }
             if settings.offersInvite {
-                Section("People") {
-                    SettingsRow("Invite People", systemImage: "person.badge.plus", tint: .signalCoral) {
-                        pick(.invite)
-                    }
-                }
+                SectionTitle("People")
+                SettingsRow("Invite People", systemImage: "person.badge.plus", tint: .signalCoral) { pick(.invite) }
             }
             if settings.offersAgent {
-                Section("Agent") {
-                    if settings.offersBots {
-                        SettingsRow("Bots", systemImage: "sparkles", tint: .signalBlue) { pick(.bots) }
-                    }
-                    if settings.offersConnections {
-                        SettingsRow("Connections", systemImage: "link", tint: .signalYellow) {
-                            pick(.connections)
-                        }
-                    }
+                SectionTitle("Agent")
+                if settings.offersBots {
+                    SettingsRow("Bots", systemImage: "sparkles", tint: .signalBlue) { pick(.bots) }
+                }
+                if settings.offersConnections {
+                    SettingsRow("Connections", systemImage: "link", tint: .signalYellow) { pick(.connections) }
                 }
             }
             if settings.offersArchive {
-                Section {
-                    Button("Archive Space…", role: .destructive) { pick(.archive) }
-                } footer: {
-                    Text("Its conversations can still be read, and nothing new is said in them.")
+                SectionTitle("Archive")
+                Column(.labelled) {
+                    Lede("Its conversations can still be read, and nothing new is said in them.")
+                    Inline(.items) {
+                        Button("Archive Space…", role: .destructive) { pick(.archive) }.buttonStyle(.glass)
+                            .foregroundStyle(.red)
+                    }
                 }
             }
             if settings.offersUnarchive {
-                Section { Button("Unarchive Space") { pick(.unarchive) } }
+                SectionTitle("Archive")
+                Inline(.items) { Button("Unarchive Space") { pick(.unarchive) }.buttonStyle(.glass) }
             }
         }
     }
@@ -86,10 +83,9 @@ private struct NamePage: View {
     let save: () -> Void
 
     var body: some View {
-        Form {
-            TextField("Name", text: $store.name).onSubmit(save)
+        ScreenColumn {
+            LabelledField("Name") { TextField("Name", text: $store.name, prompt: Text("")).onSubmit(save) }
         }
-        .formStyle(.grouped)
         .navigationTitle("Name")
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {

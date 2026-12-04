@@ -6,3 +6,6 @@
 .vscode/
 .wrangler/
 dist/
+
+# The screen host project: generated from its project.yml.
+Clients/ScreenHost/ScreenHost.xcodeproj/

@@ -19,9 +19,7 @@ struct SpacesWindow: View {
             store: choosing, sections: sidebar.state.spaceSections(matching: choosing.search),
             pick: { picked($0) },
             submit: { submitted() },
-            add: { sidebar.send(.view(.addSpaceTapped)) },
-            // A window closes itself.
-            closing: { ToolbarItemGroup { EmptyView() } })
+            add: { sidebar.send(.view(.addSpaceTapped)) })
     }
 
     private func picked(_ space: SpaceID) {

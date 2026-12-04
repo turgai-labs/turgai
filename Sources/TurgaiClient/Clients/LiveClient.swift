@@ -172,6 +172,13 @@ private actor LiveSocket {
     private var joined: [LiveTopic: Int] = [:]
     /// Who listens to what's heard, while they listen.
     private var listeners: [UUID: AsyncStream<LiveEvent>.Continuation] = [:]
+    /// Whether the socket's open: until it is, what's sent waits, as Phoenix's client buffers it.
+    private var isOpen = false
+    /// What's sent before the socket opens, sent as it does, in the order it was sent.
+    private var unsent: [LiveCommand] = []
+    /// The conversation the connection shows, shown again on each new connection, as the topics are
+    /// joined again; none until one's opened.
+    private var shown: LiveCommand?
     /// How long a push waits for its reply.
     private static let replyTimeout: Duration = .seconds(10)
 
@@ -187,6 +194,8 @@ private actor LiveSocket {
         let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
         let task = session.webSocketTask(with: request)
         self.task = task
+        isOpen = false
+        unsent = []
         task.resume()
         log.info("Connecting, joining \(self.joined.count, privacy: .public) topics again")
         for (topic, joins) in joined {
@@ -205,6 +214,8 @@ private actor LiveSocket {
                 }
             }
         }
+        // What it showed before, shown again once it's open.
+        if let shown { unsent.append(shown) }
 
         return AsyncThrowingStream { continuation in
             let connection = Task {
@@ -223,7 +234,10 @@ private actor LiveSocket {
                     }
                     group.addTask {
                         for await event in delegate.events {
-                            if case .closed(let code) = event {
+                            switch event {
+                            case .opened:
+                                await self.opened(task)
+                            case .closed(let code):
                                 log.info("Closed: \(code.rawValue, privacy: .public)")
                                 return nil
                             }
@@ -344,10 +358,42 @@ private actor LiveSocket {
         listeners[listener] = nil
     }
 
+    /// `command` sent: now, while the socket's open; as it opens, while it's opening. A
+    /// conversation opened is the one each new connection shows, also when none is made yet.
     package func send(_ command: LiveCommand) async throws {
+        if case .open = command { shown = command }
         guard let task else { throw URLError(.notConnectedToInternet) }
+        guard isOpen else {
+            unsent.append(command)
+            return
+        }
+        try await write(command, on: task)
+    }
+
+    private func write(_ command: LiveCommand, on task: URLSessionWebSocketTask) async throws {
         let data = try JSONEncoder().encode(command)
         try await task.send(.string(String(decoding: data, as: UTF8.self)))
+    }
+
+    /// `opened` open: what was sent while it opened goes, in order, then what's sent goes at once.
+    /// One the socket doesn't take fails its push, if it's one; the connection then ends, and the
+    /// next one joins and shows again.
+    private func opened(_ opened: URLSessionWebSocketTask) async {
+        guard opened === task else { return }
+        log.info("Open, sending \(self.unsent.count, privacy: .public) waiting")
+        while !unsent.isEmpty {
+            let command = unsent.removeFirst()
+            do {
+                try await write(command, on: opened)
+            } catch {
+                log.error("Not sent once open: \(error, privacy: .public)")
+                if case .push(let ref, _) = command {
+                    rejoins.remove(ref)
+                    answer(ref, with: .failure(error))
+                }
+            }
+        }
+        isOpen = true
     }
 
     package func ask(_ ask: LiveAsk) async throws -> LiveReply {
@@ -418,6 +464,8 @@ private actor LiveSocket {
     /// `ended` closed: what's still waiting fails, unless a new connection has taken its place.
     private func ended(_ ended: URLSessionWebSocketTask) {
         guard ended === task else { return }
+        isOpen = false
+        unsent = []
         failWaiting()
     }
 
@@ -433,6 +481,9 @@ private actor LiveSocket {
         task?.cancel(with: .goingAway, reason: nil)
         task = nil
         joined = [:]
+        isOpen = false
+        unsent = []
+        shown = nil
         failWaiting()
     }
 }

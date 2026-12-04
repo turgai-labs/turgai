@@ -31,9 +31,6 @@ h3 { font: 600 18px/24px -apple-system, sans-serif; margin: 36px 0 8px; }
 .fields { display: flex; flex-wrap: wrap; gap: 18px; }
 .fields img { border-radius: 16px; }
 .sec > img { zoom: 0.5; background: #FFFFFF; border-radius: 16px; }
-.glass-stage { width: 390px; height: 200px; border-radius: 16px; background-size: cover; display: grid; place-items: center; }
-.glass { width: 60px; height: 60px; border-radius: 50%; display: grid; place-items: center; background: rgba(255, 255, 255, .45); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .6), 0 6px 20px rgba(0, 0, 0, .12); }
-.glass img { zoom: 0.5; }
 .rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 32px; }
 .rules div { background: var(--surface); border-radius: 16px; padding: 20px; font: 400 14px/20px -apple-system, sans-serif; color: var(--muted); }
 .rules b { display: block; color: var(--text); font: 700 17px/22px -apple-system, sans-serif; margin-bottom: 8px; }
@@ -41,3 +38,29 @@ h3 { font: 600 18px/24px -apple-system, sans-serif; margin: 36px 0 8px; }
 .samples figure { margin: 0; }
 .samples img { zoom: 0.5; border-radius: 24px; display: block; }
 .samples figcaption { color: var(--muted); font: 400 13px/18px -apple-system, sans-serif; margin-top: 10px; }
+
+/* A screen's sizes, switched without a script: the radios hidden, their labels a segmented switch,
+   the chosen size's pictures shown. */
+.sizes > input { position: absolute; opacity: 0; pointer-events: none; }
+.seg { display: inline-flex; gap: 4px; padding: 4px; margin: 0 0 28px; border-radius: 999px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--rule); }
+.seg label { padding: 7px 16px; border-radius: 999px; cursor: pointer; color: var(--muted); font: 600 13px/18px -apple-system, sans-serif; }
+.seg label:hover { color: var(--text); }
+.sizes > input:nth-of-type(1):checked ~ .seg label:nth-of-type(1),
+.sizes > input:nth-of-type(2):checked ~ .seg label:nth-of-type(2),
+.sizes > input:nth-of-type(3):checked ~ .seg label:nth-of-type(3),
+.sizes > input:nth-of-type(4):checked ~ .seg label:nth-of-type(4),
+.sizes > input:nth-of-type(5):checked ~ .seg label:nth-of-type(5),
+.sizes > input:nth-of-type(6):checked ~ .seg label:nth-of-type(6) { background: var(--text); color: var(--ground); }
+.sizes > input:focus-visible ~ .seg { outline: 2px solid var(--muted); outline-offset: 2px; }
+.panels > .flow { display: none; }
+.sizes > input:nth-of-type(1):checked ~ .panels > .flow:nth-of-type(1),
+.sizes > input:nth-of-type(2):checked ~ .panels > .flow:nth-of-type(2),
+.sizes > input:nth-of-type(3):checked ~ .panels > .flow:nth-of-type(3),
+.sizes > input:nth-of-type(4):checked ~ .panels > .flow:nth-of-type(4),
+.sizes > input:nth-of-type(5):checked ~ .panels > .flow:nth-of-type(5),
+.sizes > input:nth-of-type(6):checked ~ .panels > .flow:nth-of-type(6) { display: flex; }
+.flow { flex-wrap: wrap; gap: 40px 32px; align-items: flex-start; }
+.shot { margin: 0; }
+.shot img { zoom: 0.25; display: block; border-radius: 40px; box-shadow: 0 0 0 4px var(--rule); }
+.shot figcaption { margin-top: 12px; color: var(--muted); font: 400 13px/18px -apple-system, sans-serif; }
+.shot figcaption b { display: block; color: var(--text); font: 600 14px/20px -apple-system, sans-serif; }

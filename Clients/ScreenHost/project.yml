@@ -1,0 +1,52 @@
+# The screen tests, drawn inside a running app: an empty app hosts them, so what the system draws
+# only in an app's window is in their pictures too: split views, toolbars, glass, size classes and
+# turning. Generate the project with `xcodegen generate` here; it isn't checked in.
+name: ScreenHost
+options:
+  deploymentTarget:
+    iOS: "27.1"
+packages:
+  Turgai:
+    path: ../..
+  SnapshotTesting:
+    url: https://github.com/pointfreeco/swift-snapshot-testing
+    from: 1.17.0
+targets:
+  ScreenHost:
+    type: application
+    platform: iOS
+    sources: [Host]
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
+      INFOPLIST_KEY_UILaunchScreen_Generation: YES
+      INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+      INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+      INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+      PRODUCT_BUNDLE_IDENTIFIER: dev.turgai.screenhost
+      TARGETED_DEVICE_FAMILY: "1,2"
+      SWIFT_VERSION: "6.0"
+  ScreenHostTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: ../../Tests/ScreenPictures
+        excludes: ["__Snapshots__"]
+    dependencies:
+      - target: ScreenHost
+      - package: SnapshotTesting
+      - package: Turgai
+        product: PhoneApp
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
+      PRODUCT_BUNDLE_IDENTIFIER: dev.turgai.screenhost.tests
+      TARGETED_DEVICE_FAMILY: "1,2"
+      SWIFT_VERSION: "6.0"
+      # The package's own name, so what the package shares with itself is shared with these tests.
+      OTHER_SWIFT_FLAGS: "-package-name norby"
+schemes:
+  ScreenHostTests:
+    build:
+      targets:
+        ScreenHostTests: [test]
+    test:
+      targets: [ScreenHostTests]

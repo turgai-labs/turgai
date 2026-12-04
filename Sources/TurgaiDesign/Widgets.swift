@@ -175,14 +175,14 @@ package struct Widget<Content: View>: View {
                     content.frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.horizontal, Spacing.large)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             case .small, .medium, .large:
                 VStack(alignment: .leading, spacing: Spacing.small) {
                     kicker
                     content
                 }
                 .padding(Spacing.large)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
             }
         }
         .foregroundStyle(tone.ink)

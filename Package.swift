@@ -98,7 +98,6 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-system.git", from: "1.5.0"),
         .package(url: "https://github.com/hummingbird-project/hummingbird-websocket.git", from: "2.2.0"),
         .package(url: "https://github.com/elementary-swift/elementary.git", from: "0.9.0"),
-        .package(url: "https://github.com/pointfreeco/swift-snapshot-testing.git", from: "1.17.0"),
         .package(url: "https://github.com/elementary-swift/elementary-htmx.git", from: "0.7.0"),
         .package(url: "https://github.com/hummingbird-community/hummingbird-elementary.git", from: "0.6.0"),
         .package(
@@ -531,19 +530,9 @@ let package = Package(
             resources: [.copy("Corpus")]
         ),
         .testTarget(
-            // The apps' screens, drawn from their features' state, each checked against its recorded
-            // picture; the design book shows the same pictures.
-            name: "ScreenTests",
-            dependencies: [
-                "TurgaiClient",
-                "TurgaiDesign",
-                "TurgaiModels",
-                .product(name: "ComposableArchitecture", package: "swift-composable-architecture"),
-                .product(name: "Mosaic", package: "mosaic"),
-                .product(name: "SnapshotTesting", package: "swift-snapshot-testing"),
-            ],
-            // The recorded pictures: read by the tests and the design book, not built.
-            exclude: ["__Snapshots__"]
+            // The design system's rules over the apps' code: that no screen lays itself out. Its
+            // pictures are drawn by the screen host, Clients/ScreenHost, not here.
+            name: "DesignSystemTests"
         ),
         .testTarget(
             name: "MacAppTests",

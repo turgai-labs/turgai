@@ -57,7 +57,7 @@ private struct TaskItemView: View {
 }
 
 /// What a task is, as its page shows it: its name heading it, over what it does; when it's due and
-/// where it's from; and, in the bar, what can be done to it.
+/// where it's from; and, under that, what can be done to it.
 package struct TaskInfoView: View {
     let task: TasksFeature.Row
     let pick: (TasksFeature.Command) -> Void
@@ -69,28 +69,33 @@ package struct TaskInfoView: View {
 
     package var body: some View {
         // Read, not changed: its name heading it; what it does; when it's due and where it's from;
-        // what can be done to it, in the bar.
+        // what can be done to it, under that.
         ScreenColumn {
             if let does = task.does { Lede(does) }
-            FactList([Fact("Due", task.due), Fact("From", task.from)])
+            Column(.groups) {
+                FactList([Fact("Due", task.due), Fact("From", task.from)])
+                // What can be done to it, with it: under what it is.
+                if !task.commands.isEmpty { TaskActions(commands: task.commands, pick: pick) }
+            }
         }
         .navigationTitle(task.name)
         .largeTitle()
-        .toolbar { TaskActions(commands: task.commands, pick: pick) }
     }
 }
 
-/// What can be done to a task, at the foot of its page.
-private struct TaskActions: ToolbarContent {
+/// What can be done to a task, on its page: each a glass button, side by side.
+private struct TaskActions: View {
     let commands: [TasksFeature.Command]
     let pick: (TasksFeature.Command) -> Void
 
-    var body: some ToolbarContent {
-        ToolbarItemGroup(placement: .foot) {
+    var body: some View {
+        Inline(.items) {
             ForEach(commands) { (command: TasksFeature.Command) in
                 TaskMenuButton(command: command) { pick(command) }
             }
         }
+        .buttonStyle(.glass)
+        .controlSize(.large)
     }
 }
 
@@ -103,8 +108,7 @@ private struct TaskMenuButton: View {
         switch command {
         case .pause: Button("Pause", action: pick)
         case .resume: Button("Resume", action: pick)
-        case .cancelSchedule: Button("Cancel Schedule", role: .destructive, action: pick)
-        case .cancelReminder: Button("Cancel Reminder", role: .destructive, action: pick)
+        case .cancelSchedule, .cancelReminder: Button("Cancel", role: .destructive, action: pick).foregroundStyle(.red)
         }
     }
 }

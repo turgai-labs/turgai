@@ -86,15 +86,15 @@ private struct AddressView: View {
             CardHead(title: "Your Turgai", line: "Where it answers: a Mac, a Pi, or a server of yours.")
             Column(.labelled) {
                 if let notice { ProblemText(notice) }
-                TextField("turgai.local:3333", text: $address)
-                    .textContentType(.URL)
-                    .typedVerbatim()
-                    #if os(iOS)
-                        .keyboardType(.URL)
-                    #endif
-                    .textFieldStyle(.roundedBorder)
-                    .controlSize(.large)
-                    .onSubmit(connect)
+                LabelledField("Address") {
+                    TextField("Address", text: $address, prompt: Text("turgai.local:3333"))
+                        .textContentType(.URL)
+                        .typedVerbatim()
+                        #if os(iOS)
+                            .keyboardType(.URL)
+                        #endif
+                        .onSubmit(connect)
+                }
             }
             Button("Connect", action: connect)
                 .buttonStyle(.glassProminent)
@@ -201,22 +201,22 @@ private struct LoginFields: View {
 
     var body: some View {
         Column(.items) {
-            TextField("Username", text: $username)
-                .textContentType(.username)
-                .typedVerbatim()
-            SecureField("Password", text: $password)
-                .textContentType(mode == .register ? .newPassword : .password)
+            LabelledField("Username") {
+                TextField("Username", text: $username, prompt: Text("")).textContentType(.username).typedVerbatim()
+            }
+            LabelledField("Password") {
+                SecureField("Password", text: $password, prompt: Text(""))
+                    .textContentType(mode == .register ? .newPassword : .password)
+            }
             if mode == .register {
-                SecureField("Password again", text: $passwordAgain)
-                    .textContentType(.newPassword)
-                Text("Letters, numbers, dots, dashes, or underscores. A password of at least 12 characters.")
-                    .font(.support)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                LabelledField(
+                    "Password again",
+                    note: "Letters, numbers, dots, dashes, or underscores. A password of at least 12 characters."
+                ) {
+                    SecureField("Password again", text: $passwordAgain, prompt: Text("")).textContentType(.newPassword)
+                }
             }
         }
-        .textFieldStyle(.roundedBorder)
-        .controlSize(.large)
         .onSubmit(submit)
     }
 }

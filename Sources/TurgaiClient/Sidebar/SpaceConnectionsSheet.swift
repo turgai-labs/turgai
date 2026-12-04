@@ -15,26 +15,22 @@ package struct SpaceConnectionsPage: View {
     }
 
     package var body: some View {
-        Form {
-            Section {
-                ForEach(store.connections) { connection in
-                    ConnectionRow(
-                        connection: connection,
-                        actions: .init(
-                            change: { send(.changeTapped(connection)) },
-                            remove: { send(.removeTapped(connection)) }))
+        ScreenColumn {
+            Column(.groups) {
+                Lede("A Telegram bot added here lets its chats talk to this space's main bot.")
+                Column(.adjoining) {
+                    RowList(store.connections, column: .atEdge) { (connection: SpaceConnection) in
+                        ConnectionRow(connection: connection, actions: actions(for: connection))
+                    }
                 }
-            } footer: {
-                Text("A Telegram bot added here lets its chats talk to this space's main bot.")
+                if store.editing == nil, let error = store.error { ProblemText(error) }
+                Inline(.items) {
+                    Button("Add Telegram…", systemImage: "plus") { send(.addTapped) }.buttonStyle(.glass)
+                }
             }
-            Section {
-                Button("Add Telegram…", systemImage: "plus") { send(.addTapped) }
-            }
-            if store.editing == nil, let error = store.error { ErrorMessage(error) }
         }
-        .formStyle(.grouped)
         .navigationTitle(store.title)
-        .navigationDestination(item: $store.scope(\.editing, action: \.editing)) { form in
+        .navigationDestination(item: editing) { (form: StoreOf<SidebarFeature.ConnectionForm>) in
             FormStep(
                 title: store.formTitle, error: store.error, confirm: "Save", canConfirm: store.canSave,
                 save: { send(.saveTapped) }
@@ -43,26 +39,16 @@ package struct SpaceConnectionsPage: View {
         // Connections come and go smoothly.
         .animation(.smooth, value: store.connections.map(\.id))
     }
-}
 
-/// SpaceConnections, as a sheet of its own: its page, with ✕.
-package struct SpaceConnectionsSheet: View {
-    package let store: StoreOf<SidebarFeature.SpaceConnections>
-    package let done: () -> Void
-
-    package init(store: StoreOf<SidebarFeature.SpaceConnections>, done: @escaping () -> Void) {
-        self.store = store
-        self.done = done
+    /// What a connection's row does.
+    private func actions(for connection: SpaceConnection) -> ConnectionRow.Actions {
+        ConnectionRow.Actions(
+            change: { send(.changeTapped(connection)) }, remove: { send(.removeTapped(connection)) })
     }
 
-    package var body: some View {
-        NavigationStack {
-            SpaceConnectionsPage(store: store)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button(role: .close, action: done) }
-                }
-        }
-        .presentationSizing(.form)
+    /// The connection being written, pushed over the list.
+    private var editing: Binding<StoreOf<SidebarFeature.ConnectionForm>?> {
+        $store.scope(\.editing, action: \.editing)
     }
 }
 
@@ -71,23 +57,22 @@ private struct ConnectionFields: View {
     @Bindable var form: StoreOf<SidebarFeature.ConnectionForm>
 
     var body: some View {
-        Section {
-            LabeledTextField("Label", text: $form.label, prompt: "Family chat")
-            Toggle("Connected", isOn: $form.enabled)
-        }
-        Section {
-            LabeledSecureField("Bot Token", text: $form.token, prompt: form.tokenPrompt)
-            LabeledTextField("Chats", text: $form.chatIDs, prompt: "Every chat")
-        } header: {
-            Text("Telegram")
-        } footer: {
-            Text("The token BotFather gave its bot. Chats are their ids, comma-separated.")
+        Column(.items) {
+            LabelledField("Label") {
+                TextField("Label", text: $form.label, prompt: Text("Family chat")).typedVerbatim()
+            }
+            Row("Connected") { Toggle("Connected", isOn: $form.enabled).labelsHidden() }
+            LabelledField("Bot Token", note: "The token BotFather gave its bot.") {
+                SecureField("Bot Token", text: $form.token, prompt: Text(form.tokenPrompt))
+            }
+            LabelledField("Chats", note: "Their ids, comma-separated.") {
+                TextField("Chats", text: $form.chatIDs, prompt: Text("Every chat")).typedVerbatim()
+            }
         }
     }
 }
 
-/// A connection of the space: its label and how it is; pressed, it's changed; its menu, or a swipe,
-/// removes it.
+/// A connection of the space: its label and how it is; pressed, it's changed; its menu removes it.
 private struct ConnectionRow: View {
     struct Actions {
         let change: () -> Void
@@ -98,22 +83,11 @@ private struct ConnectionRow: View {
     let actions: Actions
 
     var body: some View {
-        Button(action: actions.change) {
-            LabeledContent {
-                EmptyView()
-            } label: {
-                Text(connection.label)
-                Text(connection.status)
+        Button(action: actions.change) { Row(connection.label, detail: connection.status) }
+            .buttonStyle(.plain)
+            .accessibilityHint("Change it")
+            .contextMenu {
+                Button("Remove", role: .destructive, action: actions.remove)
             }
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint("Change it")
-        .contextMenu {
-            Button("Remove", role: .destructive, action: actions.remove)
-        }
-        .swipeActions {
-            Button("Remove", role: .destructive, action: actions.remove)
-        }
     }
 }

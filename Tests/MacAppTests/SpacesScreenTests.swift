@@ -60,10 +60,7 @@ struct SpacesScreenTests {
     @Test
     func aConversationComesOverTheSpaces() async {
         let store = store()
-        await store.send(.view(.conversationTapped(dinner))) {
-            $0.compactColumn = .detail
-            $0.conversationZoom = .conversation(dinner)
-        }
+        await store.send(.view(.conversationTapped(dinner))) { $0.compactColumn = .detail }
         await store.receive(\.sidebar.view.selected)
     }
 

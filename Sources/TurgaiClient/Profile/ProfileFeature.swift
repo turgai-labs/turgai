@@ -21,17 +21,16 @@ package struct ProfileFeature {
         case failed(ScreenFailure)
     }
 
-    /// A remembered name, as a line of the profile shows it: how far under the person it is, and
-    /// what was said for it, when anything was.
+    /// Something remembered, as the profile shows it: the names down to it, and what was said for
+    /// it.
     package struct MemoryLine: Equatable, Identifiable {
         /// The names down to it.
         package let path: [String]
-        package let said: String?
+        package let said: String
 
         package var id: [String] { path }
-        package var name: String { path.last ?? "" }
-        /// How many names it's under.
-        package var depth: Int { path.count - 1 }
+        /// The names down to it, as one label.
+        package var label: String { path.joined(separator: " · ") }
     }
 
     /// What the memory section shows.
@@ -84,10 +83,13 @@ package struct ProfileFeature {
             if case .read = memory { true } else { false }
         }
 
+        /// What was said for each name under `path`, and under those: a name that only groups others
+        /// is in their labels, not a line of its own.
         private static func lines(of nodes: [MemorySummary.Node], under path: [String]) -> [MemoryLine] {
             nodes.flatMap { node in
                 let here = path + [node.name]
-                return [MemoryLine(path: here, said: node.said)] + lines(of: node.children, under: here)
+                let own = node.said.map { [MemoryLine(path: here, said: $0)] } ?? []
+                return own + lines(of: node.children, under: here)
             }
         }
     }
@@ -97,8 +99,10 @@ package struct ProfileFeature {
         case signedIn(Session)
         case meLoaded(Me)
         /// Who they are couldn't be read: the screen says why, or, when the connection dropped, it's
-        /// read again once the profile is shown.
+        /// read again once the server answers again.
         case meFailed(Failure)
+        /// The server answered something else: who they are is read, if it isn't yet.
+        case serverAnswers
         /// The profile is shown: it joins their memory and reads it, and reads it again as it
         /// changes, until it's closed.
         case shown
@@ -151,8 +155,12 @@ package struct ProfileFeature {
                 return .none
 
             case .meFailed(.disconnected):
-                // Read again once the profile is shown, as the connection is back.
+                // Read again once the server answers again.
                 return .none
+
+            case .serverAnswers:
+                guard state.me.loaded == nil, let session = state.session else { return .none }
+                return readMe(as: session)
 
             case .shown:
                 state.memory = .reading

@@ -392,6 +392,9 @@ package struct SidebarFeature {
     /// What `action` does to the sidebar, and what it asks for.
     private func update(_ state: inout State, _ action: Action) -> Effect<Action> {
         switch action {
+        case .view(let action):
+            return viewed(action, &state)
+
         case .signedIn(let session):
             state.session = session
             return hear(as: session).cancellable(id: CancelID.hearing, cancelInFlight: true)
@@ -436,19 +439,12 @@ package struct SidebarFeature {
             // Joined again as the connection is back, which tells what they are then.
             return .none
 
-        case .view(.selected(let id)):
-            return select(id, &state)
-
         case .peopleCounted(let space, let count):
             state.peopleCounts[space] = count
             return .none
 
-        case .view(.spaceSwitched(let id)):
-            return switchSpace(to: id, &state)
-
-        case .view(.newConversationTapped), .startConversation:
-            guard state.canStartConversation, let space = state.shownSpace else { return .none }
-            return start(in: space.id, as: state.session)
+        case .startConversation:
+            return startInShownSpace(&state)
 
         case .started(let conversation):
             state.changing { $0.conversations.insert(Row(conversation), at: 0) }
@@ -498,12 +494,6 @@ package struct SidebarFeature {
             guard state.selected == id else { return .none }
             return openInsteadOf(row, &state)
 
-        case .view(.conversationMenuPicked(let id, let item)):
-            return conversationMenuPicked(id, item, &state)
-
-        case .view(.spaceMenuPicked(let item)):
-            return spaceMenuPicked(item, &state)
-
         case .spaceStatusChanged(let id, let status):
             guard let index = state.spaces.firstIndex(where: { $0.id == id }) else { return .none }
             let space = state.spaces[index]
@@ -516,11 +506,6 @@ package struct SidebarFeature {
             }
             return .merge(.send(.delegate(.spaceChanged(changed))), switchSpace(to: next.id, &state))
 
-        case .view(.dialogClosed):
-            state.destination = nil
-            return .none
-
-        // Archiving it, from its settings: as from its menu.
         case .destination(.presented(.settings(.delegate(.picked(let item))))):
             return spaceMenuPicked(item, &state)
 
@@ -533,47 +518,6 @@ package struct SidebarFeature {
         // Archiving it, from its settings' window: as from its menu.
         case .settingsWindows(.element(_, .delegate(.picked(let item)))):
             return spaceMenuPicked(item, &state)
-
-        case .view(.spaceSearchSubmitted(let search)):
-            guard let first = state.spaceSections(matching: search).first?.choices.first else { return .none }
-            return switchSpace(to: first.id, &state)
-
-        case .view(.settingsWindowOpened(let id)):
-            guard state.settingsWindows[id: id] == nil, let session = state.session,
-                let space = state.spaces.first(where: { $0.id == id })
-            else { return .none }
-            state.settingsWindows.append(
-                SpaceSettings.State(
-                    session: session, space: space, items: state.menu(of: space),
-                    people: state.people(in: space)))
-            return .none
-
-        case .view(.settingsWindowClosed(let id)):
-            state.settingsWindows.remove(id: id)
-            return .none
-
-        case .view(.addSpaceTapped):
-            guard let session = state.session else { return .none }
-            state.destination = .addSpace(AddSpace.State(session: session))
-            return .none
-
-        case .view(.spacesTapped):
-            state.destination = .choosingSpace(ChoosingSpace.State())
-            return .none
-
-        case .view(.spacePicked(let id)):
-            state.destination = nil
-            return switchSpace(to: id, &state)
-
-        case .view(.spacesSubmitted):
-            guard let first = state.spaceSections.first?.choices.first else { return .none }
-            state.destination = nil
-            return switchSpace(to: first.id, &state)
-
-        case .view(.renameConfirmed):
-            guard let renaming = state.destination?.renaming, let session = state.session else { return .none }
-            state.destination = nil
-            return rename(renaming, as: session)
 
         case .renamed(let id, let title):
             state.changing { $0.conversations[id: id]?.title = title }
@@ -609,6 +553,78 @@ package struct SidebarFeature {
         case .tasks, .destination, .settingsWindows, .delegate:
             return .none
         }
+    }
+
+    /// What the person did in the sidebar, and what it asks for.
+    private func viewed(_ action: Action.View, _ state: inout State) -> Effect<Action> {
+        switch action {
+        case .selected(let id):
+            return select(id, &state)
+
+        case .spaceSwitched(let id):
+            return switchSpace(to: id, &state)
+
+        case .newConversationTapped:
+            return startInShownSpace(&state)
+
+        case .conversationMenuPicked(let id, let item):
+            return conversationMenuPicked(id, item, &state)
+
+        case .spaceMenuPicked(let item):
+            return spaceMenuPicked(item, &state)
+
+        case .dialogClosed:
+            state.destination = nil
+            return .none
+
+        // Archiving it, from its settings: as from its menu.
+        case .spaceSearchSubmitted(let search):
+            guard let first = state.spaceSections(matching: search).first?.choices.first else { return .none }
+            return switchSpace(to: first.id, &state)
+
+        case .settingsWindowOpened(let id):
+            guard state.settingsWindows[id: id] == nil, let session = state.session,
+                let space = state.spaces.first(where: { $0.id == id })
+            else { return .none }
+            state.settingsWindows.append(
+                SpaceSettings.State(
+                    session: session, space: space, items: state.menu(of: space),
+                    people: state.people(in: space)))
+            return .none
+
+        case .settingsWindowClosed(let id):
+            state.settingsWindows.remove(id: id)
+            return .none
+
+        case .addSpaceTapped:
+            guard let session = state.session else { return .none }
+            state.destination = .addSpace(AddSpace.State(session: session))
+            return .none
+
+        case .spacesTapped:
+            state.destination = .choosingSpace(ChoosingSpace.State())
+            return .none
+
+        case .spacePicked(let id):
+            state.destination = nil
+            return switchSpace(to: id, &state)
+
+        case .spacesSubmitted:
+            guard let first = state.spaceSections.first?.choices.first else { return .none }
+            state.destination = nil
+            return switchSpace(to: first.id, &state)
+
+        case .renameConfirmed:
+            guard let renaming = state.destination?.renaming, let session = state.session else { return .none }
+            state.destination = nil
+            return rename(renaming, as: session)
+        }
+    }
+
+    /// A new conversation in the space shown, where one can be started.
+    private func startInShownSpace(_ state: inout State) -> Effect<Action> {
+        guard state.canStartConversation, let space = state.shownSpace else { return .none }
+        return start(in: space.id, as: state.session)
     }
 
     /// Their conversations as `conversations` lists them now, each still marked when it was; the

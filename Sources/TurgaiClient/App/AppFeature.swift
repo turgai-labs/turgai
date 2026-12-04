@@ -234,8 +234,6 @@ package struct AppFeature {
         /// Which side is on top where the spaces and the conversation don't fit side by side: the
         /// conversation, once one's open.
         package var compactColumn = NavigationSplitViewColumn.sidebar
-        /// What the open conversation zooms out of as it comes over the spaces: the agent, or its row.
-        package var conversationZoom = ConversationZoom.agent
         /// Whether the account is up, over everything, where it's shown as a sheet.
         package var accountShown = false
         /// Why this sign-in isn't kept for next time, until it's dismissed: none while it is.
@@ -388,6 +386,9 @@ package struct AppFeature {
             return .send(.chat(.open(id, in: space)))
         case .sidebar(.delegate(.close(let space))):
             return .send(.chat(.close(in: space)))
+        case .sidebar(.loaded), .sidebar(.spacesRead):
+            // The spaces heard: the server answers, so who they are is read, if it isn't yet.
+            return .send(.profile(.serverAnswers))
         case .sidebar(.delegate(.spaceChanged(let space))):
             // Another space: its conversation is what's open, not the last one's page.
             state.openPage = nil
@@ -602,13 +603,11 @@ package struct AppFeature {
         switch action {
         case .view(.conversationTapped(let id)):
             state.compactColumn = .detail
-            state.conversationZoom = .conversation(id)
             return .send(.sidebar(.view(.selected(id))))
         case .view(.compactColumnChanged(let column)):
             state.compactColumn = column
             return .none
         case .view(.agentTapped):
-            state.conversationZoom = .agent
             guard let latest = state.sidebar.entries.first else { return .send(.sidebar(.startConversation)) }
             state.compactColumn = .detail
             return .send(.sidebar(.view(.selected(latest.id))))
@@ -725,10 +724,4 @@ extension AppFeature {
             }
         }
     }
-}
-
-/// What a conversation coming over the spaces zooms out of: the agent at their foot, or its own row.
-package enum ConversationZoom: Hashable, Sendable {
-    case agent
-    case conversation(ConversationID)
 }

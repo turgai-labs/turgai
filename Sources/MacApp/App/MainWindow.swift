@@ -12,37 +12,62 @@ struct MainWindow: View {
     let session: Session
     @Bindable var store: StoreOf<AppFeature>
     @Environment(\.openWindow) private var openWindow
+    /// What opens zooming out of where it was asked for.
+    @Namespace private var zoom
 
     var body: some View {
-        NavigationSplitView {
-            SpacesPanel(
-                choices: store.sidebar.spaceChoices, heading: store.sidebar.heading,
-                actions: .init(
-                    switchTo: { sidebar.send(.view(.spaceSwitched($0))) },
-                    add: { sidebar.send(.view(.addSpaceTapped)) },
-                    all: { openWindow(id: WindowID.spaces) }, pick: { menuPicked($0) })
-            ) {
-                SpaceList(
-                    store: sidebar, pages: store.scope(\.pages, action: \.pages),
-                    opening: SpaceOpening(
-                        conversation: { send(.conversationTapped($0)) },
-                        page: { openWindow(id: WindowID.page, value: $0) },
-                        task: { openWindow(id: WindowID.task, value: $0) }))
+        // A step each, so each is type-checked on its own.
+        let spaces = SpacesPanel(
+            choices: store.sidebar.spaceChoices, heading: store.sidebar.heading,
+            actions: .init(
+                switchTo: { sidebar.send(.view(.spaceSwitched($0))) }, add: told(.addSpaceTapped),
+                all: { openWindow(id: WindowID.spaces) }, pick: { menuPicked($0) })
+        ) {
+            SpaceList(store: sidebar, opening: opening, zoom: zoom) {
+                PageTiles(store: store.scope(\.pages, action: \.pages), zoom: zoom, open: opening.page)
             }
-        } detail: {
-            ChatView(title: store.sidebar.openTitle, store: store.scope(\.chat, action: \.chat))
-                .safeAreaInset(edge: .top) {
-                    if let reason = store.sessionNotKept {
-                        SessionNotKeptNote(reason: reason) { send(.sessionNotKeptDismissed) }
-                    }
+        }
+        let conversation = ChatView(title: store.sidebar.openTitle, store: store.scope(\.chat, action: \.chat))
+            .safeAreaInset(edge: .top) {
+                if let reason = store.sessionNotKept {
+                    SessionNotKeptNote(reason: reason) { send(.sessionNotKeptDismissed) }
                 }
-                // The space's field, behind the conversation.
-                .background { WorkingField(hue: store.sidebar.shownSpaceHue) }
+            }
+        let split = NavigationSplitView {
+            spaces
+        } detail: {
+            conversation
         }
         .toolbar { WindowToolbar(initial: store.profile.initial, name: store.profile.me.loaded?.name) }
-        .modifier(SidebarDialogs(store: sidebar))
-        .modifier(
-            RequestDialog(store: store.scope(\.requests, action: \.requests)))
+        // The space's field, behind the whole window.
+        .background { WorkingField(hue: store.sidebar.shownSpaceHue) }
+        // What the agent did for a reply, beside the window's sides.
+        .inspector(isPresented: turnBeside) {
+            if let details = turnDetails { TurnDetailsView(store: details) }
+        }
+        // What waits for an answer.
+        split.confirmationDialog($store.scope(\.requests.dialog, action: \.requests.dialog))
+    }
+
+    /// A reply's turn, beside the sides.
+    private var turnBeside: Binding<Bool> { Binding($store.scope(\.chat.turnDetails, action: \.chat.turnDetails)) }
+
+    /// The reply's turn that's open.
+    private var turnDetails: StoreOf<TurnDetails>? {
+        store.scope(\.chat.turnDetails, action: \.chat.turnDetails.presented)
+    }
+
+    /// How what's in the space's column opens: a conversation beside it; a page or a task's info in
+    /// a window of its own.
+    private var opening: SpaceOpening {
+        SpaceOpening(
+            conversation: { send(.conversationTapped($0)) }, page: { openWindow(id: WindowID.page, value: $0) },
+            task: { openWindow(id: WindowID.task, value: $0) })
+    }
+
+    /// Tells the sidebar what the person did.
+    private func told(_ action: SidebarFeature.Action.View) -> () -> Void {
+        { sidebar.send(.view(action)) }
     }
 
     /// The space's menu: its settings in a window of their own; the rest as the sidebar does them.
@@ -76,7 +101,6 @@ private struct WindowToolbar: ToolbarContent {
 
 /// The View menu's items: the sidebar, every space, and the objects' window.
 struct PanelCommands: Commands {
-    let store: StoreOf<AppFeature>
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
@@ -123,9 +147,4 @@ private struct ObjectsButton: View {
         }
         .help("Objects")
     }
-}
-
-extension Animation {
-    /// How the panel's glass draws into its show button and grows out of it.
-    fileprivate static let panelMorph = Animation.spring(duration: 0.45, bounce: 0.18)
 }

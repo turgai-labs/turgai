@@ -38,8 +38,9 @@ package struct ChatView: View {
                 .defaultScrollAnchor(.bottom, for: .alignment)
                 // What's new keeps the end in view while it's in view; scrolled back, nothing moves.
                 .defaultScrollAnchor(atEnd ? .bottom : .top, for: .sizeChanges)
+                // At its end, or within the foot's height of it.
                 .onScrollGeometryChange(for: Bool.self) { geometry in
-                    geometry.showsItsEnd
+                    geometry.visibleRect.maxY >= geometry.contentSize.height
                 } action: { _, isAtEnd in
                     atEnd = isAtEnd
                 }
@@ -47,25 +48,17 @@ package struct ChatView: View {
                 .scrollDismissesKeyboard(.interactively)
             }
         }
-        // The messages run under the floating composer; with no conversation open, or one that can't
-        // be opened, there's nothing to say in.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            switch store.pane {
-            case .nothingOpen, .refused: EmptyView()
-            case .opening, .empty, .messages:
-                BottomBar(error: store.error?.message, writing: store.writing) {
-                    Composer(
-                        draft: $store.draft, selection: $store.draftSelection, focused: $composerFocused,
-                        presentation: store.composer,
-                        actions: .init(
-                            submit: { send(.submitted) }, newLine: { send(.newLineTyped) },
-                            moveMark: { send(.markMoved(by: $0)) }, pick: { send(.mentioned($0)) },
-                            send: { send(.sendTapped) }, stop: { send(.stopTapped) }))
-                }
-            }
+        // The field at the foot, the messages running under it; with no conversation open, or one
+        // that can't be opened, there's nothing to say in.
+        .safeAreaBar(edge: .bottom) {
+            ChatFoot(
+                presentation: .init(
+                    writing: store.writing, error: store.error?.message, suggestions: store.shownSuggestions,
+                    keysPickSuggestions: store.keysPickSuggestions, button: store.composerButton,
+                    canSend: store.canSend),
+                draft: $store.draft, selection: $store.draftSelection, focused: $composerFocused,
+                actions: composerActions)
         }
-        // What the agent did for a reply: beside the conversation, or over it where there's no room.
-        .modifier(TurnDetailsPresentation(store: store))
         .bind($store.composerFocused, to: $composerFocused)
         // Its name, and under it who's in it, or what's wrong with the connection while something is.
         .navigationTitle(title)
@@ -75,6 +68,14 @@ package struct ChatView: View {
                 Button("New Conversation", systemImage: "plus") { send(.newConversationTapped) }
             }
         }
+    }
+
+    /// What writing a message does.
+    private var composerActions: Composer.Actions {
+        Composer.Actions(
+            submit: { send(.submitted) }, newLine: { send(.newLineTyped) },
+            moveMark: { send(.markMoved(by: $0)) }, send: { send(.sendTapped) },
+            stop: { send(.stopTapped) }, mention: { send(.mentioned($0)) })
     }
 }
 
@@ -89,16 +90,56 @@ extension Whose {
     }
 }
 
-/// The message field and its send button; above them, while an `@` is typed, who it could be.
-private struct Composer: View {
+/// The conversation's foot, part of the conversation, which holds the store: the message field and
+/// its button, what went wrong last and, while an `@` is typed, who it could be, over them; or,
+/// where nothing new is said, why; nothing while no conversation can be written in.
+private struct ChatFoot: View {
     struct Presentation: Equatable {
+        /// What can be written: none while no conversation can be written in.
+        let writing: Writing?
+        /// What went wrong last.
+        let error: String?
         let suggestions: [ShownSuggestion]
-        /// The arrow keys and Tab go to the suggestions.
         let keysPickSuggestions: Bool
         let button: ChatFeature.ComposerButton
         let canSend: Bool
     }
 
+    let presentation: Presentation
+    @Binding var draft: String
+    @Binding var selection: TextSelection?
+    var focused: FocusState<Bool>.Binding
+    let actions: Composer.Actions
+
+    var body: some View {
+        switch presentation.writing {
+        case nil:
+            EmptyView()
+        case .closed(let why)?:
+            ScreenFoot {
+                if let error = presentation.error { FloatingProblem(error) }
+                FloatingNote(why)
+            }
+        case .composer?:
+            ScreenFoot {
+                if let error = presentation.error { FloatingProblem(error) }
+                if !presentation.suggestions.isEmpty {
+                    Suggestions(suggestions: presentation.suggestions, pick: actions.mention)
+                }
+                FieldRow {
+                    MessageField(
+                        draft: $draft, selection: $selection, focused: focused,
+                        keysPickSuggestions: presentation.keysPickSuggestions, actions: actions)
+                } action: {
+                    SendOrStop(button: presentation.button, canSend: presentation.canSend, actions: actions)
+                }
+            }
+        }
+    }
+}
+
+/// What writing a message does.
+private enum Composer {
     struct Actions {
         /// Return: picks the suggestion marked, or sends.
         let submit: () -> Void
@@ -106,36 +147,31 @@ private struct Composer: View {
         let newLine: () -> Void
         /// ↑ or ↓ among the suggestions.
         let moveMark: (Int) -> Void
-        let pick: (ParticipantSummary) -> Void
         let send: () -> Void
         let stop: () -> Void
+        /// Someone picked from `@`'s suggestions.
+        let mention: (ParticipantSummary) -> Void
     }
+}
 
+/// The message field: Return sends, Shift-Return starts a new line; while there are suggestions,
+/// the arrows and Tab pick among them.
+private struct MessageField: View {
     @Binding var draft: String
     @Binding var selection: TextSelection?
     var focused: FocusState<Bool>.Binding
-    let presentation: Presentation
-    let actions: Actions
+    let keysPickSuggestions: Bool
+    let actions: Composer.Actions
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if !presentation.suggestions.isEmpty {
-                Suggestions(suggestions: presentation.suggestions, pick: actions.pick)
-            }
-            FieldRow {
-                TextField("Message · @ to mention", text: $draft, selection: $selection, axis: .vertical)
-                    .focused(focused)
-                    .lineLimit(1...8)
-                    // Return sends; Shift-Return starts a new line.
-                    .onSubmit(actions.submit)
-                    .onKeyPress(.return, phases: .down) { returnKey($0) }
-                    // The keys are the suggestions' while there are some, the field's otherwise.
-                    .onKeyPress(.downArrow) { suggestionsKey { actions.moveMark(1) } }
-                    .onKeyPress(.upArrow) { suggestionsKey { actions.moveMark(-1) } }
-                    .onKeyPress(.tab) { suggestionsKey(actions.submit) }
-            } action: {
-                SendOrStop(button: presentation.button, canSend: presentation.canSend, actions: actions)
-            }
-        }
+        TextField("Message · @ to mention", text: $draft, selection: $selection, axis: .vertical)
+            .focused(focused)
+            .lineLimit(1...8)
+            .onSubmit(actions.submit)
+            .onKeyPress(.return, phases: .down) { returnKey($0) }
+            .onKeyPress(.downArrow) { suggestionsKey { actions.moveMark(1) } }
+            .onKeyPress(.upArrow) { suggestionsKey { actions.moveMark(-1) } }
+            .onKeyPress(.tab) { suggestionsKey(actions.submit) }
     }
 
     /// Return with Shift held: a new line; without it, the field submits.
@@ -146,7 +182,7 @@ private struct Composer: View {
     }
 
     private func suggestionsKey(_ action: () -> Void) -> KeyPress.Result {
-        guard presentation.keysPickSuggestions else { return .ignored }
+        guard keysPickSuggestions else { return .ignored }
         action()
         return .handled
     }
@@ -238,25 +274,6 @@ private struct MessageList: View {
     }
 }
 
-/// The composer, and what went wrong above it if something did; or, where nothing new is said,
-/// why.
-private struct BottomBar<Composer: View>: View {
-    /// What went wrong last, when something did.
-    let error: String?
-    let writing: Writing
-    @ViewBuilder let composer: Composer
-
-    var body: some View {
-        ScreenFoot {
-            if let error { FloatingProblem(error) }
-            switch writing {
-            case .composer: composer
-            case .closed(let why): FloatingNote(why)
-            }
-        }
-    }
-}
-
 /// A message, and for a reply of the agent's, ⓘ just after it that shows the turn that made it:
 /// one view, stamping in as it comes.
 private struct MessageRow: View {
@@ -275,7 +292,6 @@ private struct MessageRow: View {
                     // Filled while its turn is shown.
                     Image(systemName: shown.showsTurn ? "info.circle.fill" : "info.circle")
                         .glyph()
-                        .glyphTapArea()
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
@@ -305,11 +321,5 @@ extension ChatFeature.State {
     fileprivate var messageList: MessageList.Presentation {
         MessageList.Presentation(
             messages: listed, working: working)
-    }
-
-    fileprivate var composer: Composer.Presentation {
-        Composer.Presentation(
-            suggestions: shownSuggestions, keysPickSuggestions: keysPickSuggestions, button: composerButton,
-            canSend: canSend)
     }
 }

@@ -27,6 +27,33 @@ struct ProfileFeatureTests {
         }
     }
 
+    /// Who they are, unread as the server couldn't be reached at sign-in, is read once the server
+    /// answers again, without the profile being opened; known, it isn't read again.
+    @Test
+    func whoTheyAreIsReadOnceTheServerAnswers() async {
+        let reached = LockIsolated(false)
+        let session = Session(server: .onThisMac, token: "token", expiresAt: Date(timeIntervalSince1970: 2_000_000_000))
+        let store = TestStore(initialState: ProfileFeature.State()) {
+            ProfileFeature()
+        } withDependencies: {
+            $0.server.me = { _ in
+                guard reached.value else { throw Failure.disconnected }
+                return Me(id: "account-jamie", name: "Jamie")
+            }
+        }
+
+        await store.send(.signedIn(session)) {
+            $0.session = session
+            $0.me = .loading
+        }
+        await store.receive(\.meFailed)
+        reached.setValue(true)
+        await store.send(.serverAnswers)
+        await store.receive(\.meLoaded) { $0.me = .loaded(Me(id: "account-jamie", name: "Jamie")) }
+        #expect(store.state.initial == "J")
+        await store.send(.serverAnswers)
+    }
+
     /// Shown, the profile joins their memory and reads it, a line for each name under the names
     /// it's under; Forget Everything… asks again, and only a yes forgets it.
     @Test
@@ -47,10 +74,10 @@ struct ProfileFeatureTests {
         #expect(
             store.state.memoryShown
                 == .lines([
-                    .init(path: ["Food"], said: nil), .init(path: ["Food", "Pasta"], said: "carbonara · cacio e pepe"),
+                    .init(path: ["Food", "Pasta"], said: "carbonara · cacio e pepe"),
                     .init(path: ["City"], said: "Berlin"),
                 ]))
-        #expect(store.state.memoryShown.depths == [0, 1, 0])
+        #expect(store.state.memoryShown.labels == ["Food · Pasta", "City"])
         #expect(store.state.canForget)
 
         await store.send(.view(.forgetTapped)) { $0.alert = .forgetEverything }
@@ -158,8 +185,8 @@ struct ProfileFeatureTests {
 }
 
 extension ProfileFeature.MemoryShown {
-    /// How far under the person each line is.
-    fileprivate var depths: [Int] {
-        if case .lines(let lines) = self { lines.map(\.depth) } else { [] }
+    /// Each line's label.
+    fileprivate var labels: [String] {
+        if case .lines(let lines) = self { lines.map(\.label) } else { [] }
     }
 }

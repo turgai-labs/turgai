@@ -126,11 +126,6 @@ where Data.Element: Identifiable {
     }
 }
 
-extension ScrollGeometry {
-    /// Whether its end is in view, or nearly.
-    package var showsItsEnd: Bool { visibleRect.maxY >= contentSize.height - Spacing.section }
-}
-
 /// What's being done before anything's said: a spinner and its words, in the conversation as its
 /// messages are, so no glass, which is for what floats over it.
 package struct ActivityNote: View {
@@ -212,25 +207,6 @@ private struct FootStampStyle: ButtonStyle {
             )
             .scaleEffect(configuration.isPressed ? 0.92 : 1)
             .contentShape(.rect)
-    }
-}
-
-/// A screen's main action at its foot, where a field's button sits on a screen with a field: a
-/// circle a line's size, on glass tinted `tint`.
-package struct FootActionStyle: ButtonStyle {
-    @ScaledMetric(relativeTo: .body) private var line = Size.control
-    let tint: Color
-
-    package init(tint: Color) {
-        self.tint = tint
-    }
-
-    package func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .frame(width: line, height: line)
-            .glassEffect(.regular.tint(tint).interactive(), in: .circle)
-            .scaleEffect(configuration.isPressed ? 0.94 : 1)
-            .contentShape(.circle)
     }
 }
 
@@ -316,28 +292,17 @@ package struct FloatingMenuItem<Label: View>: View {
     }
 }
 
-/// A glyph's frame, beside words at their size.
+/// A glyph's frame, beside words at their size, pressed anywhere a finger's worth around it,
+/// taking no more room.
 private struct GlyphFrame: ViewModifier {
     @ScaledMetric(relativeTo: .body) private var side = Size.glyph
 
     func body(content: Content) -> some View {
-        content.frame(width: side, height: side)
-    }
-}
-
-/// A finger's worth to press around a glyph, taking no more room than the glyph.
-private struct GlyphTapArea: ViewModifier {
-    @ScaledMetric(relativeTo: .body) private var side = Size.glyph
-
-    func body(content: Content) -> some View {
-        content.tapArea(around: side)
+        content.frame(width: side, height: side).tapArea(around: side)
     }
 }
 
 extension View {
-    /// Set as a glyph beside words, at their size.
+    /// Set as a glyph beside words, at their size; pressed anywhere a finger's worth around it.
     package func glyph() -> some View { modifier(GlyphFrame()) }
-
-    /// Pressed anywhere a finger's worth around it, as a glyph, taking no more room.
-    package func glyphTapArea() -> some View { modifier(GlyphTapArea()) }
 }

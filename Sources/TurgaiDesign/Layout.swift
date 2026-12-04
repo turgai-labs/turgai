@@ -113,7 +113,7 @@ package enum TextColumn: Sendable {
 /// its end, all three columns in the same place on every row. Its height is its text's and its
 /// inset's, so a row of one line is as tall as every other.
 package struct Row<Mark: View, End: View>: View {
-    @Environment(\.rowInset) private var inset
+    private let inset = Spacing.row
     @ScaledMetric(relativeTo: .body) private var markSide = Size.mark
     let title: String
     let detail: String?
@@ -266,6 +266,27 @@ package struct ScreenColumn<Content: View>: View {
     }
 }
 
+/// A screen of one thing standing alone: centred while it fits, on the screen's margins with a
+/// page's air above and below it; scrolling once it doesn't, as with large text.
+package struct ScreenCentre<Content: View>: View {
+    let content: Content
+
+    package init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    package var body: some View {
+        ScrollView {
+            content
+                .onScreenMargins()
+                .padding(.vertical, Spacing.page)
+                .frame(maxWidth: .infinity)
+        }
+        .defaultScrollAnchor(.center, for: .alignment)
+        .scrollBounceBehavior(.basedOnSize)
+    }
+}
+
 /// What a page is about, under its title: a few lines, quieter than what follows, apart from it.
 package struct Lede: View {
     let text: String
@@ -299,9 +320,10 @@ package struct Fact: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Facts, each a row of a list: what it is, small and quiet, over what it says.
+/// Facts, each a row of a list: what it is, small and quiet, over what it says. One block, its rows
+/// touching, wherever it's put.
 package struct FactList: View {
-    @Environment(\.rowInset) private var inset
+    private let inset = Spacing.row
     let facts: [Fact]
 
     package init(_ facts: [Fact]) {
@@ -309,15 +331,48 @@ package struct FactList: View {
     }
 
     package var body: some View {
-        RowList(facts, column: .atEdge) { fact in
-            VStack(alignment: .leading, spacing: Spacing.tight) {
-                Text(fact.label).font(.meta).foregroundStyle(.secondary)
-                Text(fact.value).font(.text).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 0) {
+            RowList(facts, column: .atEdge) { fact in
+                VStack(alignment: .leading, spacing: Spacing.tight) {
+                    Text(fact.label).font(.meta).foregroundStyle(.secondary)
+                    Text(fact.value).font(.text).fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, inset)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .measuringVertical(top: inset, bottom: inset)
+                .accessibilityElement(children: .combine)
             }
-            .padding(.vertical, inset)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .measuringVertical(top: inset, bottom: inset)
-            .accessibilityElement(children: .combine)
+        }
+    }
+}
+
+/// A field: what it's for, small and quiet, over what's typed, in a well of its own a finger's worth
+/// tall at the least; under it, when there's one, a note on what it takes.
+package struct LabelledField<Field: View>: View {
+    @ScaledMetric(relativeTo: .body) private var control = Size.control
+    let label: String
+    let note: String?
+    let field: Field
+
+    package init(_ label: String, note: String? = nil, @ViewBuilder field: () -> Field) {
+        self.label = label
+        self.note = note
+        self.field = field()
+    }
+
+    package var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.tight) {
+            Text(label).font(.meta).foregroundStyle(.secondary)
+            field
+                .textFieldStyle(.plain)
+                .font(.text)
+                .padding(.horizontal, Spacing.medium)
+                .padding(.vertical, Spacing.small)
+                .frame(maxWidth: .infinity, minHeight: control, alignment: .leading)
+                .background(.fill.tertiary, in: .rect(cornerRadius: Corner.well, style: .continuous))
+            if let note {
+                Text(note).font(.support).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }

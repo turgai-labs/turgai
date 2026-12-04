@@ -43,14 +43,17 @@ package struct PageContentView: View {
 
 /// The shown space's pages, as widgets, row by row: a medium one the row's whole width, small ones
 /// two to a row; each opening by `open`, and, where the app has windows, in one of its own from its
-/// menu. Nothing while there are none.
+/// menu; each what its page zooms out of, in `zoom`, where it opens zooming. Nothing while there are
+/// none.
 package struct PageTiles: View {
     let store: StoreOf<PagesFeature>
     /// Opens a page, as the app opens it: over the spaces, or in a window of its own.
     let open: (PageAddress) -> Void
+    let zoom: Namespace.ID
 
-    package init(store: StoreOf<PagesFeature>, open: @escaping (PageAddress) -> Void) {
+    package init(store: StoreOf<PagesFeature>, zoom: Namespace.ID, open: @escaping (PageAddress) -> Void) {
         self.store = store
+        self.zoom = zoom
         self.open = open
     }
 
@@ -60,7 +63,7 @@ package struct PageTiles: View {
             SectionTitle("Pages")
             WidgetGrid {
                 ForEach(store.tiles) { tile in
-                    PageTile(tile: tile, address: store.state.address(of: tile.page), open: open)
+                    PageTile(tile: tile, address: store.state.address(of: tile.page), zoom: zoom, open: open)
                         .inGrid(tile.size)
                         .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 }
@@ -76,6 +79,7 @@ package struct PageTiles: View {
 private struct PageTile: View {
     let tile: Tile
     let address: PageAddress?
+    let zoom: Namespace.ID
     let open: (PageAddress) -> Void
 
     var body: some View {
@@ -85,32 +89,13 @@ private struct PageTile: View {
             Widget(tile.page.title, size: tile.size, tone: .surface) { TileContent(tile: tile) }
         }
         .buttonStyle(TilePress())
-        .modifier(PageZoomSource(address: address))
+        // What its page zooms out of: the tile, by its page.
+        .matchedTransitionSource(id: tile.id, in: zoom)
         // One that can't be reached now shows, dimmed, and doesn't open.
         .opacity(tile.page.available ? 1 : 0.45)
         .disabled(!tile.page.available)
         .accessibilityLabel(tile.page.title)
     }
-}
-
-/// Where a page's sheet zooms out of, where the app opens pages as sheets: its tile.
-private struct PageZoomSource: ViewModifier {
-    @Environment(\.pageZoom) private var namespace
-    let address: PageAddress?
-
-    func body(content: Content) -> some View {
-        if let namespace, let address {
-            content.matchedTransitionSource(id: address, in: namespace)
-        } else {
-            content
-        }
-    }
-}
-
-extension EnvironmentValues {
-    /// Where pages' sheets zoom out of their tiles, in an app that opens pages as sheets; none where
-    /// a page opens beside the spaces.
-    @Entry package var pageZoom: Namespace.ID?
 }
 
 /// A tile, pressed: it gives a little under the finger.

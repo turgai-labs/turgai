@@ -29,30 +29,5 @@ package struct ConversationLine: View {
         .foregroundStyle(entry.isOpen ? hue.ink : Color.primary)
         .background(RowStamp(color: entry.isOpen ? hue.color : .clear, lean: entry.lean))
         .accessibilityAddTraits(entry.isOpen ? .isSelected : [])
-        .modifier(ConversationZoomSource(source: .conversation(entry.id)))
     }
-}
-
-/// Where a conversation coming over the spaces zooms out of, `source`, while the screen zooms
-/// conversations.
-package struct ConversationZoomSource: ViewModifier {
-    @Environment(\.conversationZoom) private var namespace
-    let source: ConversationZoom
-
-    package init(source: ConversationZoom) {
-        self.source = source
-    }
-
-    package func body(content: Content) -> some View {
-        if let namespace {
-            content.matchedTransitionSource(id: source, in: namespace)
-        } else {
-            content
-        }
-    }
-}
-
-extension EnvironmentValues {
-    /// Where conversations zoom out of as they come over the spaces: none where they don't.
-    @Entry package var conversationZoom: Namespace.ID?
 }

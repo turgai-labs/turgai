@@ -67,8 +67,7 @@ private struct RailButton: View {
             Image(systemName: symbol)
                 .font(.panelGlyph)
                 .foregroundStyle(.secondary)
-                .markFrame()
-                .markTapArea()
+                .mark()
         }
         .buttonStyle(.plain)
         .help(help)
@@ -84,7 +83,7 @@ private struct SpaceTile: View {
     var body: some View {
         Button(action: pick) {
             SpaceMark(initial: choice.initial, hue: choice.hue, lean: choice.lean, fill: choice.fill)
-                .markTapArea()
+                .mark()
         }
         .buttonStyle(.plain)
         .accessibilityLabel(choice.space.name)
@@ -344,9 +343,9 @@ package struct SpacesPanel<List: View>: View {
 /// How what's in a space's column opens, as its app opens it: a conversation beside it; a page and a
 /// task's info over it, or each in a window of its own.
 package struct SpaceOpening {
-    let conversation: (ConversationID) -> Void
-    let page: (PageAddress) -> Void
-    let task: (TaskListing.ID) -> Void
+    package let conversation: (ConversationID) -> Void
+    package let page: (PageAddress) -> Void
+    package let task: (TaskListing.ID) -> Void
 
     package init(
         conversation: @escaping (ConversationID) -> Void, page: @escaping (PageAddress) -> Void,
@@ -360,34 +359,106 @@ package struct SpaceOpening {
 
 /// The shown space's column: its pages, conversations and tasks.
 @ViewAction(for: SidebarFeature.self)
-package struct SpaceList: View {
+package struct SpaceList<Pages: View>: View {
     @Bindable package var store: StoreOf<SidebarFeature>
-    let pages: StoreOf<PagesFeature>
     let opening: SpaceOpening
+    /// Where every space zooms out of, where the app zooms it: the space's heading.
+    let zoom: Namespace.ID
+    /// The space's pages.
+    let pages: Pages
 
-    package init(store: StoreOf<SidebarFeature>, pages: StoreOf<PagesFeature>, opening: SpaceOpening) {
+    package init(
+        store: StoreOf<SidebarFeature>, opening: SpaceOpening, zoom: Namespace.ID, @ViewBuilder pages: () -> Pages
+    ) {
         self.store = store
-        self.pages = pages
         self.opening = opening
+        self.zoom = zoom
+        self.pages = pages()
     }
 
     package var body: some View {
-        SpaceColumn(
-            presentation: store.column,
-            actions: .init(
-                menuPicked: { send(.spaceMenuPicked($0)) },
-                conversations: .init(
-                    open: opening.conversation, start: { send(.newConversationTapped) },
-                    menuPicked: { send(.conversationMenuPicked($0, $1)) })),
-            pages: { PageTiles(store: pages, open: opening.page) },
-            tasks: { TasksSection(store: store.scope(\.tasks, action: \.tasks), openInfo: opening.task) }
-        )
-        // A task's info, where its app pushes it: from the column, outside its lazy rows, so it's
-        // always there to push.
-        .navigationDestination(item: $store.scope(\.tasks.info, action: \.tasks.info)) { info in
-            TaskInfoView(task: info.row) { info.send(.view(.picked($0))) }
+        // The column, then the dialogs opened from it, a step each, so each is type-checked on its
+        // own.
+        let listed = SpaceColumn(presentation: store.column, actions: columnActions) {
+            pages
+        } tasks: {
+            TasksSection(store: tasks, openInfo: opening.task)
+        }
+        // A task's info, as a sheet of its own, where its app shows it here: from the column,
+        // outside its lazy rows, so it's always there to open.
+        .sheet(item: taskInfo) { (info: StoreOf<TaskInfo>) in
+            ClosingSheet(close: closeTaskInfo) { TaskInfoView(task: info.row) { info.send(.view(.picked($0))) } }
+        }
+        // Asking before a space is archived or a conversation deleted; renaming one; adding a space.
+        let asked =
+            listed
+            .alert(dialogs.asking)
+            .sheet(item: dialogs.renaming) { (renaming: StoreOf<SidebarFeature.Renaming>) in
+                RenameSheet(store: renaming, rename: told(.renameConfirmed), cancel: told(.dialogClosed))
+            }
+            .sheet(item: dialogs.addSpace) { (adding: StoreOf<SidebarFeature.AddSpace>) in
+                AddSpaceSheet(store: adding, cancel: told(.dialogClosed))
+            }
+        // A space's invites, bots, connections and settings.
+        let configured =
+            asked
+            .sheet(item: dialogs.inviting) { (inviting: StoreOf<SidebarFeature.Inviting>) in
+                ClosingSheet(close: told(.dialogClosed)) { InvitePage(store: inviting) }
+            }
+            .sheet(item: dialogs.bots) { (bots: StoreOf<SidebarFeature.SpaceBots>) in
+                ClosingSheet(close: told(.dialogClosed)) { SpaceBotsPage(store: bots) }
+            }
+            .sheet(item: dialogs.connections) { (connections: StoreOf<SidebarFeature.SpaceConnections>) in
+                ClosingSheet(close: told(.dialogClosed)) { SpaceConnectionsPage(store: connections) }
+            }
+            .sheet(item: dialogs.settings) { (settings: StoreOf<SidebarFeature.SpaceSettings>) in
+                SpaceSettingsView(store: settings) {
+                    ToolbarItem(placement: .cancellationAction) { Button(role: .close, action: told(.dialogClosed)) }
+                }
+            }
+        // Every space, zooming out of the space's heading.
+        configured.sheet(item: dialogs.choosingSpace) { (choosing: StoreOf<SidebarFeature.ChoosingSpace>) in
+            ClosingSheet(close: told(.dialogClosed)) {
+                SpacesChooser(
+                    store: choosing, sections: store.spaceSections, pick: picked, submit: told(.spacesSubmitted),
+                    add: told(.addSpaceTapped))
+            }
+            .presentationDetents([.medium, .large])
+            .zooming(from: SpacesChooser.zoomSource, in: zoom)
         }
     }
+
+    /// What the column's rows and menus do.
+    private var columnActions: SpaceColumnActions {
+        SpaceColumnActions(
+            menuPicked: { send(.spaceMenuPicked($0)) },
+            conversations: .init(
+                open: opening.conversation, start: { send(.newConversationTapped) },
+                menuPicked: { send(.conversationMenuPicked($0, $1)) }))
+    }
+
+    private var tasks: StoreOf<TasksFeature> { store.scope(\.tasks, action: \.tasks) }
+
+    /// The task whose info is open over the column.
+    private var taskInfo: Binding<StoreOf<TaskInfo>?> { $store.scope(\.tasks.info, action: \.tasks.info) }
+
+    private var closeTaskInfo: () -> Void {
+        let info = taskInfo
+        return { info.wrappedValue = nil }
+    }
+
+    /// What the sidebar has open over the window.
+    private var dialogs: Binding<StoreOf<SidebarFeature.Destination>?> {
+        $store.scope(\.$destination, action: \.destination)
+    }
+
+    /// Tells the sidebar what the person did.
+    private func told(_ action: SidebarFeature.Action.View) -> () -> Void {
+        { send(action) }
+    }
+
+    /// A space picked from every space.
+    private var picked: (SpaceID) -> Void { { send(.spacePicked($0)) } }
 }
 
 /// its conversations. Each opens beside it.

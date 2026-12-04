@@ -43,7 +43,7 @@ public struct TurgaiWindows: Scene {
         }
         .defaultLaunchBehavior(.presented)
         .defaultSize(width: 960, height: 720)
-        .commands { PanelCommands(store: app) }
+        .commands { PanelCommands() }
 
         Window("Objects", id: WindowID.objects) {
             ObjectsView(store: app.scope(\.objects, action: \.objects))
@@ -89,7 +89,9 @@ public struct TurgaiWindows: Scene {
 
         // The profile is the app's settings: ⌘, or the person's stamp opens it.
         Settings {
-            ProfileWindow(store: app.scope(\.profile, action: \.profile))
+            ProfileView(store: app.scope(\.profile, action: \.profile))
+                // Their memory followed while the window's open: its task ends as the window closes.
+                .task { await app.send(.profile(.shown)).finish() }
         }
     }
 }
@@ -181,16 +183,4 @@ extension NSImage {
         image.isTemplate = true
         return image
     }()
-}
-
-/// The profile, as the app's settings, which close as they sign out.
-private struct ProfileWindow: View {
-    let store: StoreOf<ProfileFeature>
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        ProfileView(store: store) { dismiss() }
-            // Their memory followed while the window's open: its task ends as the window closes.
-            .task { await store.send(.shown).finish() }
-    }
 }
