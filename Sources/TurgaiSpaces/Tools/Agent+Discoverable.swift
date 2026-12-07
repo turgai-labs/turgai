@@ -69,7 +69,7 @@ extension Agent: @retroactive DiscoverableActor {
                 throw AgentAskError.askedByItself(agentID.role)
             }
             do {
-                let answer: String = try await respond(request)
+                let answer: String = try await respond(to: request)
                 return try _DiscoverySupport.json(answer)
             } catch AgentRuntimeError.busy(let busy) {
                 throw AgentAskError.busy(agentID.role, busy)

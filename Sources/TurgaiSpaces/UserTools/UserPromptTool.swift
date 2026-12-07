@@ -62,7 +62,7 @@ public struct UserPromptTool: HailCore.Tool {
 
         let instruction = try tool.renderPrompt(input)
         let agent = try await ToolRun(name, calledBy: sourceAgentID.role).agent(on: actorSystem)
-        let response: String = try await agent.respond(instruction)
+        let response: String = try await agent.respond(to: instruction)
         return .text(response)
     }
 }

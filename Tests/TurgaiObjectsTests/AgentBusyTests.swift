@@ -21,7 +21,7 @@ struct AgentBusyTests {
         let system = SystemBox()
         let endpoint = AsksItselfOnce { () async throws -> String in
             guard let actorSystem = system.value else { return "no system" }
-            return try await actorSystem.agent(agentID).respond("again")
+            return try await actorSystem.agent(agentID).respond(to: "again")
         }
         let workspace = FileManager.default.temporaryDirectory.appendingPathComponent("turgai-probe-\(UUID())").path
         let agents = try HailRuntimeConfiguration(contextWindow: 16_384).makeAgentRuntimePlugin(
@@ -37,7 +37,7 @@ struct AgentBusyTests {
             system.set(node)
             let agent = try await node.agent(agentID)
             let reply = try await withThrowingTaskGroup(of: String.self) { group in
-                group.addTask { try await agent.respond("first") }
+                group.addTask { try await agent.respond(to: "first") }
                 group.addTask {
                     try await Task.sleep(for: .seconds(15))
                     return "the first ask never answered"
@@ -51,7 +51,7 @@ struct AgentBusyTests {
             #expect(try await agent.status == .idle)
 
             // Asked again by whoever it answered: it's ready.
-            let next: String = try await agent.respond("second")
+            let next: String = try await agent.respond(to: "second")
             #expect(next == "answer 2")
             #expect(endpoint.requests == 2)
         }
