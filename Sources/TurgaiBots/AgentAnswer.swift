@@ -151,10 +151,9 @@ public enum HailRunMapper {
                     name: result.name, output: result.output.textRepresentation,
                     failure: result.failureKind.map(failure), at: at)
             ] + (try needed(by: result))
-        case .modelOutputDiscarded:
-            // More was said while the model answered, and it's asked again: the reply so far is none.
-            [.reply("")]
-        case .received, .modelOutputGenerated, .responseRecorded:
+        // A reply set aside for more that was said needs nothing told: the next reply so far takes
+        // its place.
+        case .received, .modelOutputGenerated, .modelOutputDiscarded, .responseRecorded:
             []
         }
     }
