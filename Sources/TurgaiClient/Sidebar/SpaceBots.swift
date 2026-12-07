@@ -11,8 +11,6 @@ extension SidebarFeature {
 
         @ObservableState
         package struct State: Equatable {
-            /// Who configures them.
-            package let session: Session
             package let space: SpaceSummary
             /// Its bots, the main first: none until they're read.
             package var bots: [SpaceBot] = []
@@ -65,12 +63,12 @@ extension SidebarFeature {
 
                 case .view(.addTapped):
                     state.error = nil
-                    state.editing = BotForm.State(session: state.session)
+                    state.editing = BotForm.State()
                     return .send(.editing(.presented(.shown)))
 
                 case .view(.changeTapped(let bot)):
                     state.error = nil
-                    state.editing = BotForm.State(session: state.session, changing: bot, in: state.space.id)
+                    state.editing = BotForm.State(changing: bot, in: state.space.id)
                     return .send(.editing(.presented(.shown)))
 
                 case .editing(.dismiss):
@@ -85,24 +83,24 @@ extension SidebarFeature {
                     state.saving = true
                     state.error = nil
                     let bot = form.configuration
-                    return run(state, otherwise: "Couldn't save the bot.") { session, space in
+                    return run(state, otherwise: "Couldn't save the bot.") { space in
                         if let saved = form.saved {
-                            _ = try await server.changeBot(session, space, saved.bot, bot)
+                            _ = try await server.changeBot(space, saved.bot, bot)
                         } else {
-                            _ = try await server.addBot(session, space, bot)
+                            _ = try await server.addBot(space, bot)
                         }
                     }
 
                 case .view(.removeTapped(let bot)):
                     state.error = nil
-                    return run(state, otherwise: "Couldn't remove the bot.") { session, space in
-                        try await server.removeBot(session, space, bot.id)
+                    return run(state, otherwise: "Couldn't remove the bot.") { space in
+                        try await server.removeBot(space, bot.id)
                     }
 
                 case .view(.mainTapped(let bot)):
                     state.error = nil
-                    return run(state, otherwise: "Couldn't make it the main bot.") { session, space in
-                        try await server.chooseMainBot(session, space, bot.id)
+                    return run(state, otherwise: "Couldn't make it the main bot.") { space in
+                        try await server.chooseMainBot(space, bot.id)
                     }
 
                 case .failed(let why):
@@ -116,9 +114,9 @@ extension SidebarFeature {
 
         /// Its bots read again.
         private func read(_ state: State) -> Effect<Action> {
-            .run { [session = state.session, space = state.space.id] send in
+            .run { [space = state.space.id] send in
                 do {
-                    await send(.read(try await server.bots(session, space)))
+                    await send(.read(try await server.bots(space)))
                 } catch {
                     await send(.failed("Couldn't read the space's bots."))
                 }
@@ -128,11 +126,11 @@ extension SidebarFeature {
         /// `change` made, then its bots read again; why it failed when it did, the server's words
         /// when it says, `otherwise` when it doesn't.
         private func run(
-            _ state: State, otherwise: String, _ change: @escaping @Sendable (Session, SpaceID) async throws -> Void
+            _ state: State, otherwise: String, _ change: @escaping @Sendable (SpaceID) async throws -> Void
         ) -> Effect<Action> {
-            .run { [session = state.session, space = state.space.id] send in
+            .run { [space = state.space.id] send in
                 do {
-                    try await change(session, space)
+                    try await change(space)
                     await send(.saved)
                 } catch let refusal as ServerRefusal {
                     await send(.failed(refusal.error.message))

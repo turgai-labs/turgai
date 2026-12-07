@@ -41,6 +41,22 @@ extension ScreenPictures {
             }
         }
 
+        /// Where something would be shown: waiting for it, nothing there yet, and what can't be
+        /// shown and why.
+        @Test
+        func screenStates() async {
+            await Picture.assertElement(
+                LoadingScreen("Waiting for Turgai").frame(width: 375, height: 260), named: "loading")
+            await Picture.assertElement(
+                EmptyScreen("No objects yet", note: "Objects appear here as they join the cluster.")
+                    .frame(width: 375, height: 260),
+                named: "empty")
+            await Picture.assertElement(
+                ErrorScreen("This page can't be opened", why: "There's no such page in this space.")
+                    .frame(width: 375, height: 260),
+                named: "error")
+        }
+
         /// The primary pill.
         @Test
         func elements() async {

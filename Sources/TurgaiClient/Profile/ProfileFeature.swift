@@ -43,21 +43,19 @@ package struct ProfileFeature {
 
     @ObservableState
     package struct State: Equatable {
-        /// Who it's for: none until someone's signed in.
-        package var session: Session?
-        /// Who's signed in, as it's read.
-        package var me: Screen<Me> = .loading
+        /// Who's signed in: none while no one is.
+        @SharedReader(.currentUser) package var currentUser
         package var memory = Memory.reading
         /// Why the last change to what's remembered didn't work, when it didn't: it's as it was.
         package var problem: String?
         /// Asking whether to forget everything, while it asks.
         @Presents package var alert: AlertState<Action.Alert>?
 
-        /// What the account button and the profile show: the first letter of the name, once it's read.
-        package var initial: String { me.loaded.map { $0.name.prefix(1).uppercased() } ?? "" }
-        package var name: String { me.loaded?.name ?? "" }
         /// Someone's signed in: the profile is theirs.
-        package var isSignedIn: Bool { session != nil }
+        package var isSignedIn: Bool { currentUser != nil }
+        /// What the account button and the profile show: the first letter of the name.
+        package var initial: String { currentUser.map { $0.name.prefix(1).uppercased() } ?? "" }
+        package var name: String { currentUser?.name ?? "" }
 
         package var memoryShown: MemoryShown {
             switch memory {
@@ -95,14 +93,6 @@ package struct ProfileFeature {
     }
 
     package enum Action: ViewAction {
-        /// Someone's signed in as `session`: who they are is read.
-        case signedIn(Session)
-        case meLoaded(Me)
-        /// Who they are couldn't be read: the screen says why, or, when the connection dropped, it's
-        /// read again once the server answers again.
-        case meFailed(Failure)
-        /// The server answered something else: who they are is read, if it isn't yet.
-        case serverAnswers
         /// The profile is shown: it joins their memory and reads it, and reads it again as it
         /// changes, until it's closed.
         case shown
@@ -120,7 +110,14 @@ package struct ProfileFeature {
         package enum Alert: Equatable {
             case forgetConfirmed
         }
+        case delegate(Delegate)
         case view(View)
+
+        @CasePathable
+        package enum Delegate: Equatable {
+            /// They asked to sign out.
+            case signOut
+        }
 
         @CasePathable
         package enum View {
@@ -128,44 +125,21 @@ package struct ProfileFeature {
             case forgetTapped
             /// The remembering switch, turned on or off.
             case rememberingToggled(Bool)
-            /// Sign Out: the app signs them out.
+            /// Sign Out: they ask the app to sign them out.
             case signOutTapped
         }
     }
 
     private enum CancelID { case memory }
 
-    @Dependency(\.server) package var server
     @Dependency(\.chat) package var chat
 
     package var body: some ReducerOf<Self> {
         Reduce { state, action in
             switch action {
-            case .signedIn(let session):
-                state.session = session
-                state.me = .loading
-                return readMe(as: session)
-
-            case .meLoaded(let me):
-                state.me = .loaded(me)
-                return .none
-
-            case .meFailed(.screen(let failure)):
-                state.me = .failed(failure)
-                return .none
-
-            case .meFailed(.disconnected):
-                // Read again once the server answers again.
-                return .none
-
-            case .serverAnswers:
-                guard state.me.loaded == nil, let session = state.session else { return .none }
-                return readMe(as: session)
-
             case .shown:
                 state.memory = .reading
-                let readingMe = state.me.loaded == nil ? state.session.map(readMe(as:)) : nil
-                return .merge(readingMe ?? .none, followMemory())
+                return followMemory()
 
             case .hidden:
                 return .cancel(id: CancelID.memory)
@@ -229,21 +203,13 @@ package struct ProfileFeature {
                 return .none
 
             case .view(.signOutTapped):
+                return .send(.delegate(.signOut))
+
+            case .delegate:
                 return .none
             }
         }
         .ifLet(\.$alert, action: \.alert)
-    }
-
-    /// Who's signed in as `session`, read: what it says, or why it couldn't be read.
-    private func readMe(as session: Session) -> Effect<Action> {
-        .run { send in
-            do {
-                await send(.meLoaded(try await server.me(session)))
-            } catch {
-                await send(.meFailed(Failure(error)))
-            }
-        }
     }
 
     /// Why a change to what's remembered didn't happen, in words: it's as it was.

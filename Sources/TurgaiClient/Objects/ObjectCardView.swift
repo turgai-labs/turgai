@@ -28,9 +28,9 @@ private struct ObjectCardView: View {
     package var body: some View {
         switch content {
         case .loading:
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            LoadingScreen()
         case .failed(let failure):
-            ScreenFailureView(failure, what: "This object's card can't be shown")
+            ErrorScreen("This object's card can't be shown", why: failure.words)
         case .loaded(let blocks):
             // As a page reads: a heading apart from what's before it, close over what's under it.
             ReadingPage {

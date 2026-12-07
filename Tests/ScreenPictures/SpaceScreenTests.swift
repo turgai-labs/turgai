@@ -108,7 +108,7 @@ extension ScreenPictures {
                 SpaceSettingsView(
                     store: Store(
                         initialState: SidebarFeature.SpaceSettings.State(
-                            session: Sample.session, space: Sample.inkling,
+                            space: Sample.inkling,
                             items: [.rename, .invite, .bots, .connections, .archive], people: 3)
                     ) { SidebarFeature.SpaceSettings() }
                 ) {
@@ -125,7 +125,7 @@ extension ScreenPictures {
                     InvitePage(
                         store: Store(
                             initialState: SidebarFeature.Inviting.State(
-                                session: Sample.session, space: Sample.inkling,
+                                space: Sample.inkling,
                                 invite: .made(link: "https://turgai.example/join/7Hq2"))
                         ) { SidebarFeature.Inviting() })
                 }
@@ -140,7 +140,7 @@ extension ScreenPictures {
                     SpaceBotsPage(
                         store: Store(
                             initialState: SidebarFeature.SpaceBots.State(
-                                session: Sample.session, space: Sample.inkling, bots: Sample.bots)
+                                space: Sample.inkling, bots: Sample.bots)
                         ) { SidebarFeature.SpaceBots() })
                 }
             }
@@ -154,7 +154,7 @@ extension ScreenPictures {
                     SpaceConnectionsPage(
                         store: Store(
                             initialState: SidebarFeature.SpaceConnections.State(
-                                session: Sample.session, space: Sample.inkling)
+                                space: Sample.inkling)
                         ) {
                             SidebarFeature.SpaceConnections()
                         })
@@ -167,7 +167,7 @@ extension ScreenPictures {
         func addingASpace() async throws {
             try await sheet {
                 AddSpaceSheet(
-                    store: Store(initialState: SidebarFeature.AddSpace.State(session: Sample.session)) {
+                    store: Store(initialState: SidebarFeature.AddSpace.State()) {
                         SidebarFeature.AddSpace()
                     },
                     cancel: {})
@@ -207,17 +207,14 @@ enum Sample {
         state.sidebar = sidebar()
         state.chat = chat()
         state.pages = try pages()
-        state.profile.me = .loaded(Me(id: "account-jamie", name: "Jamie"))
+        @Shared(.currentUser) var currentUser
+        $currentUser.withLock { $0 = Me(id: "account-jamie", name: "Jamie") }
         change(&state)
         return Store(initialState: state) { AppFeature() }
     }
 
     /// The shown space's colour.
     static let hue = SpaceHue(name: inkling.name)
-
-    /// Who's signed in, as the sheets that ask the server are given it.
-    static let session = Session(
-        server: .onThisMac, token: "token", expiresAt: Date(timeIntervalSince1970: 1_764_000_000))
 
     /// What's remembered about them: where they live, and their running, as a name over two.
     static let memory = MemorySummary(

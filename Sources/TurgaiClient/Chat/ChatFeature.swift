@@ -89,8 +89,6 @@ package struct ChatFeature {
     @ObservableState
     package struct State: Equatable {
         package var connection = Connection.connecting
-        /// Who it's for, once it connects.
-        package var session: Session?
         /// The space it's in, as it was when it was opened, and as it's changed since.
         package var space: SpaceSummary?
         /// The conversation it shows: none until the window opens one.
@@ -99,8 +97,8 @@ package struct ChatFeature {
         @Presents package var turnDetails: TurnDetails.State?
         /// What's typed to say in it.
         package var draft = ""
-        /// Whether the message field has the keyboard: it does as a conversation opens, ready to say
-        /// something in it.
+        /// Whether the message field has the keyboard: it does as a conversation is brought up, ready
+        /// to say something in it, and keeps it from one conversation to the next.
         package var composerFocused = false
         /// Where the cursor is in the draft, or what's selected: none until the field says, or
         /// after the draft is changed here.
@@ -310,7 +308,8 @@ package struct ChatFeature {
 
     package enum Action: BindableAction, ViewAction {
         case binding(BindingAction<State>)
-        case connect(Session)
+        /// The app's one connection opened, as whoever's signed in.
+        case connect
         /// Show `id`, a conversation of `space`, instead of the conversation shown before.
         case open(ConversationID, in: SpaceSummary)
         /// Show no conversation, in `space`, which has none to show.
@@ -324,9 +323,11 @@ package struct ChatFeature {
         /// What the agent did for a reply, shown beside it.
         case turnDetails(PresentationAction<TurnDetails.Action>)
         case disconnect
-        /// The server doesn't take `session`: it isn't connected again, and signing in again is
-        /// the app's to ask.
-        case sessionRefused(Session)
+        /// The conversation is on top now, as they asked for it: its field has the keyboard, in the
+        /// same change, which is when SwiftUI moves focus along with it.
+        case broughtUp
+        /// The conversation is out of sight: its field has no keyboard.
+        case putAway
         case received(LiveEvent)
         case closed(why: String)
         case sendFailed(SendMessageRequest)
@@ -377,25 +378,83 @@ package struct ChatFeature {
     }
 
     /// What each action does to the chat, and the work it starts.
+    /// What the person did in the conversation's view.
+    private func viewed(_ action: Action.View, _ state: inout State) -> Effect<Action> {
+        switch action {
+        case .turnTapped(let id):
+            guard let space = state.space?.id, let conversation = state.open?.id else { return .none }
+            state.turnDetails = TurnDetails.State(space: space, conversation: conversation, reply: id)
+            return .send(.turnDetails(.presented(.load)))
+
+        case .newConversationTapped:
+            return .send(.delegate(.newConversation))
+
+        case .mentioned(let participant):
+            mention(participant, in: &state)
+            return .none
+
+        case .submitted:
+            guard let picked = state.picked else { return send(&state) }
+            mention(picked, in: &state)
+            return .none
+
+        case .newLineTyped:
+            let end = state.draft.endIndex
+            let range =
+                if case .selection(let range)? = state.draftSelection?.indices, range.upperBound <= end {
+                    range
+                } else {
+                    end..<end
+                }
+            let before = state.draft.distance(from: state.draft.startIndex, to: range.lowerBound)
+            state.draft.replaceSubrange(range, with: "\n")
+            state.draftSelection = TextSelection(
+                insertionPoint: state.draft.index(state.draft.startIndex, offsetBy: before + 1))
+            return .none
+
+        case .sendTapped:
+            return send(&state)
+
+        case .stopTapped:
+            guard state.composerButton == .stop, let id = state.open?.id, let space = state.space?.id else {
+                return .none
+            }
+            return .run { send in
+                do {
+                    try await chat.perform(.stopConversation(id, of: space))
+                } catch {
+                    await send(.stopFailed(Failure(error)))
+                }
+            }
+
+        case .markMoved(let step):
+            let suggestions = state.suggestions
+            guard let picked = state.picked, let at = suggestions.firstIndex(of: picked) else { return .none }
+            state.marked = suggestions[(at + step + suggestions.count) % suggestions.count]
+            return .none
+        }
+    }
+
     private func update(_ state: inout State, _ action: Action) -> Effect<Action> {
         switch action {
         case .binding:
             return .none
 
-        case .connect(let session):
+        case .connect:
             state.connection = .connecting
-            state.session = session
             return .run { send in
                 let why: String
                 do {
                     // A connection made again shows what was shown before: the connection remembers it.
-                    let events = await chat.connect(session)
+                    let events = await chat.connect()
                     for try await event in events {
                         await send(.received(event))
                     }
                     why = "The server closed the connection."
                 } catch is SessionRefused {
-                    await send(.sessionRefused(session))
+                    // Not connected again: who's signed in let it go, and the app asks them to again.
+                    return
+                } catch is NotSignedIn {
                     return
                 } catch {
                     why = error.localizedDescription
@@ -403,7 +462,7 @@ package struct ChatFeature {
                 await send(.closed(why: why))
                 // Reconnect after a pause, unless cancelled by `.disconnect`.
                 try await clock.sleep(for: .seconds(2))
-                await send(.connect(session))
+                await send(.connect)
             }
             .cancellable(id: CancelID.socket, cancelInFlight: true)
 
@@ -414,7 +473,12 @@ package struct ChatFeature {
                 .run { _ in await chat.disconnect() }
             )
 
-        case .sessionRefused:
+        case .broughtUp:
+            state.composerFocused = true
+            return .none
+
+        case .putAway:
+            state.composerFocused = false
             return .none
 
         case .closed(let why):
@@ -425,8 +489,8 @@ package struct ChatFeature {
         case .open(let id, let space):
             guard id != state.open?.id else { return .none }
             state = State(
-                connection: state.connection, session: state.session, space: space, open: OpenConversation(id: id))
-            state.composerFocused = true
+                connection: state.connection, space: space, open: OpenConversation(id: id),
+                composerFocused: state.composerFocused)
             return .merge(
                 .run { _ in
                     // Sent as the connection opens, while it's opening; with none yet, the connection
@@ -437,12 +501,12 @@ package struct ChatFeature {
                         log.info("Opened once there's a connection: \(error, privacy: .public)")
                     }
                 },
-                loadParticipants(of: id, in: space.id, as: state.session),
-                loadSpacePeople(of: space, for: id, as: state.session)
+                loadParticipants(of: id, in: space.id),
+                loadSpacePeople(of: space, for: id)
             )
 
         case .close(let space):
-            state = State(connection: state.connection, session: state.session, space: space)
+            state = State(connection: state.connection, space: space)
             return .none
 
         case .spaceChanged(let space):
@@ -460,55 +524,20 @@ package struct ChatFeature {
             state.open?.spacePeople = people
             return .none
 
-        case .view(.turnTapped(let id)):
-            guard let session = state.session, let space = state.space?.id, let conversation = state.open?.id
-            else { return .none }
-            state.turnDetails = TurnDetails.State(
-                session: session, space: space, conversation: conversation, reply: id)
-            return .send(.turnDetails(.presented(.load)))
+        case .view(let action):
+            return viewed(action, &state)
 
         case .turnDetails, .delegate:
-            return .none
-
-        case .view(.newConversationTapped):
-            return .send(.delegate(.newConversation))
-
-        case .view(.mentioned(let participant)):
-            mention(participant, in: &state)
-            return .none
-
-        case .view(.submitted):
-            guard let picked = state.picked else { return send(&state) }
-            mention(picked, in: &state)
-            return .none
-
-        case .view(.newLineTyped):
-            let end = state.draft.endIndex
-            let range =
-                if case .selection(let range)? = state.draftSelection?.indices, range.upperBound <= end {
-                    range
-                } else {
-                    end..<end
-                }
-            let before = state.draft.distance(from: state.draft.startIndex, to: range.lowerBound)
-            state.draft.replaceSubrange(range, with: "\n")
-            state.draftSelection = TextSelection(
-                insertionPoint: state.draft.index(state.draft.startIndex, offsetBy: before + 1))
-            return .none
-
-        case .view(.markMoved(let step)):
-            let suggestions = state.suggestions
-            guard let picked = state.picked, let at = suggestions.firstIndex(of: picked) else { return .none }
-            state.marked = suggestions[(at + step + suggestions.count) % suggestions.count]
             return .none
 
         case .received(let event):
             switch event.payload {
             case .conversationJoined, .conversationSaid, .conversationTitled, .conversationLeft,
                 .conversationDeleted, .spaces, .conversations, .spaceJoined, .spaceListed, .spaceLeft, .memory,
-                .objects, .pages,
+                .preferences, .objects, .pages,
                 .page, .pageFailed, .pageRemoved, .tasks, .taskKept, .taskEnded, .requests:
-                // What the sidebar, the profile, the objects and the pages hear for themselves.
+                // What the sidebar, the profile, the objects, the pages and the preferences hear for
+                // themselves.
                 return .none
             case .reply:
                 // The client hands replies to what pushed them: none comes here.
@@ -522,22 +551,7 @@ package struct ChatFeature {
                 let broughtIn = Self.bringsIn(event.payload, in: state)
                 apply(event.payload, to: &state)
                 guard broughtIn, let id = state.open?.id, let space = state.space?.id else { return .none }
-                return loadParticipants(of: id, in: space, as: state.session)
-            }
-
-        case .view(.sendTapped):
-            return send(&state)
-
-        case .view(.stopTapped):
-            guard state.composerButton == .stop, let id = state.open?.id, let space = state.space?.id else {
-                return .none
-            }
-            return .run { send in
-                do {
-                    try await chat.perform(.stopConversation(id, of: space))
-                } catch {
-                    await send(.stopFailed(Failure(error)))
-                }
+                return loadParticipants(of: id, in: space)
             }
 
         case .stopFailed(let failure):
@@ -607,28 +621,24 @@ package struct ChatFeature {
         return request.to.contains { $0.kind == .person && !inIt.contains($0.id) }
     }
 
-    /// The people in `space`, read for `session`'s person.
-    private func loadSpacePeople(of space: SpaceSummary, for conversation: ConversationID, as session: Session?)
-        -> Effect<Action>
-    {
-        guard let session else { return .none }
-        return .run { send in
+    /// The people in `space`, as whoever's signed in sees them.
+    private func loadSpacePeople(of space: SpaceSummary, for conversation: ConversationID) -> Effect<Action> {
+        .run { send in
             // Unread, `@` suggests no one from the space until the conversation is opened again.
             do {
-                await send(.spacePeopleLoaded(conversation, try await server.people(session, space.id)))
+                await send(.spacePeopleLoaded(conversation, try await server.people(space.id)))
             } catch {
                 log.info("The space's people not read: \(error, privacy: .public)")
             }
         }
     }
 
-    /// Who's in the conversation `id` of `space`, read for `session`'s person.
-    private func loadParticipants(of id: ConversationID, in space: SpaceID, as session: Session?) -> Effect<Action> {
-        guard let session else { return .none }
-        return .run { send in
+    /// Who's in the conversation `id` of `space`, as whoever's signed in sees them.
+    private func loadParticipants(of id: ConversationID, in space: SpaceID) -> Effect<Action> {
+        .run { send in
             // Unread, it names no one until it's opened again.
             do {
-                await send(.participantsLoaded(id, try await server.participants(session, space, id)))
+                await send(.participantsLoaded(id, try await server.participants(space, id)))
             } catch {
                 log.info("Who's in it not read: \(error, privacy: .public)")
             }
@@ -671,7 +681,8 @@ package struct ChatFeature {
                 open.error = error
             }
         case .conversationJoined, .conversationSaid, .conversationTitled, .conversationLeft, .conversationDeleted,
-            .spaces, .conversations, .spaceJoined, .spaceListed, .spaceLeft, .memory, .objects, .pages, .page,
+            .spaces, .conversations, .spaceJoined, .spaceListed, .spaceLeft, .memory, .preferences, .objects, .pages,
+            .page,
             .pageFailed, .pageRemoved, .tasks, .taskKept,
             .taskEnded, .requests,
             .reply:
@@ -852,7 +863,8 @@ extension LiveEvent {
             id
         case .notice(let id, _, _):
             id
-        case .reply, .spaces, .conversations, .spaceJoined, .spaceListed, .spaceLeft, .memory, .objects, .pages, .page,
+        case .reply, .spaces, .conversations, .spaceJoined, .spaceListed, .spaceLeft, .memory, .preferences, .objects,
+            .pages, .page,
             .pageFailed, .pageRemoved, .tasks,
             .taskKept,
             .taskEnded, .requests:

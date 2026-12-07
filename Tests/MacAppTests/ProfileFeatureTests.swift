@@ -27,31 +27,18 @@ struct ProfileFeatureTests {
         }
     }
 
-    /// Who they are, unread as the server couldn't be reached at sign-in, is read once the server
-    /// answers again, without the profile being opened; known, it isn't read again.
+    /// Who they are is whoever's signed in, as it's kept: its initial on the account button.
     @Test
-    func whoTheyAreIsReadOnceTheServerAnswers() async {
-        let reached = LockIsolated(false)
-        let session = Session(server: .onThisMac, token: "token", expiresAt: Date(timeIntervalSince1970: 2_000_000_000))
-        let store = TestStore(initialState: ProfileFeature.State()) {
-            ProfileFeature()
-        } withDependencies: {
-            $0.server.me = { _ in
-                guard reached.value else { throw Failure.disconnected }
-                return Me(id: "account-jamie", name: "Jamie")
-            }
-        }
-
-        await store.send(.signedIn(session)) {
-            $0.session = session
-            $0.me = .loading
-        }
-        await store.receive(\.meFailed)
-        reached.setValue(true)
-        await store.send(.serverAnswers)
-        await store.receive(\.meLoaded) { $0.me = .loaded(Me(id: "account-jamie", name: "Jamie")) }
-        #expect(store.state.initial == "J")
-        await store.send(.serverAnswers)
+    func theProfileIsWhoeverIsSignedIn() {
+        @Shared(.currentUser) var currentUser
+        var state = ProfileFeature.State()
+        #expect(!state.isSignedIn)
+        #expect(state.initial == "")
+        $currentUser.withLock { $0 = Me(id: "account-jamie", name: "Jamie") }
+        state = ProfileFeature.State()
+        #expect(state.isSignedIn)
+        #expect(state.initial == "J")
+        #expect(state.name == "Jamie")
     }
 
     /// Shown, the profile joins their memory and reads it, a line for each name under the names

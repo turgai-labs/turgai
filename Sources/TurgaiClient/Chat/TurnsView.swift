@@ -32,9 +32,9 @@ private struct TurnDetailsContent: View {
         case .read(let turn):
             TurnStepsView(turn: turn)
         case .failed(let why):
-            ContentUnavailableView(why, systemImage: "exclamationmark.triangle")
+            ErrorScreen("What the agent did can't be shown", why: why)
         case .reading:
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            LoadingScreen()
         }
     }
 }

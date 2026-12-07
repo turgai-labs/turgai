@@ -45,6 +45,9 @@ enum Recorded {
             )
         }
         named["pill"] = ("DesignSystemPictures", "elements.pill-\(mainDevice)")
+        named["loading"] = ("DesignSystemPictures", "screenStates.loading-\(mainDevice)")
+        named["empty"] = ("DesignSystemPictures", "screenStates.empty-\(mainDevice)")
+        named["error"] = ("DesignSystemPictures", "screenStates.error-\(mainDevice)")
         for screen in ["theSpaces", "aTask"] {
             named[screen] = ("SpaceScreenTests", "\(screen).narrow")
             named["\(screen)-measured"] = ("SpaceScreenTests", "\(screen).narrow-measured")
@@ -519,6 +522,15 @@ struct ElementsSection: HTML {
             img(.src(pictures["stamps"] ?? ""), .alt("Stamps"))
             h3 { "The primary pill" }
             img(.src(pictures["pill"] ?? ""), .alt("The primary pill"))
+            h3 { "Nothing to show" }
+            p(.class("sec-lede")) {
+                "Where something would be shown: waiting for it, nothing there yet, or what can't be shown and why, in the server's words."
+            }
+            div(.class("fields")) {
+                img(.src(pictures["loading"] ?? ""), .alt("Waiting for it"))
+                img(.src(pictures["empty"] ?? ""), .alt("Nothing there yet"))
+                img(.src(pictures["error"] ?? ""), .alt("What can't be shown, and why"))
+            }
         }
     }
 }

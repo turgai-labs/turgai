@@ -29,6 +29,7 @@ public enum LiveEventKind: String, Codable, Sendable {
     case spaceLeft = "space.left"
     case reply
     case memory
+    case preferences
     case objects
     case pages
     case page
@@ -120,6 +121,9 @@ public struct LiveEvent: Codable, Equatable, Sendable {
         /// What's remembered about the person, and whether they're remembered, as it is now: to a
         /// connection that joined ``LiveTopic/memory``, in its join's answer and each time it changes.
         case memory(MemorySummary)
+        /// How the person arranges what they see, as it is now: to a connection that joined
+        /// ``LiveTopic/preferences``, in its join's answer and each time it changes.
+        case preferences(Preferences)
         /// The objects of the space with this id the person may read, as they are now: to a
         /// connection that joined ``LiveTopic/objects(space:)``, as it joins and each time they change.
         case objects(space: SpaceID, objects: [ObjectListing])
@@ -169,6 +173,7 @@ public struct LiveEvent: Codable, Equatable, Sendable {
             case .spaceLeft: .spaceLeft
             case .reply: .reply
             case .memory: .memory
+            case .preferences: .preferences
             case .objects: .objects
             case .pages: .pages
             case .page: .page
@@ -194,7 +199,7 @@ public struct LiveEvent: Codable, Equatable, Sendable {
         case type, conversationID, botID, turnID, you
         case status, phase, activity, message, messages, error, reply
         case conversation
-        case ref, memory, tasks, task, id, space, listing
+        case ref, memory, preferences, tasks, task, id, space, listing
         case objects, pages, shown, reason, state, conversations, spaces, requests
     }
 
@@ -297,6 +302,8 @@ public struct LiveEvent: Codable, Equatable, Sendable {
             payload = .reply(ref: try values.decode(PushRef.self, forKey: .ref), reply: reply)
         case .memory:
             payload = .memory(try values.decode(MemorySummary.self, forKey: .memory))
+        case .preferences:
+            payload = .preferences(try values.decode(Preferences.self, forKey: .preferences))
         case .requests:
             payload = .requests(
                 space: try values.decode(SpaceID.self, forKey: .space),
@@ -412,6 +419,8 @@ public struct LiveEvent: Codable, Equatable, Sendable {
             }
         case .memory(let memory):
             try values.encode(memory, forKey: .memory)
+        case .preferences(let preferences):
+            try values.encode(preferences, forKey: .preferences)
         case .objects(let space, let objects):
             try values.encode(space, forKey: .space)
             try values.encode(objects, forKey: .objects)

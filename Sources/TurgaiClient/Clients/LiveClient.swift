@@ -11,9 +11,10 @@ private let log = Logger(subsystem: "Turgai", category: "live")
 /// conversation at a time, and whatever the app's windows ask and join.
 @DependencyClient
 package struct LiveClient: Sendable {
-    /// Opens the signed-in account's one connection, showing no conversation until one is opened
-    /// on it. The stream ends when the socket closes; replies never come in it.
-    package var connect: @Sendable (Session) async -> AsyncThrowingStream<LiveEvent, any Error> = { _ in .finished() }
+    /// Opens the signed-in account's one connection, as whoever ``AuthClient`` says is signed in,
+    /// showing no conversation until one is opened on it. The stream ends when the socket closes,
+    /// refused with no one signed in; replies never come in it.
+    package var connect: @Sendable () async -> AsyncThrowingStream<LiveEvent, any Error> = { .finished() }
     /// What the connection hears, but replies, from whichever connection is open, until the one
     /// listening stops: a connection made again doesn't end it.
     package var events: @Sendable () async -> AsyncStream<LiveEvent> = { .finished }
@@ -140,15 +141,24 @@ extension LiveClient {
 
 extension LiveClient: DependencyKey {
     package static let liveValue: LiveClient = {
-        let socket = LiveSocket()
+        @Dependency(\.auth) var auth
+        let socket = LiveSocket(auth: auth)
         return LiveClient(
-            connect: { await socket.connect($0) },
+            connect: { await socket.connect() },
             events: { await socket.events() },
             send: { try await socket.send($0) },
             ask: { try await socket.ask($0) },
             disconnect: { await socket.disconnect() }
         )
     }()
+
+    /// No connection: a test that uses it says how it answers.
+    package static let testValue = LiveClient(
+        connect: { .finished() }, events: { .finished },
+        send: unimplemented("LiveClient.send"),
+        ask: unimplemented("LiveClient.ask"),
+        disconnect: unimplemented("LiveClient.disconnect")
+    )
 }
 
 extension DependencyValues {
@@ -179,11 +189,20 @@ private actor LiveSocket {
     /// The conversation the connection shows, shown again on each new connection, as the topics are
     /// joined again; none until one's opened.
     private var shown: LiveCommand?
+    /// Who's signed in, which the connection is opened as.
+    private let auth: AuthClient
     /// How long a push waits for its reply.
     private static let replyTimeout: Duration = .seconds(10)
 
-    package func connect(_ account: Session) async -> AsyncThrowingStream<LiveEvent, any Error> {
+    init(auth: AuthClient) {
+        self.auth = auth
+    }
+
+    package func connect() async -> AsyncThrowingStream<LiveEvent, any Error> {
         task?.cancel(with: .goingAway, reason: nil)
+        guard let account = await auth.session() else {
+            return AsyncThrowingStream { $0.finish(throwing: NotSignedIn()) }
+        }
         // To the session's own server, as a socket, its opening and closing told by its delegate, as
         // TCA's socket is.
         var request = account.request("api/v1/live")
@@ -251,6 +270,7 @@ private actor LiveSocket {
                 }
                 if task.closeCode == .policyViolation {
                     log.error("Connection ended: the session isn't taken")
+                    await self.auth.refused()
                     continuation.finish(throwing: SessionRefused())
                 } else if let why {
                     log.error("Connection ended: \(why, privacy: .public)")
@@ -402,8 +422,9 @@ private actor LiveSocket {
         case .leave(let topic):
             joined[topic, default: 0] -= 1
             if joined[topic] ?? 0 <= 0 { joined[topic] = nil }
-        case .memory, .forgetMemory, .setRemembering, .archiveSpace, .unarchiveSpace, .leaveConversation,
-            .deleteConversation, .stopConversation, .changeSchedule, .cancelReminder, .actOnPage, .answerRequest:
+        case .memory, .forgetMemory, .setRemembering, .setPreferences, .archiveSpace, .unarchiveSpace,
+            .leaveConversation, .deleteConversation, .stopConversation, .changeSchedule, .cancelReminder, .actOnPage,
+            .answerRequest:
             break
         }
         let ref = PushRef()

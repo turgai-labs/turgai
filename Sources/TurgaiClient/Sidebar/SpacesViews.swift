@@ -474,7 +474,7 @@ private struct SpaceColumn<Pages: View, Tasks: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let failure = presentation.failure {
-                ScreenFailureView(failure, what: "Your conversations can't be read")
+                ErrorScreen("Your conversations can't be read", why: failure.words)
             } else {
                 ConversationList(
                     presentation: presentation.conversations, actions: actions.conversations,

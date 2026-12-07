@@ -155,7 +155,7 @@ package struct SpacesChooser: View {
             }
         }
         .overlay {
-            if sections.isEmpty { ContentUnavailableView.search(text: store.search) }
+            if sections.isEmpty { EmptyScreen("No spaces called “\(store.search)”") }
         }
         .searchable(text: $store.search, prompt: "Find a space")
         .onSubmit(of: .search, submit)

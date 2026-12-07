@@ -81,6 +81,7 @@ connections and its objects. So most of the API is under `/api/v1/spaces/<space>
 
 - ``Me``
 - ``MemorySummary``
+- ``Preferences``
 - ``SetRememberingRequest``
 - ``LinkedPerson``
 - ``LinkCodeOffer``

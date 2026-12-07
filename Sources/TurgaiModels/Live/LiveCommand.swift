@@ -23,7 +23,7 @@ public enum LiveCommand: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case type, id, text, to, answer, conversationID
-        case ref, ask, topic, remembering, space, chat, name, change, path, version, event
+        case ref, ask, topic, remembering, preferences, space, chat, name, change, path, version, event
     }
 
     public init(from decoder: Decoder) throws {
@@ -54,6 +54,7 @@ public enum LiveCommand: Codable, Equatable, Sendable {
         case .forgetMemory: .forgetMemory
         case .setRemembering:
             .setRemembering(try values.decode(MemorySummary.Remembering.self, forKey: .remembering))
+        case .setPreferences: .setPreferences(try values.decode(Preferences.self, forKey: .preferences))
         case .archiveSpace: .archiveSpace(try values.decode(SpaceID.self, forKey: .space))
         case .unarchiveSpace: .unarchiveSpace(try values.decode(SpaceID.self, forKey: .space))
         case .leaveConversation:
@@ -100,6 +101,7 @@ public enum LiveCommand: Codable, Equatable, Sendable {
         case .spaces: .spaces
         case .conversations: .conversations
         case .memory: .memory
+        case .preferences: .preferences
         case .tasks: .tasks(space: try values.decode(SpaceID.self, forKey: .space))
         case .objects: .objects(space: try values.decode(SpaceID.self, forKey: .space))
         case .pages: .pages(space: try values.decode(SpaceID.self, forKey: .space))
@@ -136,9 +138,10 @@ public enum LiveCommand: Codable, Equatable, Sendable {
                 case .page(let space, let page):
                     try values.encode(space, forKey: .space)
                     try values.encode(page.rawValue, forKey: .name)
-                case .spaces, .conversations, .memory: break
+                case .spaces, .conversations, .memory, .preferences: break
                 }
             case .setRemembering(let remembering): try values.encode(remembering, forKey: .remembering)
+            case .setPreferences(let preferences): try values.encode(preferences, forKey: .preferences)
             case .archiveSpace(let space), .unarchiveSpace(let space):
                 try values.encode(space, forKey: .space)
             case .leaveConversation(let conversation, let space), .deleteConversation(let conversation, let space),

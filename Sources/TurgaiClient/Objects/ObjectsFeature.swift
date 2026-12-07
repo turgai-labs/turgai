@@ -30,24 +30,27 @@ package struct ObjectsClient: Sendable {
 extension ObjectsClient: DependencyKey {
     package static let testValue = ObjectsClient()
 
-    package static let liveValue = ObjectsClient(
-        share: { space, made, sharing in
-            guard let session = try SessionStore.liveValue.load() else { throw NotSignedIn() }
-            var request = session.request("api/v1/spaces/\(space.rawValue)/objects/\(made.rawValue)/share")
-            request.httpMethod = "POST"
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONEncoder().encode(ObjectSharingRequest(everyone: sharing))
-            let (data, response) = try await URLSession.shared.data(for: request)
-            try answered(data, response, with: 204)
-        },
-        card: { space, handle in
-            guard let session = try SessionStore.liveValue.load() else { throw NotSignedIn() }
-            var request = session.request("api/v1/spaces/\(space.rawValue)/objects")
-            request.url = request.url?.appending(component: handle).appending(path: "card")
-            let (data, response) = try await URLSession.shared.data(for: request)
-            try answered(data, response, with: 200)
-            return try JSONDecoder().decode(ObjectCard.self, from: data)
-        })
+    package static let liveValue: ObjectsClient = {
+        @Dependency(\.auth) var auth
+        return ObjectsClient(
+            share: { space, made, sharing in
+                guard let session = await auth.session() else { throw NotSignedIn() }
+                var request = session.request("api/v1/spaces/\(space.rawValue)/objects/\(made.rawValue)/share")
+                request.httpMethod = "POST"
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = try JSONEncoder().encode(ObjectSharingRequest(everyone: sharing))
+                let (data, response) = try await URLSession.shared.data(for: request)
+                try answered(data, response, with: 204)
+            },
+            card: { space, handle in
+                guard let session = await auth.session() else { throw NotSignedIn() }
+                var request = session.request("api/v1/spaces/\(space.rawValue)/objects")
+                request.url = request.url?.appending(component: handle).appending(path: "card")
+                let (data, response) = try await URLSession.shared.data(for: request)
+                try answered(data, response, with: 200)
+                return try JSONDecoder().decode(ObjectCard.self, from: data)
+            })
+    }()
 
     /// Refused unless the server answered with `status`: with its reason, when it says one.
     private static func answered(_ data: Data, _ response: URLResponse, with status: Int) throws {

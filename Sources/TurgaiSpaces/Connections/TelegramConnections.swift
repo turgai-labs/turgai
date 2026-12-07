@@ -911,7 +911,7 @@ extension ChannelBot {
                 await failed(error, in: conversationID)
                 return false
             }
-        case .answer(let conversationID, let id, let answer, let person):
+        case .answer(_, let id, let answer, let person):
             // Its space decides whose answer counts.
             do {
                 try await Space.identified(by: space, on: actorSystem).answer(id, answer, by: person)

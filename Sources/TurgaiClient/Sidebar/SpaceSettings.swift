@@ -21,8 +21,6 @@ extension SidebarFeature {
 
         @ObservableState
         package struct State: Equatable, Identifiable {
-            /// Who changes it.
-            package let session: Session
             /// As it is now: renamed here, it's its new name.
             package var space: SpaceSummary
             /// What may be done with it, as its menu offers.
@@ -32,10 +30,9 @@ extension SidebarFeature {
             package var path = StackState<Path.State>()
 
             package init(
-                session: Session, space: SpaceSummary, items: [SpaceMenuItem], people: Int?,
+                space: SpaceSummary, items: [SpaceMenuItem], people: Int?,
                 path: StackState<Path.State> = StackState()
             ) {
-                self.session = session
                 self.space = space
                 self.items = items
                 self.people = people
@@ -90,14 +87,14 @@ extension SidebarFeature {
                     state.path.removeLast()
                     return .send(.delegate(.renamed(renaming)))
                 case .view(.picked(.invite)):
-                    state.path.append(.invite(Inviting.State(session: state.session, space: state.space)))
+                    state.path.append(.invite(Inviting.State(space: state.space)))
                     return shown(state, .invite(.shown))
                 case .view(.picked(.bots)):
-                    state.path.append(.bots(SpaceBots.State(session: state.session, space: state.space)))
+                    state.path.append(.bots(SpaceBots.State(space: state.space)))
                     return shown(state, .bots(.shown))
                 case .view(.picked(.connections)):
                     state.path.append(
-                        .connections(SpaceConnections.State(session: state.session, space: state.space)))
+                        .connections(SpaceConnections.State(space: state.space)))
                     return shown(state, .connections(.shown))
                 case .view(.picked(let item)):
                     return .send(.delegate(.picked(item)))

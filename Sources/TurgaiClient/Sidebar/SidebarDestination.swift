@@ -95,8 +95,6 @@ extension SidebarFeature {
 
         @ObservableState
         package struct State: Equatable {
-            /// Who adds it.
-            package let session: Session
             /// A new space's name, or an invite's link.
             package var text = ""
             /// A new space's first bot, once its name is confirmed.
@@ -168,14 +166,14 @@ extension SidebarFeature {
                     guard state.canConfirm, let intent = state.intent else { return .none }
                     switch intent {
                     case .make(let name):
-                        state.bot = BotForm.State(session: state.session, name: name)
+                        state.bot = BotForm.State(name: name)
                         return .send(.bot(.presented(.shown)))
                     case .join(let invite):
                         state.adding = true
                         state.error = nil
-                        return .run { [session = state.session] send in
+                        return .run { send in
                             do {
-                                await send(.delegate(.added(try await server.joinSpace(session, invite))))
+                                await send(.delegate(.added(try await server.joinSpace(invite))))
                             } catch {
                                 await send(.failed("That link didn't work: it may be used up or out of date."))
                             }
@@ -186,9 +184,9 @@ extension SidebarFeature {
                     else { return .none }
                     state.adding = true
                     state.error = nil
-                    return .run { [session = state.session] send in
+                    return .run { send in
                         do {
-                            await send(.delegate(.added(try await server.makeSpace(session, name, bot))))
+                            await send(.delegate(.added(try await server.makeSpace(name, bot))))
                         } catch let refusal as ServerRefusal {
                             await send(.failed(refusal.error.message))
                         } catch {
@@ -219,8 +217,6 @@ extension SidebarFeature {
 
         @ObservableState
         package struct State: Equatable {
-            /// Who invites.
-            package let session: Session
             package let space: SpaceSummary
             package var invite = Invite.making
 
@@ -252,9 +248,9 @@ extension SidebarFeature {
             Reduce { state, action in
                 switch action {
                 case .shown:
-                    return .run { [session = state.session, space = state.space.id] send in
+                    return .run { [space = state.space.id] send in
                         do {
-                            await send(.made(try await server.makeInvite(session, space)))
+                            await send(.made(try await server.makeInvite(space)))
                         } catch {
                             await send(.failed)
                         }

@@ -145,11 +145,14 @@ public distributed actor User {
     private var connections: [UserConnection: Set<UserTopic>] = [:]
     /// The last change going out to them, each next one told after it.
     private var telling: Task<Void, Never>?
+    /// How they arrange what they see, kept by an actor of its own that only they reach.
+    private let preferences: UserPreferences
 
     public init(actorSystem: ClusterSystem, dependency: Config) async throws {
         self.actorSystem = actorSystem
         self.userID = dependency.userID
         self.state = UserRecord(userID: dependency.userID)
+        self.preferences = try await UserPreferences(actorSystem: actorSystem, of: dependency.userID)
         try await actorSystem.journal.register(
             actor: self,
             with: Self.persistenceID(for: dependency.userID)
@@ -281,6 +284,17 @@ public distributed actor User {
         state
     }
 
+    /// How they arrange what they see.
+    public distributed func currentPreferences() async throws -> Preferences {
+        try await preferences.current()
+    }
+
+    /// `change`, set by them over their preferences: their connections that follow them are told.
+    public distributed func setPreferences(_ change: Preferences) async throws {
+        guard try await preferences.change(change) else { return }
+        tell(.preferences)
+    }
+
     public func handleEvent(_ event: UserEvent) {
         state.apply(event)
     }
@@ -298,6 +312,7 @@ extension User {
         case .spaces: .spaces(state.spaces)
         case .conversations: .conversations(state.conversations)
         case .memory: .memory
+        case .preferences: .preferences
         case .space, .conversation: nil
         }
     }
@@ -412,11 +427,12 @@ extension User {
 }
 
 /// What one of a person's connections follows: their spaces, their conversations, what's
-/// remembered, or something of one of their spaces.
+/// remembered, their preferences, or something of one of their spaces.
 public enum UserTopic: Hashable, Codable, Sendable {
     case spaces
     case conversations
     case memory
+    case preferences
     /// What it follows of one of their spaces.
     case space(SpaceAddress, SpaceTopic)
     /// One of their conversations: what happens in it as it happens.
@@ -440,6 +456,8 @@ public enum UserChange: Hashable, Codable, Sendable {
     case retitled(ConversationAddress)
     /// What's remembered about them: now, or changed.
     case memory
+    /// How they arrange what they see: now, or changed.
+    case preferences
     /// What they follow of one of their spaces changed: they read it again.
     case space(SpaceAddress, SpaceTopic)
     /// Something happened in one of their conversations they follow.
@@ -452,6 +470,7 @@ public enum UserChange: Hashable, Codable, Sendable {
         case .conversations, .joinedConversation, .leftConversation, .deletedConversation, .said, .retitled:
             .conversations
         case .memory: .memory
+        case .preferences: .preferences
         case .space(let space, let topic): .space(space, topic)
         case .conversation(let conversation, _): .conversation(conversation)
         }

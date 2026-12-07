@@ -15,11 +15,11 @@ struct ObjectsView: View {
         Group {
             switch store.listing {
             case .loading:
-                Placeholder(title: "Waiting for Turgai", message: "Objects show up once the server has started.")
+                LoadingScreen("Waiting for Turgai")
             case .failed(let failure):
-                ScreenFailureView(failure, what: "Objects can't be listed")
+                ErrorScreen("Objects can't be listed", why: failure.words)
             case .loaded(let rows) where rows.isEmpty:
-                Placeholder(title: "No objects yet", message: "Objects appear here as they join the cluster.")
+                EmptyScreen("No objects yet", note: "Objects appear here as they join the cluster.")
             case .loaded(let rows):
                 ScreenColumn(.items) {
                     ForEach(rows) { row in
@@ -39,24 +39,6 @@ struct ObjectsView: View {
         }
         .scrollContentBackground(.hidden)
         .alert($store.scope(\.alert, action: \.alert))
-    }
-}
-
-/// What the panel says while there are no objects to list.
-private struct Placeholder: View {
-    let title: String
-    let message: String
-
-    var body: some View {
-        ContentUnavailableView {
-            Label {
-                Text(title)
-            } icon: {
-                SkylarkMark()
-            }
-        } description: {
-            Text(message)
-        }
     }
 }
 

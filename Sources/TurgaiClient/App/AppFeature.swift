@@ -86,7 +86,7 @@ package struct AppFeature {
         /// The keychain hasn't been read yet.
         case unknown
         case signedOut
-        case signedIn(Session)
+        case signedIn
     }
 
     package struct LoginForm: Equatable, Sendable {
@@ -194,7 +194,7 @@ package struct AppFeature {
     /// What the window shows: the chat, or a card before it.
     package enum Screen: Equatable {
         case card(Card)
-        case chat(Session)
+        case chat
     }
 
     package enum Card: Equatable {
@@ -246,7 +246,7 @@ package struct AppFeature {
         package var screen: Screen {
             guard let server else { return .card(.address) }
             return switch (connection, account) {
-            case (.ready, .signedIn(let session)): .chat(session)
+            case (.ready, .signedIn): .chat
             case (.ready, .signedOut): .card(.login)
             case (.ready, .unknown): .card(.waiting(Waiting(connection: .checking, server: server)))
             case (let connection, _): .card(.waiting(Waiting(connection: connection, server: server)))
@@ -259,16 +259,16 @@ package struct AppFeature {
         case checked(Connection)
         /// This Mac's own Turgai listens now: it's asked.
         case serverListening
-        case sessionLoaded(Session?)
+        /// The session kept from last time signed in with again, on the server it's on; none when
+        /// none was kept, or it ran out.
+        case restored(ServerAddress?)
         /// The kept session couldn't be read: they sign in again.
         case keptSessionUnreadable
-        /// The session couldn't be kept for next time, and why.
-        case sessionNotKept(String)
         /// The kept session couldn't be removed, and why.
         case keptSessionNotRemoved(String)
-        case submitFinished(Result<Session, AccountError>)
-        /// The session reached its expiry date.
-        case sessionExpired(Session)
+        case submitFinished(Result<SignedIn, AccountError>)
+        /// The session ended without them signing out: the server refused it, or it ran out.
+        case sessionEnded
         case sidebar(SidebarFeature.Action)
         case chat(ChatFeature.Action)
         case objects(ObjectsFeature.Action)
@@ -311,14 +311,12 @@ package struct AppFeature {
         }
     }
 
-    private enum CancelID { case expiry, checking }
+    private enum CancelID { case checking }
 
+    @Dependency(\.auth) package var auth
     @Dependency(\.server) package var server
-    @Dependency(\.sessions) package var sessions
     @Dependency(\.serverChoice) package var serverChoice
     @Dependency(\.openURL) package var openURL
-    @Dependency(\.continuousClock) package var clock
-    @Dependency(\.date.now) package var now
 
     package var body: some ReducerOf<Self> {
         CombineReducers {
@@ -331,30 +329,16 @@ package struct AppFeature {
             Reduce(connection)
             Reduce(account)
         }
-        // Whoever's signed in: their spaces and conversations heard, and who they are read, until
-        // they sign out, whatever window shows.
+        // Whoever's signed in: their spaces and conversations heard until they sign out, whatever
+        // window shows.
         .onChange(of: \.account) { before, state in Self.accountChanged(from: before, to: state.account) }
-        // The space the sidebar shows: its objects, pages and tasks followed, from the first it
-        // shows, on a switch, and when the shown one is archived; none while it shows none.
-        // What waits for an answer is followed in each of their spaces, as their spaces are now.
-        .onChange(of: \.sidebar.spaces) { _, state in
-            .send(.requests(.spacesChanged(state.sidebar.spaces)))
-        }
-        .onChange(of: \.sidebar.shownSpaceID) { _, state in Self.follow(state.sidebar.shownSpaceID) }
     }
 
-    /// The space shown now, `space`, its objects, pages and tasks followed; none while there's none.
-    private static func follow(_ space: SpaceID?) -> Effect<Action> {
-        .merge(
-            .send(.objects(.spaceChanged(space))), .send(.pages(.spaceChanged(space))),
-            .send(.sidebar(.tasks(.follow(space)))))
-    }
-
-    /// What someone signing in or out tells the sidebar and the profile.
+    /// What someone signing in or out tells the sidebar.
     private static func accountChanged(from before: Account, to after: Account) -> Effect<Action> {
         switch (before, after) {
-        case (_, .signedIn(let session)):
-            .merge(.send(.sidebar(.signedIn(session))), .send(.profile(.signedIn(session))))
+        case (_, .signedIn):
+            .send(.sidebar(.signedIn))
         case (.signedIn, _):
             .send(.sidebar(.signedOut))
         case (_, .signedOut), (_, .unknown):
@@ -379,23 +363,25 @@ package struct AppFeature {
         switch action {
         // The sidebar says what the chat shows; the chat's connection being open again, what the
         // profile reads again.
-        case .sidebar(.delegate(.open(let id))):
-            // Opened in the space the sidebar lists it in, in place of a page.
-            guard let space = state.sidebar.space(of: id) else { return .none }
+        case .sidebar(.delegate(.open(let id, let space))):
+            // Opened in place of a page.
             state.openPage = nil
             return .send(.chat(.open(id, in: space)))
         case .sidebar(.delegate(.close(let space))):
             return .send(.chat(.close(in: space)))
-        case .sidebar(.loaded), .sidebar(.spacesRead):
-            // The spaces heard: the server answers, so who they are is read, if it isn't yet.
-            return .send(.profile(.serverAnswers))
+        // The space the sidebar shows: its objects and pages followed; none while it shows none.
+        case .sidebar(.delegate(.shownSpaceChanged(let space))):
+            return .merge(.send(.objects(.spaceChanged(space))), .send(.pages(.spaceChanged(space))))
+        // What waits for an answer is followed in each of their spaces, as their spaces are now.
+        case .sidebar(.delegate(.spacesChanged(let spaces))):
+            return .send(.requests(.spacesChanged(spaces)))
         case .sidebar(.delegate(.spaceChanged(let space))):
             // Another space: its conversation is what's open, not the last one's page.
             state.openPage = nil
             return .send(.chat(.spaceChanged(space)))
 
         case .view(.conversationTapped), .view(.compactColumnChanged), .view(.agentTapped), .view(.accountShown),
-            .sidebar(.started), .sidebar(.view(.spaceSwitched)):
+            .sidebar(.delegate(.chosen)), .sidebar(.delegate(.switchedSpace)):
             return arrange(&state, action)
 
         case .view(.pageOpened(let address)):
@@ -406,17 +392,13 @@ package struct AppFeature {
         case .pageClosed:
             state.openPage = nil
             return .none
-        case .profile(.view(.signOutTapped)):
+        case .profile(.delegate(.signOut)):
             guard case .signedIn = state.account else { return .none }
             return signOut(&state, notice: nil)
 
         // ＋ in the chat: the sidebar starts a conversation in the shown space, and opens it.
         case .chat(.delegate(.newConversation)):
             return .send(.sidebar(.startConversation))
-
-        // The server doesn't take the session: signed out, as one that ran out is.
-        case .chat(.sessionRefused(let session)):
-            return .send(.sessionExpired(session))
 
         // The open page's object was removed: it closes, and the conversation is what's open.
         case .openPage(.presented(.removed)):
@@ -439,10 +421,16 @@ package struct AppFeature {
             return .merge(
                 .run { send in
                     do {
-                        await send(.sessionLoaded(try sessions.load()))
+                        await send(.restored(try await auth.restore()))
                     } catch {
                         log.error("The kept session couldn't be read: \(error, privacy: .public)")
                         await send(.keptSessionUnreadable)
+                    }
+                },
+                // A session that ends without them signing out: they're asked to sign in again.
+                .run { send in
+                    for await session in await auth.sessions() where session == nil {
+                        await send(.sessionEnded)
                     }
                 },
                 state.server.map { check($0.address) } ?? .none
@@ -486,32 +474,26 @@ package struct AppFeature {
     /// What `action` does to the account: the kept session, signing in and out.
     private func account(_ state: inout State, _ action: Action) -> Effect<Action> {
         switch action {
-        case .sessionLoaded(let session):
-            guard let session, session.expiresAt > now else {
+        case .restored(let server):
+            guard let server else {
                 state.account = .signedOut
                 return clearSession()
             }
-            state.account = .signedIn(session)
+            state.account = .signedIn
             // A session says which server it's on, when none was chosen yet.
             var watching = Effect<Action>.none
             if state.server == nil {
-                state.server = .elsewhere(session.server)
-                watching = .merge(
-                    check(session.server), .run { [server = session.server] _ in serverChoice.save(server) })
+                state.server = .elsewhere(server)
+                watching = .merge(check(server), .run { _ in serverChoice.save(server) })
             }
             // The app's one connection, open while they're signed in, whatever window shows.
-            return .merge(watching, expire(session), .send(.chat(.connect(session))))
+            return .merge(watching, .send(.chat(.connect)))
 
         case .keptSessionUnreadable:
             // Let go of, so it isn't read again: they sign in again.
             state.account = .signedOut
             state.login = LoginForm(notice: .keptSessionUnreadable)
             return clearSession()
-
-        case .sessionNotKept(let reason):
-            guard case .signedIn = state.account else { return .none }
-            state.sessionNotKept = reason
-            return .none
 
         case .view(.sessionNotKeptDismissed):
             state.sessionNotKept = nil
@@ -547,12 +529,12 @@ package struct AppFeature {
                     password = state.login.password, passwordAgain = state.login.passwordAgain
                 ] send in
                 do {
-                    let session =
+                    let signedIn =
                         switch mode {
-                        case .signIn: try await server.signIn(address, username, password)
-                        case .register: try await server.register(address, username, password, passwordAgain)
+                        case .signIn: try await auth.signIn(address, username, password)
+                        case .register: try await auth.register(address, username, password, passwordAgain)
                         }
-                    await send(.submitFinished(.success(session)))
+                    await send(.submitFinished(.success(signedIn)))
                 } catch let error as AccountError {
                     await send(.submitFinished(.failure(error)))
                 } catch {
@@ -560,22 +542,12 @@ package struct AppFeature {
                 }
             }
 
-        case .submitFinished(.success(let session)):
-            state.account = .signedIn(session)
+        case .submitFinished(.success(let signedIn)):
+            state.account = .signedIn
             state.login = LoginForm()
-            return .merge(
-                .run { send in
-                    // Not kept, they sign in again next launch, and are told so.
-                    do {
-                        try sessions.save(session)
-                    } catch {
-                        log.error("The session wasn't kept: \(error, privacy: .public)")
-                        await send(.sessionNotKept(error.localizedDescription))
-                    }
-                },
-                expire(session),
-                .send(.chat(.connect(session)))
-            )
+            // Not kept, they sign in again next launch, and are told so.
+            state.sessionNotKept = signedIn.notKept
+            return .send(.chat(.connect))
 
         case .submitFinished(.failure(let error)):
             state.login.progress = .editing
@@ -589,8 +561,8 @@ package struct AppFeature {
                 }
             return .none
 
-        case .sessionExpired(let session):
-            guard state.account == .signedIn(session) else { return .none }
+        case .sessionEnded:
+            guard state.account == .signedIn else { return .none }
             return signOut(&state, notice: .sessionEnded)
 
         default:
@@ -602,26 +574,24 @@ package struct AppFeature {
     private func arrange(_ state: inout State, _ action: Action) -> Effect<Action> {
         switch action {
         case .view(.conversationTapped(let id)):
-            state.compactColumn = .detail
-            return .send(.sidebar(.view(.selected(id))))
+            return .send(.sidebar(.open(id)))
         case .view(.compactColumnChanged(let column)):
             state.compactColumn = column
-            return .none
+            // Back at the spaces' side, the conversation's out of sight.
+            return column == .sidebar ? .send(.chat(.putAway)) : .none
         case .view(.agentTapped):
-            guard let latest = state.sidebar.entries.first else { return .send(.sidebar(.startConversation)) }
-            state.compactColumn = .detail
-            return .send(.sidebar(.view(.selected(latest.id))))
+            return .send(.sidebar(.openLatest))
         case .view(.accountShown(let shown)):
             state.accountShown = shown
             return .send(.profile(shown ? .shown : .hidden))
-        // A conversation just started opens.
-        case .sidebar(.started):
+        // A conversation they asked for, or started, is open: it's on top.
+        case .sidebar(.delegate(.chosen)):
             state.compactColumn = .detail
-            return .none
+            return .send(.chat(.broughtUp))
         // Another space: its spaces' side first.
-        case .sidebar(.view(.spaceSwitched)):
+        case .sidebar(.delegate(.switchedSpace)):
             state.compactColumn = .sidebar
-            return .none
+            return .send(.chat(.putAway))
         default:
             return .none
         }
@@ -631,24 +601,20 @@ package struct AppFeature {
     private func signOut(_ state: inout State, notice: LoginForm.Notice?) -> Effect<Action> {
         state.account = .signedOut
         state.login = LoginForm(notice: notice)
-        state.sidebar = SidebarFeature.State()
         state.profile = ProfileFeature.State()
         state.openPage = nil
         state.sessionNotKept = nil
         state.compactColumn = .sidebar
         state.accountShown = false
-        return .merge(
-            .cancel(id: CancelID.expiry),
-            .send(.chat(.disconnect)),
-            clearSession()
-        )
+        return .merge(.send(.chat(.disconnect)), clearSession())
     }
 
-    /// The kept session let go of: one that can't be is said, as it's signed in with next launch.
+    /// The session let go of, and no longer kept: one that can't be removed is said, as it's signed
+    /// in with next launch.
     private func clearSession() -> Effect<Action> {
         .run { send in
             do {
-                try sessions.clear()
+                try await auth.signOut()
             } catch {
                 log.error("The kept session wasn't let go of: \(error, privacy: .public)")
                 await send(.keptSessionNotRemoved(error.localizedDescription))
@@ -677,18 +643,6 @@ package struct AppFeature {
             await send(.checked(connection))
         }
         .cancellable(id: CancelID.checking, cancelInFlight: true)
-    }
-
-    /// Sends ``Action/sessionExpired(_:)`` when `session` reaches its expiry date.
-    private func expire(_ session: Session) -> Effect<Action> {
-        .run { [now] send in
-            let remaining = session.expiresAt.timeIntervalSince(now)
-            if remaining > 0 {
-                try await clock.sleep(for: .seconds(remaining))
-            }
-            await send(.sessionExpired(session))
-        }
-        .cancellable(id: CancelID.expiry, cancelInFlight: true)
     }
 }
 

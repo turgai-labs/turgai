@@ -4,7 +4,7 @@ import PackageDescription
 let package = Package(
     name: "Turgai",
     platforms: [
-        .macOS("26.4"),
+        .macOS("27.0"),
         // The iPhone app, which arranges itself around a foldable's fold (`ArrangementView`).
         .iOS("27.1"),
     ],
@@ -482,7 +482,7 @@ let package = Package(
         .testTarget(
             name: "TurgaiPeopleTests",
             dependencies: [
-                "TurgaiMemory", "TurgaiPeople",
+                "TurgaiCalls", "TurgaiMemory", "TurgaiPeople",
                 .product(name: "AnyLanguageModel", package: "AnyLanguageModel"),
             ]
         ),

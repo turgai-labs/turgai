@@ -27,8 +27,6 @@ package struct BotForm {
 
     @ObservableState
     package struct State: Equatable {
-        /// Who writes it.
-        package let session: Session
         /// The bot it changes, when it changes one.
         package var saved: Saved?
         package var name = ""
@@ -50,14 +48,12 @@ package struct BotForm {
         }
 
         /// A new bot.
-        package init(session: Session, name: String = "") {
-            self.session = session
+        package init(name: String = "") {
             self.name = name
         }
 
         /// `bot`, one of `space`'s, as it's saved: to change.
-        package init(session: Session, changing bot: SpaceBot, in space: SpaceID) {
-            self.session = session
+        package init(changing bot: SpaceBot, in space: SpaceID) {
             saved = Saved(space: space, bot: bot.id, hasKey: bot.hasKey)
             name = bot.name
             instructions = bot.instructions
@@ -177,10 +173,10 @@ package struct BotForm {
     /// waiting gives way to this one.
     private func askModels(_ state: inout State, after wait: Duration) -> Effect<Action> {
         state.models = .asking
-        return .run { [session = state.session, asked = state.modelsRequest] send in
+        return .run { [asked = state.modelsRequest] send in
             try await clock.sleep(for: wait)
             do {
-                await send(.modelsAnswered(try await server.models(session, asked)))
+                await send(.modelsAnswered(try await server.models(asked)))
             } catch {
                 await send(.modelsAnswered(.unavailable("Couldn't ask the provider for its models.")))
             }

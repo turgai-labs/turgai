@@ -10,18 +10,15 @@ package struct TurnDetails {
 
     @ObservableState
     package struct State: Equatable {
-        /// Who reads it, and the conversation and reply it's of.
-        package let session: Session
+        /// The conversation and reply it's of.
         package let space: SpaceID
         package let conversation: ConversationID
         package let reply: MessageID
         package var steps = Steps.reading
 
         package init(
-            session: Session, space: SpaceID, conversation: ConversationID, reply: MessageID,
-            steps: Steps = .reading
+            space: SpaceID, conversation: ConversationID, reply: MessageID, steps: Steps = .reading
         ) {
-            self.session = session
             self.space = space
             self.conversation = conversation
             self.reply = reply
@@ -60,15 +57,19 @@ package struct TurnDetails {
                         .read(
                             Result {
                                 try await server.turn(
-                                    state.session, state.space, state.conversation,
-                                    TurnID(rawValue: state.reply.rawValue))
+                                    state.space, state.conversation, TurnID(rawValue: state.reply.rawValue))
                             }))
                 }
             case .read(.success(let turn)):
                 state.steps = .read(turn)
                 return .none
-            case .read(.failure):
-                state.steps = .failed("Couldn't read what the agent did.")
+            case .read(.failure(let error)):
+                let why =
+                    switch Failure(error) {
+                    case .disconnected: "The connection dropped. Open it again once it's back."
+                    case .screen(let failure): failure.words
+                    }
+                state.steps = .failed(why)
                 return .none
             case .view(.closeTapped):
                 return .run { _ in await dismiss() }

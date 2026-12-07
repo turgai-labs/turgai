@@ -24,12 +24,11 @@ package struct PageContentView: View {
     package var body: some View {
         switch content {
         case .loading:
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            LoadingScreen()
         case .failed(let failure):
-            ScreenFailureView(failure, what: "This page can't be opened")
+            ErrorScreen("This page can't be opened", why: failure.words)
         case .loaded(.notShown(let reason)):
-            ContentUnavailableView(
-                "This page can't be shown", systemImage: "rectangle.slash", description: Text(verbatim: reason))
+            ErrorScreen("This page can't be shown", why: reason)
         case .loaded(.shown(let shown)):
             VStack(alignment: .leading, spacing: 0) {
                 if let pressRefused { ProblemLine(pressRefused) }
@@ -67,9 +66,20 @@ package struct PageTiles: View {
                         .inGrid(tile.size)
                         .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 }
+                .reorderable()
             }
+            // Dragged into the order the person wants, the same on each of their devices.
+            .reorderContainer(for: Tile.self, move: moved)
             // Pages come, go and move into place, as they're listed.
             .animation(.smooth(duration: 0.25), value: store.tiles)
+        }
+    }
+
+    /// The tiles dragged, in front of a tile or to the end.
+    private func moved(_ difference: ReorderDifference<MadeObjectID, ReorderableSingleCollectionIdentifier>) {
+        switch difference.destination.position {
+        case .before(let page): store.send(.moved(difference.sources, before: page))
+        case .end: store.send(.moved(difference.sources, before: nil))
         }
     }
 

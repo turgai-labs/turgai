@@ -8,9 +8,8 @@ import TurgaiModels
 @testable import MacApp
 @testable import TurgaiClient
 
-/// Whoever signs in: in no space or conversation yet, and who they are, ada.
+/// Whoever signs in: in no space or conversation yet.
 private func signedInWithNothingYet(_ dependencies: inout DependencyValues) {
-    dependencies.server.me = { _ in Me(id: "account-ada", name: "ada") }
     dependencies.chat.events = { AsyncStream { _ in } }
     dependencies.chat.ask = { ask in
         switch ask {
@@ -23,14 +22,12 @@ private func signedInWithNothingYet(_ dependencies: inout DependencyValues) {
 
 @MainActor
 struct AppFeatureTests {
-    let now = Date(timeIntervalSince1970: 1_000_000)
-
+    /// Signed in, the app's one connection opens, who they are is read and their lists heard; a
+    /// session that ends without them signing out, refused or run out, signs them out, and the
+    /// login says why it's asked again.
     @Test
-    func signedInSessionEndsAtItsExpiry() async {
-        let clock = TestClock()
-        let session = Session(server: .onThisMac, token: "token", expiresAt: now.addingTimeInterval(60))
-        let saved = LockIsolated<[Session]>([])
-        let cleared = LockIsolated(0)
+    func aSessionThatEndsAsksToSignInAgain() async {
+        let signedOut = LockIsolated(0)
         let store = TestStore(
             initialState: AppFeature.State(
                 server: .own(.onThisMac),
@@ -40,165 +37,136 @@ struct AppFeatureTests {
         ) {
             AppFeature()
         } withDependencies: {
-            $0.server.signIn = { _, _, _ in session }
-            $0.sessions.save = { session in saved.withValue { $0.append(session) } }
-            $0.sessions.clear = { cleared.withValue { $0 += 1 } }
-            $0.chat.connect = { _ in AsyncThrowingStream { _ in } }
+            $0.auth.signIn = { _, _, _ in SignedIn(notKept: nil) }
+            $0.auth.signOut = { signedOut.withValue { $0 += 1 } }
+            $0.chat.connect = { AsyncThrowingStream { _ in } }
             $0.chat.disconnect = {}
             signedInWithNothingYet(&$0)
-            $0.continuousClock = clock
-            $0.date.now = now
+            // The connection, closed as they sign out, would be opened again after a pause.
+            $0.continuousClock = TestClock()
         }
 
         await store.send(.view(.submitTapped)) {
             $0.login.progress = .submitting
         }
         await store.receive(\.submitFinished.success) {
-            $0.account = .signedIn(session)
+            $0.account = .signedIn
             $0.login = AppFeature.LoginForm()
         }
-        #expect(saved.value == [session])
-        await store.receive(\.chat.connect) { $0.chat.session = session }
-        await store.receive(\.sidebar.signedIn) { $0.sidebar.session = session }
-        await store.receive(\.profile.signedIn) { $0.profile.session = session }
-        await store.receive(\.profile.meLoaded) { $0.profile.me = .loaded(Me(id: "account-ada", name: "ada")) }
+        await store.receive(\.chat.connect)
+        await store.receive(\.sidebar.signedIn)
         await store.receive(\.sidebar.loaded) {
             $0.sidebar.lists = .loaded(SidebarFeature.Lists(spaces: [], conversations: []))
         }
-        await store.receive(\.profile.serverAnswers)
 
-        await clock.advance(by: .seconds(60))
-        await store.receive(\.sessionExpired) {
+        await store.send(.sessionEnded) {
             $0.account = .signedOut
             $0.login = AppFeature.LoginForm(notice: .sessionEnded)
-            $0.sidebar = SidebarFeature.State()
             $0.profile = ProfileFeature.State()
         }
-        await store.receive(\.chat.disconnect) { $0.chat = ChatFeature.State() }
-        await store.receive(\.sidebar.signedOut)
-        #expect(cleared.value == 1)
+        await store.receive(\.chat.disconnect)
+        await store.receive(\.sidebar.signedOut) { $0.sidebar = SidebarFeature.State() }
+        #expect(signedOut.value == 1)
+        // Signed out already: one that ends again asks nothing.
+        await store.send(.sessionEnded)
     }
 
-    /// A connection the server closes because it doesn't take the session, as when its account is
-    /// gone: signed out, asked to sign in again, and not connected again.
+    /// The window hears each session that ends from the moment it appears.
     @Test
-    func aSessionTheServerDoesntTakeAsksToSignInAgain() async {
-        let clock = TestClock()
-        let session = Session(server: .onThisMac, token: "token", expiresAt: now.addingTimeInterval(60))
-        let (events, refusing) = AsyncThrowingStream.makeStream(of: LiveEvent.self)
-        let connects = LockIsolated(0)
-        let store = TestStore(
-            initialState: AppFeature.State(
-                server: .own(.onThisMac),
-                account: .signedOut,
-                login: AppFeature.LoginForm(username: "ada", password: "secret")
-            )
-        ) {
+    func theWindowHearsASessionEnd() async {
+        let store = TestStore(initialState: AppFeature.State(server: .own(.onThisMac))) {
             AppFeature()
         } withDependencies: {
-            $0.server.signIn = { _, _, _ in session }
-            $0.sessions.save = { _ in }
-            $0.sessions.clear = {}
-            $0.chat.connect = { _ in
+            $0.auth.restore = { nil }
+            // Ended as soon as it's heard.
+            $0.auth.sessions = {
+                AsyncStream {
+                    $0.yield(nil)
+                    $0.finish()
+                }
+            }
+            $0.auth.signOut = {}
+            $0.server.status = { _ in throw URLError(.cannotConnectToHost) }
+        }
+        store.exhaustivity = .off(showSkippedAssertions: false)
+
+        await store.send(.view(.appeared))
+        await store.receive(\.sessionEnded)
+    }
+
+    /// A connection the server closes because it doesn't take the session isn't opened again: the
+    /// session is let go of where it's held, and the app asks them to sign in again from there.
+    @Test
+    func aRefusedConnectionIsntOpenedAgain() async {
+        let clock = TestClock()
+        let (events, refusing) = AsyncThrowingStream.makeStream(of: LiveEvent.self)
+        let connects = LockIsolated(0)
+        let store = TestStore(initialState: ChatFeature.State()) {
+            ChatFeature()
+        } withDependencies: {
+            $0.chat.connect = {
                 connects.withValue { $0 += 1 }
                 return events
             }
-            $0.chat.disconnect = {}
-            signedInWithNothingYet(&$0)
             $0.continuousClock = clock
-            $0.date.now = now
         }
 
-        await store.send(.view(.submitTapped)) {
-            $0.login.progress = .submitting
-        }
-        await store.receive(\.submitFinished.success) {
-            $0.account = .signedIn(session)
-            $0.login = AppFeature.LoginForm()
-        }
-        await store.receive(\.chat.connect) { $0.chat.session = session }
-        await store.receive(\.sidebar.signedIn) { $0.sidebar.session = session }
-        await store.receive(\.profile.signedIn) { $0.profile.session = session }
-        await store.receive(\.profile.meLoaded) { $0.profile.me = .loaded(Me(id: "account-ada", name: "ada")) }
-        await store.receive(\.sidebar.loaded) {
-            $0.sidebar.lists = .loaded(SidebarFeature.Lists(spaces: [], conversations: []))
-        }
-        await store.receive(\.profile.serverAnswers)
-
+        await store.send(.connect)
         refusing.finish(throwing: SessionRefused())
-        await store.receive(\.chat.sessionRefused)
-        await store.receive(\.sessionExpired) {
-            $0.account = .signedOut
-            $0.login = AppFeature.LoginForm(notice: .sessionEnded)
-            $0.sidebar = SidebarFeature.State()
-            $0.profile = ProfileFeature.State()
-        }
-        await store.receive(\.chat.disconnect) { $0.chat = ChatFeature.State() }
-        await store.receive(\.sidebar.signedOut)
         await clock.advance(by: .seconds(60))
+        await store.finish()
         #expect(connects.value == 1)
     }
 
     /// Signed in, the app's one connection opens; who's signed in is read for the account button;
-    /// Sign Out on the profile forgets them and the session, closes the connection, and the expiry
-    /// it was waiting for no longer signs anyone out.
+    /// Sign Out on the profile forgets them and the session, and closes the connection.
     @Test
     func signingOutForgetsTheAccount() async {
-        let clock = TestClock()
-        let session = Session(server: .onThisMac, token: "token", expiresAt: now.addingTimeInterval(60))
-        let cleared = LockIsolated(0)
+        let signedOut = LockIsolated(0)
         let store = TestStore(initialState: AppFeature.State(server: .own(.onThisMac), account: .signedOut)) {
             AppFeature()
         } withDependencies: {
-            $0.sessions.clear = { cleared.withValue { $0 += 1 } }
+            $0.auth.signOut = { signedOut.withValue { $0 += 1 } }
             // Open until it's closed.
-            $0.chat.connect = { _ in AsyncThrowingStream { _ in } }
+            $0.chat.connect = { AsyncThrowingStream { _ in } }
             $0.chat.disconnect = {}
             signedInWithNothingYet(&$0)
-            $0.continuousClock = clock
-            $0.date.now = now
+            // The connection, closed as they sign out, would be opened again after a pause.
+            $0.continuousClock = TestClock()
         }
 
         // Signed in, whatever window shows: who they are read, and their lists heard.
-        await store.send(.sessionLoaded(session)) { $0.account = .signedIn(session) }
-        await store.receive(\.chat.connect) { $0.chat.session = session }
-        await store.receive(\.sidebar.signedIn) { $0.sidebar.session = session }
-        await store.receive(\.profile.signedIn) { $0.profile.session = session }
-        await store.receive(\.profile.meLoaded) { $0.profile.me = .loaded(Me(id: "account-ada", name: "ada")) }
+        await store.send(.restored(.onThisMac)) { $0.account = .signedIn }
+        await store.receive(\.chat.connect)
+        await store.receive(\.sidebar.signedIn)
         await store.receive(\.sidebar.loaded) {
             $0.sidebar.lists = .loaded(SidebarFeature.Lists(spaces: [], conversations: []))
         }
-        // The server answers: who they are is known already, so nothing's read again.
-        await store.receive(\.profile.serverAnswers)
-        #expect(store.state.profile.initial == "A")
-        await store.send(.profile(.view(.signOutTapped))) {
+        await store.send(.profile(.view(.signOutTapped)))
+        await store.receive(\.profile.delegate.signOut) {
             $0.account = .signedOut
             $0.profile = ProfileFeature.State()
-            $0.sidebar = SidebarFeature.State()
         }
-        await store.receive(\.chat.disconnect) { $0.chat = ChatFeature.State() }
-        // Signed out: nothing of theirs heard any more.
-        await store.receive(\.sidebar.signedOut)
-        await clock.advance(by: .seconds(60))
-        #expect(cleared.value == 1)
+        await store.receive(\.chat.disconnect)
+        // Signed out: nothing of theirs heard or shown any more.
+        await store.receive(\.sidebar.signedOut) { $0.sidebar = SidebarFeature.State() }
+        #expect(signedOut.value == 1)
     }
 
+    /// No session kept, or one that ran out: they sign in, and nothing's kept any more.
     @Test
-    func expiredSavedSessionShowsLogin() async {
-        let cleared = LockIsolated(0)
+    func noSessionToRestoreShowsLogin() async {
+        let signedOut = LockIsolated(0)
         let store = TestStore(initialState: AppFeature.State(server: .own(.onThisMac))) {
             AppFeature()
         } withDependencies: {
-            $0.sessions.clear = { cleared.withValue { $0 += 1 } }
-            $0.date.now = now
+            $0.auth.signOut = { signedOut.withValue { $0 += 1 } }
         }
 
-        await store.send(
-            .sessionLoaded(Session(server: .onThisMac, token: "old", expiresAt: now.addingTimeInterval(-1)))
-        ) {
+        await store.send(.restored(nil)) {
             $0.account = .signedOut
         }
-        #expect(cleared.value == 1)
+        #expect(signedOut.value == 1)
     }
 
     /// A sign-in that can't be kept for next time is said, until it's dismissed; a kept one that
@@ -209,7 +177,6 @@ struct AppFeatureTests {
         struct Unwritable: Error, LocalizedError {
             var errorDescription: String? { "the disk is full" }
         }
-        let session = Session(server: .onThisMac, token: "token", expiresAt: now.addingTimeInterval(60))
         let store = TestStore(
             initialState: AppFeature.State(
                 server: .own(.onThisMac), account: .signedOut,
@@ -217,22 +184,22 @@ struct AppFeatureTests {
         ) {
             AppFeature()
         } withDependencies: {
-            $0.server.signIn = { _, _, _ in session }
-            $0.sessions.save = { _ in throw Unwritable() }
-            $0.sessions.clear = { throw Unwritable() }
-            $0.chat.connect = { _ in AsyncThrowingStream { _ in } }
+            $0.auth.signIn = { _, _, _ in SignedIn(notKept: "the disk is full") }
+            $0.auth.signOut = { throw Unwritable() }
+            $0.chat.connect = { AsyncThrowingStream { _ in } }
             $0.chat.disconnect = {}
             signedInWithNothingYet(&$0)
+            // The connection, closed as they sign out, would be opened again after a pause.
             $0.continuousClock = TestClock()
-            $0.date.now = now
         }
         // Who's signed in, their lists and their connection are as the other tests show.
         store.exhaustivity = .off(showSkippedAssertions: false)
 
         await store.send(.view(.submitTapped))
-        await store.receive(\.sessionNotKept) { $0.sessionNotKept = "the disk is full" }
+        await store.receive(\.submitFinished.success) { $0.sessionNotKept = "the disk is full" }
         await store.send(.view(.sessionNotKeptDismissed)) { $0.sessionNotKept = nil }
-        await store.send(.profile(.view(.signOutTapped))) { $0.account = .signedOut }
+        await store.send(.profile(.view(.signOutTapped)))
+        await store.receive(\.profile.delegate.signOut) { $0.account = .signedOut }
         await store.receive(\.keptSessionNotRemoved) {
             $0.login.notice = .keptSessionNotRemoved("the disk is full")
         }
@@ -240,10 +207,9 @@ struct AppFeatureTests {
         let unreadable = TestStore(initialState: AppFeature.State(server: .own(.onThisMac))) {
             AppFeature()
         } withDependencies: {
-            $0.sessions.load = { throw Unwritable() }
-            $0.sessions.clear = {}
+            $0.auth.restore = { throw Unwritable() }
+            $0.auth.signOut = {}
             $0.server.status = { _ in throw URLError(.cannotConnectToHost) }
-            $0.continuousClock = TestClock()
         }
         unreadable.exhaustivity = .off(showSkippedAssertions: false)
         await unreadable.send(.view(.appeared))
@@ -264,7 +230,7 @@ struct AppFeatureTests {
         ) {
             AppFeature()
         } withDependencies: {
-            $0.server.signIn = { _, _, _ in throw AccountError.rejected }
+            $0.auth.signIn = { _, _, _ in throw AccountError.rejected }
         }
 
         await store.send(.view(.submitTapped)) {
@@ -278,12 +244,8 @@ struct AppFeatureTests {
 
 @MainActor
 struct RegistrationTests {
-    let now = Date(timeIntervalSince1970: 1_000_000)
-
     @Test
     func registeringSignsInToTheNewAccount() async {
-        let clock = TestClock()
-        let session = Session(server: .onThisMac, token: "new", expiresAt: now.addingTimeInterval(60))
         let registered = LockIsolated<[String]>([])
         let store = TestStore(
             initialState: AppFeature.State(
@@ -296,44 +258,30 @@ struct RegistrationTests {
         ) {
             AppFeature()
         } withDependencies: {
-            $0.server.register = { _, username, _, _ in
+            $0.auth.register = { _, username, _, _ in
                 registered.withValue { $0.append(username) }
-                return session
+                return SignedIn(notKept: nil)
             }
-            $0.sessions.save = { _ in }
-            $0.sessions.clear = {}
-            $0.chat.connect = { _ in AsyncThrowingStream { _ in } }
-            $0.chat.disconnect = {}
+            $0.chat.connect = { AsyncThrowingStream { _ in } }
             signedInWithNothingYet(&$0)
-            $0.continuousClock = clock
-            $0.date.now = now
+            $0.continuousClock = TestClock()
         }
 
         await store.send(.view(.submitTapped)) {
             $0.login.progress = .submitting
         }
         await store.receive(\.submitFinished.success) {
-            $0.account = .signedIn(session)
+            $0.account = .signedIn
             $0.login = AppFeature.LoginForm()
         }
         #expect(registered.value == ["ada"])
-        await store.receive(\.chat.connect) { $0.chat.session = session }
-        await store.receive(\.sidebar.signedIn) { $0.sidebar.session = session }
-        await store.receive(\.profile.signedIn) { $0.profile.session = session }
-        await store.receive(\.profile.meLoaded) { $0.profile.me = .loaded(Me(id: "account-ada", name: "ada")) }
+        await store.receive(\.chat.connect)
+        await store.receive(\.sidebar.signedIn)
         await store.receive(\.sidebar.loaded) {
             $0.sidebar.lists = .loaded(SidebarFeature.Lists(spaces: [], conversations: []))
         }
-        await store.receive(\.profile.serverAnswers)
-        await clock.advance(by: .seconds(60))
-        await store.receive(\.sessionExpired) {
-            $0.account = .signedOut
-            $0.login = AppFeature.LoginForm(notice: .sessionEnded)
-            $0.sidebar = SidebarFeature.State()
-            $0.profile = ProfileFeature.State()
-        }
-        await store.receive(\.chat.disconnect) { $0.chat = ChatFeature.State() }
-        await store.receive(\.sidebar.signedOut)
+        // Their connection and lists stay heard while they're signed in: not what's checked here.
+        store.exhaustivity = .off(showSkippedAssertions: false)
     }
 
     @Test
@@ -392,7 +340,7 @@ struct RegistrationTests {
         ) {
             AppFeature()
         } withDependencies: {
-            $0.server.register = { _, _, _, _ in throw AccountError.rejected }
+            $0.auth.register = { _, _, _, _ in throw AccountError.rejected }
         }
 
         await store.send(.view(.submitTapped)) {
@@ -640,7 +588,6 @@ struct ShownMessageTests {
         #expect(state.said.map(\.hasTurn) == [false, false, true])
         #expect(state.said.map(\.showsTurn) == [false, false, false])
         state.turnDetails = TurnDetails.State(
-            session: Session(server: .onThisMac, token: "token", expiresAt: Date(timeIntervalSince1970: 2_000_000)),
             space: SpaceID(rawValue: "family"), conversation: ConversationID(rawValue: "dinner"), reply: reply)
         #expect(state.said.map(\.showsTurn) == [false, false, true])
 
@@ -677,7 +624,6 @@ struct ShownMessageTests {
     /// that can't be read says so; ✕ dismisses it.
     @Test
     func aRepliesTurnIsReadAsItsOpened() async {
-        let session = Session(server: .onThisMac, token: "token", expiresAt: Date(timeIntervalSince1970: 2_000_000))
         let space = SpaceSummary(
             id: SpaceID(rawValue: "family"), name: "Family",
             permissions: SpacePermissions(
@@ -689,13 +635,12 @@ struct ShownMessageTests {
         let turn = TurnRecord(id: TurnID(rawValue: reply.rawValue), message: "pasta?", startedAt: on(hour: 14))
         let asked = LockIsolated<[TurnID]>([])
         var state = ChatFeature.State()
-        state.session = session
         state.space = space
         state.open = .told(conversation)
         let store = TestStore(initialState: state) {
             ChatFeature()
         } withDependencies: {
-            $0.server.turn = { _, _, _, id in
+            $0.server.turn = { _, _, id in
                 asked.withValue { $0.append(id) }
                 guard id == turn.id else { throw URLError(.badServerResponse) }
                 return turn
@@ -703,7 +648,7 @@ struct ShownMessageTests {
         }
 
         func shown(_ id: MessageID) -> TurnDetails.State {
-            TurnDetails.State(session: session, space: space.id, conversation: conversation, reply: id)
+            TurnDetails.State(space: space.id, conversation: conversation, reply: id)
         }
         await store.send(.view(.turnTapped(reply))) { $0.turnDetails = shown(reply) }
         await store.receive(\.turnDetails.presented.load)
@@ -715,7 +660,8 @@ struct ShownMessageTests {
         await store.send(.view(.turnTapped(other))) { $0.turnDetails = shown(other) }
         await store.receive(\.turnDetails.presented.load)
         await store.receive(\.turnDetails.presented.read) {
-            $0.turnDetails?.steps = .failed("Couldn't read what the agent did.")
+            // Not reached: as a dropped connection is said.
+            $0.turnDetails?.steps = .failed("The connection dropped. Open it again once it's back.")
         }
         #expect(asked.value == [turn.id, TurnID(rawValue: other.rawValue)])
     }
@@ -815,6 +761,8 @@ struct ShownMessageTests {
                 }
             }
             $0.chat.ask = { _ in .ok }
+            // With none in it, a conversation is started in it: not what's checked here.
+            $0.server.startConversation = { _ in throw URLError(.notConnectedToInternet) }
         }
         // The pages window follows the same space, as its own tests show.
         store.exhaustivity = .off(showSkippedAssertions: false)
@@ -830,12 +778,11 @@ struct ScreenTests {
     /// The chat once the server is ready and someone is signed in; a card before.
     @Test
     func theWindowShowsTheChatOnlyWhenReadyAndSignedIn() {
-        let session = Session(server: .onThisMac, token: "t", expiresAt: Date(timeIntervalSince1970: 0))
-        var state = AppFeature.State(server: .own(.onThisMac), connection: .setupPending, account: .signedIn(session))
+        var state = AppFeature.State(server: .own(.onThisMac), connection: .setupPending, account: .signedIn)
         #expect(
             state.screen == .card(.waiting(AppFeature.Waiting(connection: .setupPending, server: .own(.onThisMac)))))
         state.connection = .ready
-        #expect(state.screen == .chat(session))
+        #expect(state.screen == .chat)
         state.account = .unknown
         #expect(state.screen == .card(.waiting(AppFeature.Waiting(connection: .checking, server: .own(.onThisMac)))))
         state.account = .signedOut

@@ -77,7 +77,7 @@ twice.
 
 ## Run
 
-Turgai needs Swift 6.4 and macOS 26.4, or Linux.
+Turgai needs Swift 6.4 and macOS 27, or Linux.
 
 ```sh
 TURGAI_SECRET_KEY=$(openssl rand -base64 32) swift run Turgai serve

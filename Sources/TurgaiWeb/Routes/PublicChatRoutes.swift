@@ -1329,6 +1329,7 @@ private enum Following {
     case spaces
     case conversations
     case memory
+    case preferences
     case tasks(TurgaiSpaces.SpaceID)
     case objects(TurgaiSpaces.SpaceID)
     case pages(TurgaiSpaces.SpaceID)
@@ -1344,6 +1345,8 @@ private enum Following {
             self = .conversations
         case .memory:
             self = .memory
+        case .preferences:
+            self = .preferences
         case .tasks(let space):
             guard let id = TurgaiSpaces.SpaceID(space) else { return nil }
             self = .tasks(id)
@@ -1569,6 +1572,12 @@ private func follow(
             guard case .memory = change else { return nil }
             return .memory(try await memory(of: person, on: system))
         }
+    case .preferences:
+        return .own(.preferences, log: system.log) { change in
+            guard case .preferences = change else { return nil }
+            let preferences = try await User.identified(by: person, on: system).currentPreferences()
+            return .preferences(try TurgaiModels.Preferences(preferences))
+        }
     case .tasks(let space):
         let id = space.api
         let reached = try await Space.identified(by: space, on: system)
@@ -1719,6 +1728,10 @@ private func answer(
             return .ok
         case .setRemembering(let remembering):
             try await User.identified(by: person, on: system).handle(.remember(Remembering(remembering)))
+            return .ok
+        case .setPreferences(let change):
+            guard let change = TurgaiPeople.Preferences(change) else { return .failed(notASpace) }
+            try await User.identified(by: person, on: system).setPreferences(change)
             return .ok
         case .archiveSpace(let space):
             guard let id = TurgaiSpaces.SpaceID(space) else { return .failed(notASpace) }
@@ -2189,6 +2202,37 @@ extension MemorySummary.Remembering {
         case .on: self = .on
         case .off: self = .off
         }
+    }
+}
+
+extension TurgaiModels.Preferences {
+    /// `preferences`, as the API gives them.
+    fileprivate init(_ preferences: TurgaiPeople.Preferences) throws(SpaceIDError) {
+        guard let order = preferences.pageOrder else {
+            self.init()
+            return
+        }
+        var pageOrder: [TurgaiModels.SpaceID: [MadeObjectID]] = [:]
+        for (space, pages) in order {
+            pageOrder[try TurgaiSpaces.SpaceID(space).api] = pages.map { MadeObjectID(rawValue: $0.rawValue) }
+        }
+        self.init(pageOrder: pageOrder)
+    }
+}
+
+extension TurgaiPeople.Preferences {
+    /// What the API's `preferences` set: none when they name a space that isn't one.
+    fileprivate init?(_ preferences: TurgaiModels.Preferences) {
+        guard let order = preferences.pageOrder else {
+            self.init()
+            return
+        }
+        var pageOrder: [SpaceAddress: [PreferredPage]] = [:]
+        for (space, pages) in order {
+            guard let id = TurgaiSpaces.SpaceID(space) else { return nil }
+            pageOrder[id.address] = pages.map { PreferredPage(rawValue: $0.rawValue) }
+        }
+        self.init(pageOrder: pageOrder)
     }
 }
 

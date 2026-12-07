@@ -144,6 +144,39 @@ struct PageFeatureTests {
         #expect(state.tiles == pages.map { Tile(page: $0, preview: $0.preview) })
     }
 
+    /// A page moved goes in front of the one it's dropped on, and the space's pages go in that order
+    /// from then on, the same on each of the person's devices: what's kept is only that space's
+    /// order, as they put it.
+    @Test
+    func aMovedPageGoesWhereItsDropped() async throws {
+        func page(_ name: String) -> PageListing {
+            PageListing(id: MadeObjectID(rawValue: name), title: name, summary: nil)
+        }
+        let (clock, menu, notes) = (page("clock"), page("menu"), page("notes"))
+        let (asks, asking) = AsyncStream.makeStream(of: LiveAsk.self)
+        let answering: @Sendable (inout DependencyValues) -> Void = {
+            $0.chat.ask = { ask in
+                asking.yield(ask)
+                return .ok
+            }
+        }
+        let state = withDependencies(answering) {
+            var state = PagesFeature.State(space: address.space)
+            state.listing = .loaded(IdentifiedArray(uniqueElements: [clock, menu, notes]))
+            return state
+        }
+        let store = TestStore(initialState: state, reducer: { PagesFeature() }, withDependencies: answering)
+
+        await store.send(.moved([notes.id], before: clock.id)) {
+            $0.$preferences.withLock { $0.pageOrder = [address.space: [notes.id, clock.id, menu.id]] }
+        }
+        #expect(store.state.tiles.map(\.id) == [notes.id, clock.id, menu.id])
+        var asked = asks.makeAsyncIterator()
+        #expect(
+            await asked.next()
+                == .setPreferences(Preferences(pageOrder: [address.space: [notes.id, clock.id, menu.id]])))
+    }
+
     /// On a board 288 points wide, cells 63: two smalls share a row; a small before a medium keeps
     /// its half; every other size takes the row; rows 12 apart.
     @Test

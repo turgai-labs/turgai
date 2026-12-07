@@ -18,9 +18,13 @@ struct SpacesScreenTests {
         let store = TestStore(initialState: state) {
             AppFeature()
         } withDependencies: {
-            // A page opened, or what's remembered, shows nothing yet.
+            // A page opened, or what's remembered, shows nothing yet; a conversation opened, no
+            // one in it.
             $0.chat.events = { AsyncStream { _ in } }
             $0.chat.ask = { _ in .ok }
+            $0.chat.send = { _ in }
+            $0.server.people = { _ in [] }
+            $0.server.participants = { _, _ in [] }
         }
         // The app's features answer the actions passed on to them; only where things are is
         // checked here.
@@ -56,12 +60,25 @@ struct SpacesScreenTests {
         await store.receive(\.profile.hidden)
     }
 
-    /// A conversation comes over the spaces, and the sidebar selects it.
+    /// A conversation tapped is opened by the sidebar, and comes over the spaces, its field with
+    /// the keyboard.
     @Test
     func aConversationComesOverTheSpaces() async {
-        let store = store()
-        await store.send(.view(.conversationTapped(dinner))) { $0.compactColumn = .detail }
-        await store.receive(\.sidebar.view.selected)
+        var state = AppFeature.State(server: nil)
+        state.sidebar.lists.spaces = [
+            SpaceSummary(
+                id: space, name: "Family",
+                permissions: SpacePermissions(
+                    people: .see, bots: .use, requests: nil, tasks: nil, connections: false,
+                    deleteConversations: false, configureSpace: false),
+                status: .active)
+        ]
+        state.sidebar.lists.conversations = [SidebarFeature.Row(id: dinner, title: "Dinner", spaceID: space, people: 1)]
+        let store = store(state)
+        await store.send(.view(.conversationTapped(dinner)))
+        await store.receive(\.sidebar.open)
+        await store.receive(\.sidebar.delegate.chosen) { $0.compactColumn = .detail }
+        await store.receive(\.chat.broughtUp) { $0.chat.composerFocused = true }
     }
 
     /// Another space shown: its spaces' side first.
@@ -70,9 +87,9 @@ struct SpacesScreenTests {
         var state = AppFeature.State(server: nil)
         state.compactColumn = .detail
         let store = store(state)
-        await store.send(.sidebar(.view(.spaceSwitched(SpaceID(rawValue: "work"))))) {
-            $0.compactColumn = .sidebar
-        }
+        await store.send(.sidebar(.view(.spaceSwitched(SpaceID(rawValue: "work")))))
+        await store.receive(\.sidebar.delegate.switchedSpace) { $0.compactColumn = .sidebar }
+        await store.receive(\.chat.putAway)
     }
 }
 

@@ -132,8 +132,6 @@ package struct SidebarFeature {
 
     @ObservableState
     package struct State: Equatable {
-        /// Who the sidebar is for: none until the window has someone signed in.
-        package var session: Session?
         /// Their spaces and conversations, as they're read.
         package var lists: Screen<Lists> = .loading
         package var selected: ConversationID?
@@ -291,11 +289,15 @@ package struct SidebarFeature {
     }
 
     package enum Action: ViewAction {
-        /// Someone's signed in as `session`: their spaces and conversations are joined, then heard
-        /// as they change, until they sign out.
-        case signedIn(Session)
+        /// Someone's signed in: their spaces and conversations are joined, then heard as they
+        /// change, until they sign out.
+        case signedIn
         /// They signed out: nothing of theirs is heard any more.
         case signedOut
+        /// The conversation `id` opened, as the window asks.
+        case open(ConversationID)
+        /// The conversation something was last said in opened, or a new one where there's none.
+        case openLatest
         /// What their spaces and conversations are, as their joins answer.
         case loaded([SpaceSummary], [Conversation])
         /// What their spaces are now, as the connection, made again, tells.
@@ -332,13 +334,23 @@ package struct SidebarFeature {
         case settingsWindows(IdentifiedActionOf<SpaceSettings>)
         case delegate(Delegate)
 
+        @CasePathable
         package enum Delegate: Equatable {
-            /// The window should show `id`.
-            case open(ConversationID)
+            /// The window should show `id`, a conversation of `space`.
+            case open(ConversationID, in: SpaceSummary)
             /// The window should show no conversation, in `space`, which has none to show.
             case close(SpaceSummary)
             /// A space is as `space` says now.
             case spaceChanged(SpaceSummary)
+            /// The space shown is the one with this id now: none while it shows none.
+            case shownSpaceChanged(SpaceID?)
+            /// Their spaces are these now.
+            case spacesChanged([SpaceSummary])
+            /// A conversation they asked for is open, one they picked, the latest, or one they
+            /// started: it's what they look at now.
+            case chosen
+            /// They switched to another space: its side is what they look at now.
+            case switchedSpace
         }
         /// A new conversation in the shown space: its pencil, or ＋ in the chat.
         case startConversation
@@ -381,75 +393,27 @@ package struct SidebarFeature {
     @Dependency(\.chat) package var chat
 
     package var body: some ReducerOf<Self> {
-        Scope(\.tasks, action: \.tasks) {
-            TasksFeature()
+        CombineReducers {
+            Scope(\.tasks, action: \.tasks) {
+                TasksFeature()
+            }
+            Reduce(update)
+                .ifLet(\.$destination, action: \.destination)
+                .forEach(\.settingsWindows, action: \.settingsWindows) { SpaceSettings() }
         }
-        Reduce(update)
-            .ifLet(\.$destination, action: \.destination)
-            .forEach(\.settingsWindows, action: \.settingsWindows) { SpaceSettings() }
+        // The space shown: its tasks followed here, and the window told, from the first it shows,
+        // on a switch, and when the shown one is archived; none while it shows none.
+        .onChange(of: \.shownSpaceID) { _, state in
+            .merge(
+                .send(.tasks(.follow(state.shownSpaceID))), .send(.delegate(.shownSpaceChanged(state.shownSpaceID))))
+        }
+        // Their spaces, as they are now: the window told.
+        .onChange(of: \.spaces) { _, state in .send(.delegate(.spacesChanged(state.spaces))) }
     }
 
-    /// What `action` does to the sidebar, and what it asks for.
-    private func update(_ state: inout State, _ action: Action) -> Effect<Action> {
+    /// What the connection says of their conversations and spaces, as it changes the sidebar.
+    private func heard(_ action: Action, _ state: inout State) -> Effect<Action> {
         switch action {
-        case .view(let action):
-            return viewed(action, &state)
-
-        case .signedIn(let session):
-            state.session = session
-            return hear(as: session).cancellable(id: CancelID.hearing, cancelInFlight: true)
-
-        case .signedOut:
-            return .cancel(id: CancelID.hearing)
-
-        case .loaded(let spaces, let conversations):
-            state.lists = .loaded(
-                Lists(spaces: [], conversations: IdentifiedArray(uniqueElements: conversations.map { Row($0) })))
-            state.list(spaces)
-            state.problem = nil
-            if let selected = state.selected, state.conversations[id: selected] != nil { return .none }
-            // The latest is shown first; with none, a new one in the space shown, when there's one.
-            if let latest = state.conversations.first {
-                return select(latest.id, &state)
-            }
-            guard let space = state.shownSpace else { return .none }
-            return start(in: space.id, as: state.session)
-
-        case .spacesRead(let spaces):
-            // Joined again as the connection came back, before they were read: its conversations
-            // come next.
-            if case .loading = state.lists { state.lists = .loaded(Lists(spaces: [], conversations: [])) }
-            state.list(spaces)
-            return .none
-
-        case .conversationsRead(let conversations):
-            // Joined again as the connection came back, before they were read: its spaces come too.
-            if case .loading = state.lists { state.lists = .loaded(Lists(spaces: [], conversations: [])) }
-            return read(conversations, &state)
-
-        case .failed(let why):
-            state.problem = why
-            return .none
-
-        case .listsFailed(.screen(let failure)):
-            state.lists = .failed(failure)
-            return .none
-
-        case .listsFailed(.disconnected):
-            // Joined again as the connection is back, which tells what they are then.
-            return .none
-
-        case .peopleCounted(let space, let count):
-            state.peopleCounts[space] = count
-            return .none
-
-        case .startConversation:
-            return startInShownSpace(&state)
-
-        case .started(let conversation):
-            state.changing { $0.conversations.insert(Row(conversation), at: 0) }
-            return select(conversation.id, &state)
-
         case .conversationJoined(let conversation):
             // A new one comes first, marked; one listed already is only called as it's called now.
             guard state.conversations[id: conversation.id] == nil else {
@@ -505,6 +469,84 @@ package struct SidebarFeature {
                 return .send(.delegate(.spaceChanged(changed)))
             }
             return .merge(.send(.delegate(.spaceChanged(changed))), switchSpace(to: next.id, &state))
+        default:
+            return .none
+        }
+    }
+
+    /// What `action` does to the sidebar, and what it asks for.
+    private func update(_ state: inout State, _ action: Action) -> Effect<Action> {
+        switch action {
+        case .view(let action):
+            return viewed(action, &state)
+
+        case .signedIn:
+            return hear().cancellable(id: CancelID.hearing, cancelInFlight: true)
+
+        case .signedOut:
+            // Nothing of theirs is shown or followed any more, and the window's told.
+            state = State()
+            return .cancel(id: CancelID.hearing)
+
+        case .loaded(let spaces, let conversations):
+            state.lists = .loaded(
+                Lists(spaces: [], conversations: IdentifiedArray(uniqueElements: conversations.map { Row($0) })))
+            state.list(spaces)
+            state.problem = nil
+            if let selected = state.selected, state.conversations[id: selected] != nil { return .none }
+            // The latest is shown first; with none, a new one in the space shown, when there's one.
+            if let latest = state.conversations.first {
+                return select(latest.id, &state)
+            }
+            guard let space = state.shownSpace else { return .none }
+            return start(in: space.id)
+
+        case .spacesRead(let spaces):
+            // Joined again as the connection came back, before they were read: its conversations
+            // come next.
+            if case .loading = state.lists { state.lists = .loaded(Lists(spaces: [], conversations: [])) }
+            state.list(spaces)
+            return .none
+
+        case .conversationsRead(let conversations):
+            // Joined again as the connection came back, before they were read: its spaces come too.
+            if case .loading = state.lists { state.lists = .loaded(Lists(spaces: [], conversations: [])) }
+            return read(conversations, &state)
+
+        case .failed(let why):
+            state.problem = why
+            return .none
+
+        case .listsFailed(.screen(let failure)):
+            state.lists = .failed(failure)
+            return .none
+
+        case .listsFailed(.disconnected):
+            // Joined again as the connection is back, which tells what they are then.
+            return .none
+
+        case .peopleCounted(let space, let count):
+            state.peopleCounts[space] = count
+            return .none
+
+        case .startConversation:
+            return startInShownSpace(&state)
+
+        case .started(let conversation):
+            state.changing { $0.conversations.insert(Row(conversation), at: 0) }
+            return .merge(select(conversation.id, &state), .send(.delegate(.chosen)))
+
+        case .open(let id):
+            return .merge(select(id, &state), .send(.delegate(.chosen)))
+
+        case .openLatest:
+            guard let latest = state.entries.first else { return startInShownSpace(&state) }
+            return .merge(select(latest.id, &state), .send(.delegate(.chosen)))
+
+        // What the connection says of their conversations and spaces.
+        case .conversationJoined, .conversationSaid, .conversationTitled, .conversationLeft, .spaceJoined, .spaceListed,
+            .spaceLeft, .spaceStatusChanged:
+            return heard(action, &state)
 
         case .destination(.presented(.settings(.delegate(.picked(let item))))):
             return spaceMenuPicked(item, &state)
@@ -512,8 +554,7 @@ package struct SidebarFeature {
         // Its new name, from its settings, which stay open.
         case .destination(.presented(.settings(.delegate(.renamed(let renaming))))),
             .settingsWindows(.element(_, .delegate(.renamed(let renaming)))):
-            guard let session = state.session else { return .none }
-            return rename(renaming, as: session)
+            return rename(renaming)
 
         // Archiving it, from its settings' window: as from its menu.
         case .settingsWindows(.element(_, .delegate(.picked(let item)))):
@@ -562,7 +603,7 @@ package struct SidebarFeature {
             return select(id, &state)
 
         case .spaceSwitched(let id):
-            return switchSpace(to: id, &state)
+            return .merge(switchSpace(to: id, &state), .send(.delegate(.switchedSpace)))
 
         case .newConversationTapped:
             return startInShownSpace(&state)
@@ -583,13 +624,10 @@ package struct SidebarFeature {
             return switchSpace(to: first.id, &state)
 
         case .settingsWindowOpened(let id):
-            guard state.settingsWindows[id: id] == nil, let session = state.session,
-                let space = state.spaces.first(where: { $0.id == id })
+            guard state.settingsWindows[id: id] == nil, let space = state.spaces.first(where: { $0.id == id })
             else { return .none }
             state.settingsWindows.append(
-                SpaceSettings.State(
-                    session: session, space: space, items: state.menu(of: space),
-                    people: state.people(in: space)))
+                SpaceSettings.State(space: space, items: state.menu(of: space), people: state.people(in: space)))
             return .none
 
         case .settingsWindowClosed(let id):
@@ -597,8 +635,7 @@ package struct SidebarFeature {
             return .none
 
         case .addSpaceTapped:
-            guard let session = state.session else { return .none }
-            state.destination = .addSpace(AddSpace.State(session: session))
+            state.destination = .addSpace(AddSpace.State())
             return .none
 
         case .spacesTapped:
@@ -615,16 +652,16 @@ package struct SidebarFeature {
             return switchSpace(to: first.id, &state)
 
         case .renameConfirmed:
-            guard let renaming = state.destination?.renaming, let session = state.session else { return .none }
+            guard let renaming = state.destination?.renaming else { return .none }
             state.destination = nil
-            return rename(renaming, as: session)
+            return rename(renaming)
         }
     }
 
     /// A new conversation in the space shown, where one can be started.
     private func startInShownSpace(_ state: inout State) -> Effect<Action> {
         guard state.canStartConversation, let space = state.shownSpace else { return .none }
-        return start(in: space.id, as: state.session)
+        return start(in: space.id)
     }
 
     /// Their conversations as `conversations` lists them now, each still marked when it was; the
@@ -650,9 +687,9 @@ package struct SidebarFeature {
         return openNothing(in: space, &state)
     }
 
-    /// `session`'s spaces and conversations joined, what they are as their joins answer, then what
-    /// the connection says of them heard, until it's cancelled: then they're left.
-    private func hear(as session: Session) -> Effect<Action> {
+    /// Their spaces and conversations joined, what they are as their joins answer, then what the
+    /// connection says of them heard, until it's cancelled: then they're left.
+    private func hear() -> Effect<Action> {
         .run { send in
             // Listened to before they're joined, so nothing said in between goes unheard.
             let heard = await chat.events()
@@ -703,7 +740,8 @@ package struct SidebarFeature {
         state.shownSpaceID = state.conversations[id: id]?.spaceID ?? state.shownSpaceID
         state.changing { $0.conversations[id: id]?.unread = false }
         state.problem = nil
-        return .merge(.send(.delegate(.open(id))), countPeople(in: state.shownSpace, of: state))
+        let opening = state.space(of: id).map { Effect<Action>.send(.delegate(.open(id, in: $0))) } ?? .none
+        return .merge(opening, countPeople(in: state.shownSpace, of: state))
     }
 
     /// The space `id` shown: its latest conversation opens, or a new one starts there.
@@ -746,25 +784,20 @@ package struct SidebarFeature {
         guard let space = state.shownSpace else { return .none }
         switch item {
         case .settings:
-            guard let session = state.session else { return .none }
             state.destination = .settings(
-                SpaceSettings.State(
-                    session: session, space: space, items: state.shownSpaceMenu, people: state.shownSpacePeople))
+                SpaceSettings.State(space: space, items: state.shownSpaceMenu, people: state.shownSpacePeople))
             return .none
 
         case .invite:
-            guard let session = state.session else { return .none }
-            state.destination = .inviting(Inviting.State(session: session, space: space))
+            state.destination = .inviting(Inviting.State(space: space))
             return .send(.destination(.presented(.inviting(.shown))))
 
         case .bots:
-            guard let session = state.session else { return .none }
-            state.destination = .bots(SpaceBots.State(session: session, space: space))
+            state.destination = .bots(SpaceBots.State(space: space))
             return .send(.destination(.presented(.bots(.shown))))
 
         case .connections:
-            guard let session = state.session else { return .none }
-            state.destination = .connections(SpaceConnections.State(session: session, space: space))
+            state.destination = .connections(SpaceConnections.State(space: space))
             return .send(.destination(.presented(.connections(.shown))))
 
         case .rename:
@@ -783,17 +816,17 @@ package struct SidebarFeature {
     }
 
     /// What's renamed to the name `renaming` has, unless it's none.
-    private func rename(_ renaming: Renaming.State, as session: Session) -> Effect<Action> {
+    private func rename(_ renaming: Renaming.State) -> Effect<Action> {
         let name = renaming.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return .none }
         return .run { send in
             do {
                 switch renaming.subject {
                 case .conversation(let id, let space):
-                    try await server.titleConversation(session, space, id, name)
+                    try await server.titleConversation(space, id, name)
                     await send(.renamed(id, title: name))
                 case .space(let id):
-                    await send(.spaceRenamed(try await server.renameSpace(session, id, name)))
+                    await send(.spaceRenamed(try await server.renameSpace(id, name)))
                 }
             } catch {
                 await send(.failed("Couldn't save the name."))
@@ -803,11 +836,11 @@ package struct SidebarFeature {
 
     /// How many people are in `space`, counted once for `state`'s person.
     private func countPeople(in space: SpaceSummary?, of state: State) -> Effect<Action> {
-        guard let space, state.peopleCounts[space.id] == nil, let session = state.session else { return .none }
+        guard let space, state.peopleCounts[space.id] == nil else { return .none }
         return .run { send in
             // Uncounted, the space's people go unsaid: it's counted again as it's shown again.
             do {
-                await send(.peopleCounted(space.id, try await server.people(session, space.id).count))
+                await send(.peopleCounted(space.id, try await server.people(space.id).count))
             } catch {
                 log.info("A space's people not counted: \(error, privacy: .public)")
             }
@@ -819,7 +852,7 @@ package struct SidebarFeature {
     private func openNothing(in space: SpaceSummary, _ state: inout State) -> Effect<Action> {
         switch space.status {
         case .active:
-            return start(in: space.id, as: state.session)
+            return start(in: space.id)
         case .archived:
             state.selected = nil
             return .send(.delegate(.close(space)))
@@ -841,12 +874,11 @@ package struct SidebarFeature {
         }
     }
 
-    /// A new conversation in `space`, started for `session`'s person.
-    private func start(in space: SpaceID, as session: Session?) -> Effect<Action> {
-        guard let session else { return .none }
-        return .run { send in
+    /// A new conversation in `space`, started for whoever's signed in.
+    private func start(in space: SpaceID) -> Effect<Action> {
+        .run { send in
             do {
-                await send(.started(try await server.startConversation(session, space)))
+                await send(.started(try await server.startConversation(space)))
             } catch {
                 await send(.failed("Couldn't start a conversation."))
             }

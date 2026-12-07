@@ -67,8 +67,6 @@ extension SidebarFeature {
 
         @ObservableState
         package struct State: Equatable {
-            /// Who configures them.
-            package let session: Session
             package let space: SpaceSummary
             package var connections: [SpaceConnection] = []
             /// The connection being written, while one is.
@@ -136,18 +134,18 @@ extension SidebarFeature {
                     state.saving = true
                     state.error = nil
                     let settings = form.settings
-                    return run(state, otherwise: "Couldn't save the connection.") { session, space in
+                    return run(state, otherwise: "Couldn't save the connection.") { space in
                         if let saved = form.saved {
-                            try await server.changeConnection(session, space, saved.id, settings)
+                            try await server.changeConnection(space, saved.id, settings)
                         } else {
-                            try await server.addConnection(session, space, settings)
+                            try await server.addConnection(space, settings)
                         }
                     }
 
                 case .view(.removeTapped(let connection)):
                     state.error = nil
-                    return run(state, otherwise: "Couldn't remove the connection.") { session, space in
-                        try await server.removeConnection(session, space, connection.id)
+                    return run(state, otherwise: "Couldn't remove the connection.") { space in
+                        try await server.removeConnection(space, connection.id)
                     }
 
                 case .failed(let why):
@@ -161,9 +159,9 @@ extension SidebarFeature {
 
         /// Its connections read again.
         private func read(_ state: State) -> Effect<Action> {
-            .run { [session = state.session, space = state.space.id] send in
+            .run { [space = state.space.id] send in
                 do {
-                    await send(.read(try await server.connections(session, space)))
+                    await send(.read(try await server.connections(space)))
                 } catch {
                     await send(.failed("Couldn't read the space's connections."))
                 }
@@ -173,11 +171,11 @@ extension SidebarFeature {
         /// `change` made, then its connections read again; why it failed when it did, the server's
         /// words when it says, `otherwise` when it doesn't.
         private func run(
-            _ state: State, otherwise: String, _ change: @escaping @Sendable (Session, SpaceID) async throws -> Void
+            _ state: State, otherwise: String, _ change: @escaping @Sendable (SpaceID) async throws -> Void
         ) -> Effect<Action> {
-            .run { [session = state.session, space = state.space.id] send in
+            .run { [space = state.space.id] send in
                 do {
-                    try await change(session, space)
+                    try await change(space)
                     await send(.saved)
                 } catch let refusal as ServerRefusal {
                     await send(.failed(refusal.error.message))

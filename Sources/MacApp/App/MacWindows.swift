@@ -44,7 +44,7 @@ struct TaskWindow: View {
             TaskInfoView(task: task) { tasks.send(.rows(.element(id: id, action: .view(.picked($0))))) }
                 .navigationTitle(task.name)
         } else {
-            ContentUnavailableView("This task is gone", systemImage: "checkmark.circle")
+            EmptyScreen("This task is gone")
         }
     }
 }

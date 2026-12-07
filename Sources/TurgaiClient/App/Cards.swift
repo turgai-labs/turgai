@@ -97,9 +97,7 @@ private struct AddressView: View {
                 }
             }
             Button("Connect", action: connect)
-                .buttonStyle(.glassProminent)
-                .tint(.turgaiAccent)
-                .controlSize(.large)
+                .buttonStyle(PrimaryPill())
                 .disabled(!canConnect)
         }
     }
@@ -150,9 +148,7 @@ private struct WaitingView: View {
                         EmptyView()
                     case .setupPending, .ready:
                         Button("Open setup", action: openSetup)
-                            .buttonStyle(.glassProminent)
-                            .tint(.turgaiAccent)
-                            .controlSize(.large)
+                            .buttonStyle(PrimaryPill())
                     }
                 }
                 .transition(.blurReplace)
@@ -232,7 +228,8 @@ private struct LoginActions: View {
     let switchMode: () -> Void
 
     var body: some View {
-        Inline(.items) {
+        // The card's main action across it, never squeezed; the switch to the other, under it.
+        Column(.items, alignment: .center) {
             Button(action: submit) {
                 if isSubmitting {
                     ProgressView().controlSize(.small)
@@ -240,9 +237,7 @@ private struct LoginActions: View {
                     Text(title)
                 }
             }
-            .buttonStyle(.glassProminent)
-            .tint(.turgaiAccent)
-            .controlSize(.large)
+            .buttonStyle(PrimaryPill())
             .disabled(isSubmitting || !isFilled)
             Button(switchPrompt, action: switchMode)
                 .buttonStyle(.plain)

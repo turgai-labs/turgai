@@ -126,6 +126,59 @@ package struct ProblemLine: View {
     }
 }
 
+/// Where something will be shown once it's here: waiting for it, and, when it's worth saying, for
+/// what.
+package struct LoadingScreen: View {
+    let what: String?
+
+    package init(_ what: String? = nil) {
+        self.what = what
+    }
+
+    package var body: some View {
+        VStack(spacing: Spacing.small) {
+            ProgressView()
+            if let what { Text(verbatim: what).font(.support).foregroundStyle(.secondary) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Where something would be shown that has nothing yet: what isn't there, and, when there's more to
+/// say, a word about it. Nothing's wrong.
+package struct EmptyScreen: View {
+    let what: String
+    let note: String?
+
+    package init(_ what: String, note: String? = nil) {
+        self.what = what
+        self.note = note
+    }
+
+    package var body: some View {
+        ContentUnavailableView {
+            Label(what, systemImage: "circle.dashed")
+        } description: {
+            if let note { Text(verbatim: note) }
+        }
+    }
+}
+
+/// Where something would be shown that can't be: what it is, and why, as it was said.
+package struct ErrorScreen: View {
+    let what: String
+    let why: String
+
+    package init(_ what: String, why: String) {
+        self.what = what
+        self.why = why
+    }
+
+    package var body: some View {
+        ContentUnavailableView(what, systemImage: "exclamationmark.bubble", description: Text(verbatim: why))
+    }
+}
+
 /// A note at a screen's top, over what's open: its words, and at its end what it offers, on a glass
 /// panel of its own, on the screen's margins.
 package struct TopBanner<End: View>: View {

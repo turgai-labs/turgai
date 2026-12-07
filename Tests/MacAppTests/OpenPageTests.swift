@@ -35,6 +35,9 @@ struct OpenPageTests {
             $0.chat.send = { _ in }
             $0.chat.events = { AsyncStream { _ in } }
             $0.chat.ask = { _ in .ok }
+            // Who's in a conversation opened, and in its space: no one.
+            $0.server.participants = { _, _ in [] }
+            $0.server.people = { _ in [] }
         }
         // The sidebar and the chat answer what's passed on to them; only what's open is checked.
         store.exhaustivity = .off(showSkippedAssertions: false)
@@ -98,7 +101,8 @@ struct OpenPageTests {
     @Test
     func aConversationOpenedClosesThePage() async {
         let store = store(open: menu)
-        await store.send(.sidebar(.delegate(.open(dinner.id)))) { $0.openPage = nil }
+        let space = SpaceSummary(id: family, name: "Family", permissions: permissions, status: .active)
+        await store.send(.sidebar(.delegate(.open(dinner.id, in: space)))) { $0.openPage = nil }
         await store.receive(\.chat.open)
     }
 

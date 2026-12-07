@@ -37,6 +37,9 @@ connection, its answer is heard as its other events are:
   `conversation.titled`, `conversation.left`, `conversation.deleted`); what's said in the one it
   shows comes as that conversation's own events;
 - ``LiveTopic/memory``: what's remembered about the person (`memory`);
+- ``LiveTopic/preferences``: how the person arranges what they see, the same on each of their
+  devices (`preferences`), then again each time it changes; ``LiveAsk/setPreferences(_:)`` sets
+  only what it holds;
 - ``LiveTopic/tasks(space:)``: the space's schedules and reminders (`tasks`), then each change
   (`task.kept`, `task.ended`);
 - ``LiveTopic/objects(space:)``: the space's objects (`objects`);

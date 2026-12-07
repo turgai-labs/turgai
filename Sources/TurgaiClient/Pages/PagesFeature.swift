@@ -24,6 +24,11 @@ package struct PagesFeature {
         package var shown: [MadeObjectID: PageShown] = [:]
         /// The pages whose changes are followed: those listed.
         package var followed: Set<MadeObjectID> = []
+        /// How the person arranges what they see, the same on each of their devices.
+        @Shared(.preferences) package var preferences
+
+        /// The pages in the order the person put them: none until they do.
+        package var order: [MadeObjectID] { space.flatMap { preferences.pageOrder?[$0] } ?? [] }
 
         /// Where a page's window opens: its space, and the page.
         package func address(of page: PageListing) -> PageAddress? {
@@ -36,9 +41,12 @@ package struct PagesFeature {
             shown[page.id].map(\.preview) ?? page.preview
         }
 
-        /// The tiles, in the order the pages are listed: the board places them.
+        /// The tiles, in the order the person put them, the pages they haven't placed after, as
+        /// they're listed: the board places them.
         package var tiles: [Tile] {
-            listed.map { Tile(page: $0, preview: preview(of: $0)) }
+            let placed = order.compactMap { listed[id: $0] }
+            let rest = listed.filter { !order.contains($0.id) }
+            return (placed + rest).map { Tile(page: $0, preview: preview(of: $0)) }
         }
     }
 
@@ -50,6 +58,8 @@ package struct PagesFeature {
         case failed(ScreenFailure)
         /// What one of them shows now, for its tile.
         case shown(MadeObjectID, PageShown)
+        /// The person moved `pages` in front of `before`, or to the end.
+        case moved([MadeObjectID], before: MadeObjectID?)
     }
 
     @Dependency(\.chat) package var chat
@@ -85,6 +95,13 @@ package struct PagesFeature {
             case .shown(let page, let shown):
                 guard state.followed.contains(page) else { return .none }
                 state.shown[page] = shown
+                return .none
+
+            case .moved(let pages, let before):
+                guard let space = state.space else { return .none }
+                var order = state.tiles.map(\.id).filter { !pages.contains($0) }
+                order.insert(contentsOf: pages, at: before.flatMap { order.firstIndex(of: $0) } ?? order.endIndex)
+                state.$preferences.withLock { $0.pageOrder = ($0.pageOrder ?? [:]).merging([space: order]) { $1 } }
                 return .none
             }
         }
@@ -148,12 +165,6 @@ package struct PagesFeature {
                 }
             }
     }
-}
-
-/// Which page a window shows: the space it's in, and the page.
-package struct PageAddress: Codable, Hashable, Sendable {
-    package let space: SpaceID
-    package let page: MadeObjectID
 }
 
 /// One page's tile: the page, and its preview, when it gives one.

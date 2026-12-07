@@ -24,6 +24,8 @@ public enum LiveTopic: Hashable, Sendable {
     case conversations
     /// What's remembered about the person, and whether they're remembered.
     case memory
+    /// How the person arranges what they see.
+    case preferences
     /// The tasks of the space with this id that the person may change: what they are as it's
     /// joined, then each change.
     case tasks(space: SpaceID)
@@ -44,6 +46,7 @@ public enum LiveTopic: Hashable, Sendable {
         case spaces
         case conversations
         case memory
+        case preferences
         case tasks
         case objects
         case pages
@@ -56,6 +59,7 @@ public enum LiveTopic: Hashable, Sendable {
         case .spaces: .spaces
         case .conversations: .conversations
         case .memory: .memory
+        case .preferences: .preferences
         case .tasks: .tasks
         case .objects: .objects
         case .pages: .pages
@@ -77,6 +81,8 @@ public enum LiveAsk: Equatable, Sendable {
     case forgetMemory
     /// What they say remembered from now on, or not.
     case setRemembering(MemorySummary.Remembering)
+    /// What's set in these over how they arrange what they see; what's left unset stays.
+    case setPreferences(Preferences)
     /// The space with this id archived, by one of its admins.
     case archiveSpace(SpaceID)
     /// The space with this id in use again, by one of its admins.
@@ -136,6 +142,7 @@ extension LiveAsk {
         case memory
         case forgetMemory = "memory.forget"
         case setRemembering = "memory.remembering"
+        case setPreferences = "preferences.set"
         case archiveSpace = "space.archive"
         case unarchiveSpace = "space.unarchive"
         case leaveConversation = "conversation.leave"
@@ -154,6 +161,7 @@ extension LiveAsk {
         case .memory: .memory
         case .forgetMemory: .forgetMemory
         case .setRemembering: .setRemembering
+        case .setPreferences: .setPreferences
         case .archiveSpace: .archiveSpace
         case .unarchiveSpace: .unarchiveSpace
         case .leaveConversation: .leaveConversation

@@ -140,6 +140,32 @@ struct LiveTests {
         #expect(try JSONDecoder().decode(LiveEvent.self, from: JSONEncoder().encode(deleted)) == deleted)
         #expect(deleted.type.rawValue == "conversation.deleted")
     }
+    /// The person's preferences are joined as they are, then come again as they change; what's sent
+    /// to change them sets only what it holds. A space's page order is kept under the space's id.
+    @Test
+    func preferencesRoundTrip() throws {
+        let ref = PushRef(rawValue: UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!)
+        let family = SpaceID(rawValue: "family")
+        let preferences = Preferences(pageOrder: [
+            family: [MadeObjectID(rawValue: "menu"), MadeObjectID(rawValue: "clock")]
+        ])
+        for ask in [LiveAsk.join(.preferences), .leave(.preferences), .setPreferences(preferences)] {
+            let push = LiveCommand.push(ref: ref, ask: ask)
+            #expect(try JSONDecoder().decode(LiveCommand.self, from: JSONEncoder().encode(push)) == push)
+        }
+        let json = try #require(
+            JSONSerialization.jsonObject(
+                with: JSONEncoder().encode(LiveCommand.push(ref: ref, ask: .setPreferences(preferences))))
+                as? [String: Any])
+        #expect(json["ask"] as? String == "preferences.set")
+        let set = try #require(json["preferences"] as? [String: Any])
+        #expect((set["pageOrder"] as? [String: [String]])?["family"] == ["menu", "clock"])
+
+        let event = LiveEvent(payload: .preferences(preferences))
+        #expect(try JSONDecoder().decode(LiveEvent.self, from: JSONEncoder().encode(event)) == event)
+        #expect(event.type.rawValue == "preferences")
+    }
+
     /// A space's objects and pages come as they are, then again as they change; a page comes as
     /// what it shows, or why it can't be shown; a press goes with the layout it was pressed on.
     @Test

@@ -24,11 +24,11 @@ package struct ChatView: View {
         Group {
             switch store.pane {
             case .opening:
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                LoadingScreen()
             case .refused(let failure):
-                ScreenFailureView(failure, what: "This conversation can't be opened")
+                ErrorScreen("This conversation can't be opened", why: failure.words)
             case .empty:
-                ContentUnavailableView("No messages yet", systemImage: "bubble.left.and.bubble.right")
+                EmptyScreen("No messages yet")
             case .nothingOpen, .messages:
                 ScrollView {
                     MessageList(presentation: store.messageList) { send(.turnTapped($0)) }

@@ -14,8 +14,8 @@ struct RootView: View {
         ZStack {
             ColorField()
             switch store.screen {
-            case .chat(let session):
-                MainWindow(session: session, store: store)
+            case .chat:
+                MainWindow(store: store)
                     .transition(.opacity)
             case .card(let card):
                 ScreenCentre {

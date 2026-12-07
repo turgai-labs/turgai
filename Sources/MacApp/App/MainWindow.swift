@@ -9,7 +9,6 @@ import TurgaiModels
 /// or page, beside them, Turgai's field behind. The objects open in a window of their own.
 @ViewAction(for: AppFeature.self)
 struct MainWindow: View {
-    let session: Session
     @Bindable var store: StoreOf<AppFeature>
     @Environment(\.openWindow) private var openWindow
     /// What opens zooming out of where it was asked for.
@@ -38,7 +37,7 @@ struct MainWindow: View {
         } detail: {
             conversation
         }
-        .toolbar { WindowToolbar(initial: store.profile.initial, name: store.profile.me.loaded?.name) }
+        .toolbar { WindowToolbar(initial: store.profile.initial, name: store.profile.currentUser?.name) }
         // The space's field, behind the whole window.
         .background { WorkingField(hue: store.sidebar.shownSpaceHue) }
         // What the agent did for a reply, beside the window's sides.

@@ -35,7 +35,6 @@ private func joins(
 
 @MainActor
 struct SidebarFeatureTests {
-    let session = Session(server: .onThisMac, token: "token", expiresAt: Date(timeIntervalSince1970: 2_000_000))
     let turgai = SpaceSummary(
         id: turgaiSpace, name: "Turgai", permissions: memberMay, status: .active)
     let dinner = Conversation(
@@ -53,9 +52,9 @@ struct SidebarFeatureTests {
         } withDependencies: {
             $0.chat.ask = joins([self.turgai], [self.dinner, self.trip])
             $0.chat.events = { .finished }
-            $0.server.people = { _, _ in [SpacePerson(id: "account-ann", name: "ann", groups: [])] }
+            $0.server.people = { _ in [SpacePerson(id: "account-ann", name: "ann", groups: [])] }
         }
-        await store.send(.signedIn(session)) { $0.session = self.session }
+        await store.send(.signedIn)
         await store.receive(\.loaded) {
             $0.lists.spaces = [self.turgai]
             $0.lists.conversations = [
@@ -65,7 +64,11 @@ struct SidebarFeatureTests {
             $0.selected = self.dinner.id
             $0.shownSpaceID = turgaiSpace
         }
-        await store.receive(\.delegate, .open(dinner.id))
+        await store.receive(\.delegate, .open(dinner.id, in: self.turgai))
+        // The space shown: its tasks followed, and the window told, as it's told their spaces.
+        await store.receive(\.tasks.follow)
+        await store.receive(\.delegate, .shownSpaceChanged(turgaiSpace))
+        await store.receive(\.delegate, .spacesChanged([self.turgai]))
         await store.receive(\.peopleCounted) { $0.peopleCounts[turgaiSpace] = 1 }
         await store.finish()
     }
@@ -78,16 +81,39 @@ struct SidebarFeatureTests {
         var state = SidebarFeature.State()
         state.lists.spaces = [turgai]
         state.shownSpaceID = turgaiSpace
-        let store = TestStore(initialState: state) { SidebarFeature() }
+        let started = LockIsolated<[SpaceID]>([])
+        let store = TestStore(initialState: state) {
+            SidebarFeature()
+        } withDependencies: {
+            $0.server.startConversation = { space in
+                started.withValue { $0.append(space) }
+                throw URLError(.notConnectedToInternet)
+            }
+            // The shown space's tasks: none.
+            $0.chat.ask = { _ in .ok }
+            $0.chat.events = { .finished }
+        }
         let family = SpaceSummary(id: familySpace, name: "Family", permissions: memberMay, status: .active)
         await store.send(.spaceJoined(family)) { $0.lists.spaces = [self.turgai, family] }
+        await store.receive(\.delegate, .spacesChanged([turgai, family]))
         await store.send(.view(.spaceSwitched(familySpace))) { $0.shownSpaceID = familySpace }
+        await store.receive(\.delegate, .switchedSpace)
+        await store.receive(\.tasks.follow)
+        await store.receive(\.delegate, .shownSpaceChanged(familySpace))
+        // It has no conversation of theirs: one is started in it.
+        await store.receive(\.failed) { $0.problem = "Couldn't start a conversation." }
+        #expect(started.value == [familySpace])
         let home = SpaceSummary(id: familySpace, name: "Home", permissions: memberMay, status: .archived)
         await store.send(.spaceListed(home)) { $0.lists.spaces = [self.turgai, home] }
+        await store.receive(\.delegate, .spacesChanged([turgai, home]))
         await store.send(.spaceLeft(familySpace)) {
             $0.lists.spaces = [self.turgai]
             $0.shownSpaceID = turgaiSpace
         }
+        await store.receive(\.tasks.follow)
+        await store.receive(\.delegate, .shownSpaceChanged(turgaiSpace))
+        await store.receive(\.delegate, .spacesChanged([turgai]))
+        await store.finish()
     }
 
     /// With no conversations yet, one is started in the space shown, and opened.
@@ -99,72 +125,94 @@ struct SidebarFeatureTests {
         } withDependencies: {
             $0.chat.ask = joins([self.turgai], [])
             $0.chat.events = { .finished }
-            $0.server.startConversation = { _, space in
+            $0.server.startConversation = { space in
                 started.withValue { $0.append(space) }
                 return self.dinner
             }
         }
-        await store.send(.signedIn(session)) { $0.session = self.session }
+        await store.send(.signedIn)
         await store.receive(\.loaded) {
             $0.lists.spaces = [self.turgai]
             $0.shownSpaceID = turgaiSpace
         }
+        await store.receive(\.tasks.follow)
+        await store.receive(\.delegate, .shownSpaceChanged(turgaiSpace))
+        await store.receive(\.delegate, .spacesChanged([self.turgai]))
         await store.receive(\.started) {
             $0.lists.conversations = [.init(id: self.dinner.id, title: "plan dinner", spaceID: turgaiSpace, people: 1)]
             $0.selected = self.dinner.id
         }
-        await store.receive(\.delegate, .open(dinner.id))
+        await store.receive(\.delegate, .open(dinner.id, in: self.turgai))
+        // Started, it's what they look at.
+        await store.receive(\.delegate, .chosen)
         await store.finish()
         #expect(started.value == [turgaiSpace])
     }
 
     /// While the window's shown, what the connection says about their conversations is heard: one
     /// joined comes first, marked; one deleted goes; the lists a new connection tells replace them,
-    /// the open one, gone, as if left. Closed, it leaves their spaces and conversations.
+    /// the open one, gone, as if left. The shown space's tasks are followed while it's shown.
+    /// Signed out, it leaves their spaces and conversations, and shows nothing.
     @Test
     func whatTheConnectionSaysIsHeard() async {
         let asked = LockIsolated<[LiveAsk]>([])
-        let (events, heard) = AsyncStream.makeStream(of: LiveEvent.self)
+        let connection = Saying()
         let store = TestStore(initialState: SidebarFeature.State()) {
             SidebarFeature()
         } withDependencies: {
             $0.chat.ask = joins([self.turgai], [self.dinner], asked: asked)
-            $0.chat.events = { events }
-            $0.server.people = { _, _ in [SpacePerson(id: "account-ann", name: "ann", groups: [])] }
+            $0.chat.events = connection.events
+            $0.server.people = { _ in [SpacePerson(id: "account-ann", name: "ann", groups: [])] }
         }
-        let shown = await store.send(.signedIn(session)) { $0.session = self.session }
+        await store.send(.signedIn)
         await store.receive(\.loaded) {
             $0.lists.spaces = [self.turgai]
             $0.lists.conversations = [.init(id: self.dinner.id, title: "plan dinner", spaceID: turgaiSpace, people: 1)]
             $0.selected = self.dinner.id
             $0.shownSpaceID = turgaiSpace
         }
-        await store.receive(\.delegate, .open(dinner.id))
+        await store.receive(\.delegate, .open(dinner.id, in: self.turgai))
+        await store.receive(\.tasks.follow)
+        await store.receive(\.delegate, .shownSpaceChanged(turgaiSpace))
+        await store.receive(\.delegate, .spacesChanged([self.turgai]))
         await store.receive(\.peopleCounted) { $0.peopleCounts[turgaiSpace] = 1 }
 
-        heard.yield(LiveEvent(payload: .conversationJoined(conversation: trip)))
+        connection.say(.conversationJoined(conversation: trip))
         await store.receive(\.conversationJoined) {
             $0.lists.conversations.insert(
                 .init(id: self.trip.id, title: "trip", spaceID: turgaiSpace, people: 1, unread: true), at: 0)
         }
-        heard.yield(LiveEvent(payload: .conversationDeleted(conversationID: trip.id)))
+        connection.say(.conversationDeleted(conversationID: trip.id))
         await store.receive(\.conversationLeft) { $0.lists.conversations.remove(id: self.trip.id) }
 
-        heard.yield(LiveEvent(payload: .conversations(conversations: [trip])))
+        connection.say(.conversations(conversations: [trip]))
         await store.receive(\.conversationsRead) {
             $0.lists.conversations = [.init(id: self.trip.id, title: "trip", spaceID: turgaiSpace, people: 1)]
             $0.selected = self.trip.id
         }
-        await store.receive(\.delegate, .open(trip.id))
+        await store.receive(\.delegate, .open(trip.id, in: self.turgai))
         let family = SpaceSummary(id: familySpace, name: "Family", permissions: memberMay, status: .active)
-        heard.yield(LiveEvent(payload: .spaces(spaces: [family])))
+        connection.say(.spaces(spaces: [family]))
         await store.receive(\.spacesRead) {
             $0.lists.spaces = [family]
             $0.shownSpaceID = familySpace
         }
-        await shown.cancel()
+        await store.receive(\.tasks.follow)
+        await store.receive(\.delegate, .shownSpaceChanged(familySpace))
+        await store.receive(\.delegate, .spacesChanged([family]))
+        // Signed out: nothing of theirs heard or shown any more.
+        await store.send(.signedOut) { $0 = SidebarFeature.State() }
+        await store.receive(\.tasks.follow)
+        await store.receive(\.delegate, .shownSpaceChanged(nil))
+        await store.receive(\.delegate, .spacesChanged([]))
         await store.finish()
-        #expect(asked.value == [.join(.spaces), .join(.conversations), .leave(.spaces), .leave(.conversations)])
+        #expect(
+            asked.value == [
+                .join(.spaces), .join(.conversations),
+                .join(.tasks(space: turgaiSpace)), .leave(.tasks(space: turgaiSpace)),
+                .join(.tasks(space: familySpace)), .leave(.tasks(space: familySpace)),
+                .leave(.spaces), .leave(.conversations),
+            ])
     }
 
     /// Something said in another conversation brings it to the top, marked, until it's opened.
@@ -175,7 +223,10 @@ struct SidebarFeatureTests {
             .init(id: dinner.id, title: "plan dinner", spaceID: turgaiSpace, people: 1),
             .init(id: trip.id, title: "trip", spaceID: turgaiSpace, people: 1),
         ]
+        state.lists.spaces = [turgai]
         state.selected = dinner.id
+        state.shownSpaceID = turgaiSpace
+        state.peopleCounts = [turgaiSpace: 1]
         let store = TestStore(initialState: state) { SidebarFeature() }
 
         let changed = Conversation(
@@ -188,10 +239,9 @@ struct SidebarFeatureTests {
         }
         await store.send(.view(.selected(trip.id))) {
             $0.selected = self.trip.id
-            $0.shownSpaceID = turgaiSpace
             $0.lists.conversations[id: self.trip.id]?.unread = false
         }
-        await store.receive(\.delegate, .open(trip.id))
+        await store.receive(\.delegate, .open(trip.id, in: self.turgai))
         await store.finish()
     }
 
@@ -200,13 +250,12 @@ struct SidebarFeatureTests {
     func aConversationIsRenamed() async {
         let titled = LockIsolated<[String]>([])
         var state = SidebarFeature.State()
-        state.session = session
         state.lists.spaces = [turgai]
         state.lists.conversations = [.init(id: dinner.id, title: "plan dinner", spaceID: turgaiSpace, people: 1)]
         let store = TestStore(initialState: state) {
             SidebarFeature()
         } withDependencies: {
-            $0.server.titleConversation = { _, _, _, title in titled.withValue { $0.append(title) } }
+            $0.server.titleConversation = { _, _, title in titled.withValue { $0.append(title) } }
         }
 
         await store.send(.view(.conversationMenuPicked(dinner.id, .rename))) {
@@ -240,34 +289,36 @@ struct SidebarFeatureTests {
         let joined = LockIsolated<[SpaceInviteLink]>([])
         let made = LockIsolated<[BotConfiguration]>([])
         var state = SidebarFeature.State()
-        state.session = session
         state.lists.spaces = [turgai]
         state.lists.conversations = [.init(id: dinner.id, title: "plan dinner", spaceID: familySpace, people: 1)]
         let store = TestStore(initialState: state) {
             SidebarFeature()
         } withDependencies: {
-            $0.server.makeSpace = { _, _, bot in
+            // Each space shown's tasks: none.
+            $0.chat.ask = { _ in .ok }
+            $0.chat.events = { .finished }
+            $0.server.makeSpace = { _, bot in
                 made.withValue { $0.append(bot) }
                 return family
             }
-            $0.server.models = { _, _ in .found(["llama3"]) }
+            $0.server.models = { _ in .found(["llama3"]) }
             $0.continuousClock = ImmediateClock()
-            $0.server.joinSpace = { _, link in
+            $0.server.joinSpace = { link in
                 joined.withValue { $0.append(link) }
                 guard link.token == "good" else { throw URLError(.badServerResponse) }
                 return work
             }
-            $0.server.startConversation = { _, _ in self.trip }
+            $0.server.startConversation = { _ in self.trip }
         }
-        let adding = SidebarFeature.AddSpace.State(session: session)
+        let adding = SidebarFeature.AddSpace.State()
 
         await store.send(.view(.addSpaceTapped)) { $0.destination = .addSpace(adding) }
         await store.send(.destination(.presented(.addSpace(.binding(.set(\.text, "Family")))))) {
-            $0.destination = .addSpace(.init(session: self.session, text: "Family"))
+            $0.destination = .addSpace(.init(text: "Family"))
         }
         // A name: Next, and its bot, as the bot step writes it.
-        var named = SidebarFeature.AddSpace.State(session: session, text: "Family")
-        named.bot = BotForm.State(session: session, name: "Family")
+        var named = SidebarFeature.AddSpace.State(text: "Family")
+        named.bot = BotForm.State(name: "Family")
         await store.send(.destination(.presented(.addSpace(.view(.confirmTapped))))) {
             $0.destination = .addSpace(named)
         }
@@ -287,49 +338,58 @@ struct SidebarFeatureTests {
             $0.shownSpaceID = familySpace
             $0.selected = self.dinner.id
         }
-        await store.receive(\.delegate, .open(dinner.id))
+        await store.receive(\.delegate, .open(dinner.id, in: family))
+        await store.receive(\.tasks.follow)
+        await store.receive(\.delegate, .shownSpaceChanged(familySpace))
+        await store.receive(\.delegate, .spacesChanged([turgai, family]))
 
         // A link that isn't an invite names no space, and can't be confirmed.
         await store.send(.view(.addSpaceTapped)) { $0.destination = .addSpace(adding) }
         await store.send(.destination(.presented(.addSpace(.binding(.set(\.text, "turgai://join/family/x")))))) {
-            $0.destination = .addSpace(.init(session: self.session, text: "turgai://join/family/x"))
+            $0.destination = .addSpace(.init(text: "turgai://join/family/x"))
         }
         #expect(store.state.destination?.addSpace?.intent == nil)
         await store.send(.destination(.presented(.addSpace(.view(.confirmTapped)))))
         // An invite's link: Join, and one used up says so.
         let bad = "turgai://join/\(space)/bad"
         await store.send(.destination(.presented(.addSpace(.binding(.set(\.text, bad)))))) {
-            $0.destination = .addSpace(.init(session: self.session, text: bad))
+            $0.destination = .addSpace(.init(text: bad))
         }
         #expect(store.state.destination?.addSpace?.confirmTitle == "Join")
         await store.send(.destination(.presented(.addSpace(.view(.confirmTapped))))) {
-            $0.destination = .addSpace(.init(session: self.session, text: bad, adding: true))
+            $0.destination = .addSpace(.init(text: bad, adding: true))
         }
         await store.receive(\.destination.presented.addSpace.failed) {
             $0.destination = .addSpace(
                 .init(
-                    session: self.session, text: bad,
+                    text: bad,
                     error: "That link didn't work: it may be used up or out of date."))
         }
         let good = "turgai://join/\(space)/good"
         await store.send(.destination(.presented(.addSpace(.binding(.set(\.text, good)))))) {
-            $0.destination = .addSpace(.init(session: self.session, text: good))
+            $0.destination = .addSpace(.init(text: good))
         }
         await store.send(.destination(.presented(.addSpace(.view(.confirmTapped))))) {
-            $0.destination = .addSpace(.init(session: self.session, text: good, adding: true))
+            $0.destination = .addSpace(.init(text: good, adding: true))
         }
         await store.receive(\.destination.presented.addSpace.delegate, .added(work)) {
             $0.destination = nil
             $0.lists.spaces = [self.turgai, family, work]
             $0.shownSpaceID = work.id
         }
+        await store.receive(\.tasks.follow)
+        await store.receive(\.delegate, .shownSpaceChanged(work.id))
+        await store.receive(\.delegate, .spacesChanged([turgai, family, work]))
         await store.receive(\.started) {
             $0.lists.conversations.insert(
                 .init(id: self.trip.id, title: "trip", spaceID: turgaiSpace, people: 1), at: 0)
             $0.selected = self.trip.id
             $0.shownSpaceID = turgaiSpace
         }
-        await store.receive(\.delegate, .open(trip.id))
+        await store.receive(\.delegate, .open(trip.id, in: self.turgai))
+        await store.receive(\.delegate, .chosen)
+        await store.receive(\.tasks.follow)
+        await store.receive(\.delegate, .shownSpaceChanged(turgaiSpace))
         await store.finish()
         #expect(joined.value.map(\.token) == ["bad", "good"])
         #expect(
@@ -345,14 +405,13 @@ struct SidebarFeatureTests {
     func aSpacesSettingsPushTheirPages() async {
         let family = SpaceSummary(id: familySpace, name: "Family", permissions: adminMay, status: .active)
         var state = SidebarFeature.State()
-        state.session = session
         state.lists.spaces = [family]
         state.shownSpaceID = familySpace
         let store = TestStore(initialState: state) {
             SidebarFeature()
         } withDependencies: {
-            $0.server.bots = { _, _ in [] }
-            $0.server.renameSpace = { _, id, name in
+            $0.server.bots = { _ in [] }
+            $0.server.renameSpace = { id, name in
                 SpaceSummary(id: id, name: name, permissions: adminMay, status: .active)
             }
         }
@@ -360,10 +419,10 @@ struct SidebarFeatureTests {
         let items = store.state.shownSpaceMenu
         #expect(items.contains(.bots) && items.contains(.rename))
         await store.send(.view(.spaceMenuPicked(.settings))) {
-            $0.destination = .settings(.init(session: self.session, space: family, items: items, people: nil))
+            $0.destination = .settings(.init(space: family, items: items, people: nil))
         }
         await store.send(.destination(.presented(.settings(.view(.picked(.bots)))))) {
-            $0.destination?.modify(\.settings) { $0.path[id: 0] = .bots(.init(session: self.session, space: family)) }
+            $0.destination?.modify(\.settings) { $0.path[id: 0] = .bots(.init(space: family)) }
         }
         await store.receive(\.destination.presented.settings.path)
         await store.receive(\.destination.presented.settings.path)
@@ -389,6 +448,7 @@ struct SidebarFeatureTests {
             $0.lists.spaces = [home]
             $0.destination?.modify(\.settings) { $0.space = home }
         }
+        await store.receive(\.delegate, .spacesChanged([home]))
     }
 
     /// Bots… lists the shown space's bots; one added, changed, made main or removed is saved, and
@@ -403,28 +463,28 @@ struct SidebarFeatureTests {
             id: BotID(rawValue: "chef"), name: "Chef", instructions: "Cook.", provider: .openAI, address: nil,
             hasKey: true, model: "gpt-5", contextWindow: nil, isMain: false)
         let saved = LockIsolated<[String]>([])
-        let store = TestStore(initialState: SidebarFeature.SpaceBots.State(session: session, space: family)) {
+        let store = TestStore(initialState: SidebarFeature.SpaceBots.State(space: family)) {
             SidebarFeature.SpaceBots()
         } withDependencies: {
-            $0.server.bots = { _, _ in saved.value.isEmpty ? [helper] : [helper, chef] }
-            $0.server.addBot = { _, space, bot in
+            $0.server.bots = { _ in saved.value.isEmpty ? [helper] : [helper, chef] }
+            $0.server.addBot = { space, bot in
                 saved.withValue { $0.append("added \(bot.name) to \(space.rawValue)") }
                 return chef
             }
-            $0.server.changeBot = { _, _, id, bot in
+            $0.server.changeBot = { _, id, bot in
                 guard bot.model.apiKey == nil else { throw ServerRefusal(error: ChatError(code: "x", message: "No.")) }
                 saved.withValue { $0.append("changed \(id.rawValue): \(bot.name)") }
                 return chef
             }
-            $0.server.chooseMainBot = { _, _, id in saved.withValue { $0.append("main \(id.rawValue)") } }
-            $0.server.removeBot = { _, _, id in saved.withValue { $0.append("removed \(id.rawValue)") } }
-            $0.server.models = { _, _ in .found(["gpt-5"]) }
+            $0.server.chooseMainBot = { _, id in saved.withValue { $0.append("main \(id.rawValue)") } }
+            $0.server.removeBot = { _, id in saved.withValue { $0.append("removed \(id.rawValue)") } }
+            $0.server.models = { _ in .found(["gpt-5"]) }
             $0.continuousClock = ImmediateClock()
         }
 
         await store.send(.shown)
         await store.receive(\.read) { $0.bots = [helper] }
-        await store.send(.view(.addTapped)) { $0.editing = BotForm.State(session: self.session) }
+        await store.send(.view(.addTapped)) { $0.editing = BotForm.State() }
         await store.receive(\.editing.presented.shown) { $0.editing?.models = .asking }
         await store.receive(\.editing.presented.modelsAnswered) {
             $0.editing?.models = .found(["gpt-5"])
@@ -442,7 +502,7 @@ struct SidebarFeatureTests {
         // Past here, the provider is asked for its models again, which isn't what's checked.
         store.exhaustivity = .off
         await store.send(.view(.changeTapped(chef))) {
-            $0.editing = BotForm.State(session: self.session, changing: chef, in: familySpace)
+            $0.editing = BotForm.State(changing: chef, in: familySpace)
         }
         await store.send(.editing(.presented(.binding(.set(\.apiKey, "sk-new")))))
         await store.send(.view(.saveTapped))
@@ -470,12 +530,12 @@ struct SidebarFeatureTests {
             id: "kids", label: "Kids", enabled: true, platform: .telegram(chatIDs: [42]), hasToken: true,
             running: true, stopped: nil)
         let saved = LockIsolated<[ConnectionSettings]>([])
-        let store = TestStore(initialState: SidebarFeature.SpaceConnections.State(session: session, space: family)) {
+        let store = TestStore(initialState: SidebarFeature.SpaceConnections.State(space: family)) {
             SidebarFeature.SpaceConnections()
         } withDependencies: {
-            $0.server.connections = { _, _ in saved.value.isEmpty ? [] : [kids] }
-            $0.server.addConnection = { _, _, settings in saved.withValue { $0.append(settings) } }
-            $0.server.changeConnection = { _, _, _, settings in saved.withValue { $0.append(settings) } }
+            $0.server.connections = { _ in saved.value.isEmpty ? [] : [kids] }
+            $0.server.addConnection = { _, settings in saved.withValue { $0.append(settings) } }
+            $0.server.changeConnection = { _, _, settings in saved.withValue { $0.append(settings) } }
         }
 
         await store.send(.shown)
@@ -518,25 +578,24 @@ struct SidebarFeatureTests {
         let copied = LockIsolated<[String]>([])
         let makes = LockIsolated(0)
         var state = SidebarFeature.State()
-        state.session = session
         state.lists.spaces = [family]
         state.shownSpaceID = familySpace
         let store = TestStore(initialState: state) {
             SidebarFeature()
         } withDependencies: {
-            $0.server.makeInvite = { _, space in
+            $0.server.makeInvite = { space in
                 makes.withValue { $0 += 1 }
                 guard makes.value == 1 else { throw URLError(.badServerResponse) }
                 return SpaceInviteOffer(id: "invite", token: "abc", link: link, expiresAt: nil)
             }
             $0.pasteboard.copy = { text in copied.withValue { $0.append(text) } }
         }
-        let inviting = SidebarFeature.Inviting.State(session: session, space: family)
+        let inviting = SidebarFeature.Inviting.State(space: family)
 
         await store.send(.view(.spaceMenuPicked(.invite))) { $0.destination = .inviting(inviting) }
         await store.receive(\.destination.presented.inviting.shown)
         await store.receive(\.destination.presented.inviting.made) {
-            $0.destination = .inviting(.init(session: self.session, space: family, invite: .made(link: link)))
+            $0.destination = .inviting(.init(space: family, invite: .made(link: link)))
         }
         await store.send(.destination(.presented(.inviting(.view(.copyTapped)))))
         await store.finish()
@@ -546,7 +605,7 @@ struct SidebarFeatureTests {
         await store.send(.view(.spaceMenuPicked(.invite))) { $0.destination = .inviting(inviting) }
         await store.receive(\.destination.presented.inviting.shown)
         await store.receive(\.destination.presented.inviting.failed) {
-            $0.destination = .inviting(.init(session: self.session, space: family, invite: .failed))
+            $0.destination = .inviting(.init(space: family, invite: .failed))
         }
     }
 
@@ -583,7 +642,6 @@ struct SidebarFeatureTests {
         let work = SpaceSummary(id: workSpace, name: "Work", permissions: memberMay, status: .active)
         let started = LockIsolated<[SpaceID]>([])
         var state = SidebarFeature.State()
-        state.session = session
         state.lists.spaces = [turgai, family, work]
         state.lists.conversations = [
             .init(id: dinner.id, title: "plan dinner", spaceID: familySpace, people: 1),
@@ -618,24 +676,38 @@ struct SidebarFeatureTests {
         let store = TestStore(initialState: state) {
             SidebarFeature()
         } withDependencies: {
-            $0.server.startConversation = { _, space in
+            $0.server.startConversation = { space in
                 started.withValue { $0.append(space) }
                 return lunch
             }
+            $0.server.people = { _ in [] }
+            // Each space shown's tasks: none.
+            $0.chat.ask = { _ in .ok }
+            $0.chat.events = { .finished }
         }
         await store.send(.view(.spaceSwitched(familySpace)))
+        await store.receive(\.delegate, .switchedSpace)
         await store.send(.view(.spaceSwitched(turgaiSpace))) {
             $0.shownSpaceID = turgaiSpace
             $0.selected = self.trip.id
             $0.lists.conversations[id: self.trip.id]?.unread = false
         }
-        await store.receive(\.delegate, .open(trip.id))
+        await store.receive(\.delegate, .open(trip.id, in: self.turgai))
+        await store.receive(\.delegate, .switchedSpace)
+        await store.receive(\.tasks.follow)
+        await store.receive(\.delegate, .shownSpaceChanged(turgaiSpace))
+        await store.receive(\.peopleCounted) { $0.peopleCounts[turgaiSpace] = 0 }
         await store.send(.view(.spaceSwitched(workSpace))) { $0.shownSpaceID = workSpace }
+        await store.receive(\.delegate, .switchedSpace)
+        await store.receive(\.tasks.follow)
+        await store.receive(\.delegate, .shownSpaceChanged(workSpace))
         await store.receive(\.started) {
             $0.lists.conversations.insert(.init(id: lunch.id, spaceID: workSpace, people: 1), at: 0)
             $0.selected = lunch.id
         }
-        await store.receive(\.delegate, .open(lunch.id))
+        await store.receive(\.delegate, .open(lunch.id, in: work))
+        await store.receive(\.delegate, .chosen)
+        await store.receive(\.peopleCounted) { $0.peopleCounts[workSpace] = 0 }
         await store.finish()
         #expect(started.value == [workSpace])
     }
@@ -653,7 +725,6 @@ struct SidebarFeatureTests {
             id: turgaiSpace, name: "Turgai", permissions: adminMay, status: .active)
         let row = SidebarFeature.Row(id: dinner.id, title: "plan dinner", spaceID: familySpace, people: 1)
         var state = SidebarFeature.State()
-        state.session = session
         state.lists.spaces = [ours, family]
         state.lists.conversations = [row, .init(id: trip.id, title: "trip", spaceID: turgaiSpace, people: 1)]
         state.selected = dinner.id
@@ -663,7 +734,11 @@ struct SidebarFeatureTests {
             SidebarFeature()
         } withDependencies: {
             $0.chat.ask = { ask in
-                asks.withValue { $0.append(ask) }
+                // What's asked of the space and its conversations; the shown space's tasks, none.
+                switch ask {
+                case .join, .leave: break
+                default: asks.withValue { $0.append(ask) }
+                }
                 return .ok
             }
         }
@@ -676,7 +751,10 @@ struct SidebarFeatureTests {
             $0.selected = self.trip.id
         }
         await store.receive(\.delegate, .spaceChanged(archived))
-        await store.receive(\.delegate, .open(trip.id))
+        await store.receive(\.delegate, .open(trip.id, in: ours))
+        await store.receive(\.tasks.follow)
+        await store.receive(\.delegate, .shownSpaceChanged(turgaiSpace))
+        await store.receive(\.delegate, .spacesChanged([ours, archived]))
         #expect(store.state.spaceChoices.map(\.id) == [turgaiSpace])
         #expect(store.state.spaceSections.map(\.status) == [.active, .archived])
 
@@ -684,7 +762,10 @@ struct SidebarFeatureTests {
             $0.shownSpaceID = familySpace
             $0.selected = self.dinner.id
         }
-        await store.receive(\.delegate, .open(dinner.id))
+        await store.receive(\.delegate, .open(dinner.id, in: archived))
+        await store.receive(\.delegate, .switchedSpace)
+        await store.receive(\.tasks.follow)
+        await store.receive(\.delegate, .shownSpaceChanged(familySpace))
         #expect(store.state.shownSpaceIsArchived)
         #expect(!store.state.canStartConversation)
         #expect(store.state.shownSpaceMenu == [.unarchive])
@@ -702,6 +783,7 @@ struct SidebarFeatureTests {
         await store.send(.view(.spaceMenuPicked(.unarchive)))
         await store.receive(\.spaceStatusChanged) { $0.lists.spaces = [ours, family] }
         await store.receive(\.delegate, .spaceChanged(family))
+        await store.receive(\.delegate, .spacesChanged([ours, family]))
         await store.finish()
         #expect(
             asks.value == [
@@ -724,7 +806,6 @@ struct SidebarFeatureTests {
         let refused = LockIsolated(true)
         let row = SidebarFeature.Row(id: dinner.id, title: "plan dinner", spaceID: familySpace, people: 1)
         var state = SidebarFeature.State()
-        state.session = session
         state.lists.spaces = [family]
         state.lists.conversations = [row, .init(id: lunch, title: "lunch", spaceID: familySpace, people: 3)]
         state.selected = dinner.id
@@ -749,7 +830,7 @@ struct SidebarFeatureTests {
             $0.selected = lunch
             $0.problem = nil
         }
-        await store.receive(\.delegate, .open(lunch))
+        await store.receive(\.delegate, .open(lunch, in: family))
         await store.finish()
     }
 
@@ -759,7 +840,6 @@ struct SidebarFeatureTests {
     func theSpacesListFindsASpace() async {
         let work = SpaceSummary(id: workSpace, name: "Work", permissions: memberMay, status: .archived)
         var state = SidebarFeature.State()
-        state.session = session
         state.lists.spaces = [turgai, work]
         state.lists.conversations = [
             .init(id: dinner.id, title: "plan dinner", spaceID: turgaiSpace, people: 1),
@@ -768,7 +848,13 @@ struct SidebarFeatureTests {
         state.selected = dinner.id
         state.shownSpaceID = turgaiSpace
         state.peopleCounts = [turgaiSpace: 1, workSpace: 1]
-        let store = TestStore(initialState: state) { SidebarFeature() }
+        let store = TestStore(initialState: state) {
+            SidebarFeature()
+        } withDependencies: {
+            // The shown space's tasks: none.
+            $0.chat.ask = { _ in .ok }
+            $0.chat.events = { .finished }
+        }
 
         await store.send(.view(.spacesTapped)) { $0.destination = .choosingSpace(.init()) }
         #expect(store.state.spaceSections.map(\.status) == [.active, .archived])
@@ -789,7 +875,9 @@ struct SidebarFeatureTests {
             $0.shownSpaceID = workSpace
             $0.selected = self.trip.id
         }
-        await store.receive(\.delegate, .open(trip.id))
+        await store.receive(\.delegate, .open(trip.id, in: work))
+        await store.receive(\.tasks.follow)
+        await store.receive(\.delegate, .shownSpaceChanged(workSpace))
         await store.finish()
     }
 }
@@ -811,18 +899,23 @@ struct ChatOpeningTests {
             ChatFeature()
         } withDependencies: {
             $0.chat.send = { command in sent.withValue { $0.append(command) } }
+            // Who's in it, and in its space: no one.
+            $0.server.participants = { _, _ in [] }
+            $0.server.people = { _ in [] }
         }
 
         let turgai = SpaceSummary(
             id: turgaiSpace, name: "Turgai", permissions: memberMay, status: .active)
-        // Opened, its message field has the keyboard.
+        // Opened.
         await store.send(.open(trip, in: turgai)) {
             $0.open = ChatFeature.OpenConversation(id: trip)
             $0.space = turgai
-            $0.composerFocused = true
         }
         #expect(sent.value == [.open(spaceID: turgaiSpace, conversationID: trip)])
         #expect(store.state.pane == .opening)
+
+        // Who's in it, and in its space, read for `@`, come in either order: not what's checked here.
+        store.exhaustivity = .off(showSkippedAssertions: false)
 
         let late = Message(id: MessageID(), role: .user, text: "late", at: Date(timeIntervalSince1970: 2))
         await store.send(
@@ -907,9 +1000,8 @@ struct MentionTests {
     func mentioningSomeoneFromTheSpaceBringsThemIn() async {
         let bob = ParticipantSummary(kind: .person, id: "account-bob", name: "bob")
         let cat = ParticipantSummary(kind: .person, id: "account-cat", name: "cat")
-        let session = Session(server: .onThisMac, token: "token", expiresAt: Date(timeIntervalSince1970: 2_000_000))
         var state = ChatFeature.State(
-            connection: .connected(botID: BotID(rawValue: "conversation")), session: session,
+            connection: .connected(botID: BotID(rawValue: "conversation")),
             space: SpaceSummary(id: familySpace, name: "Family", permissions: memberMay, status: .active),
             open: .told(ConversationID(rawValue: "dinner"), participants: [bob], you: "account-ann"))
         state.open?.spacePeople = [
@@ -942,7 +1034,7 @@ struct MentionTests {
             $0.chat.send = { _ in }
             $0.uuid = .incrementing
             $0.date = .constant(Date(timeIntervalSince1970: 2))
-            $0.server.participants = { _, _, _ in [bob, cat] }
+            $0.server.participants = { _, _ in [bob, cat] }
         }
         await store.send(.view(.mentioned(cat))) {
             $0.draft = "@cat "
