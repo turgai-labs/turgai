@@ -29,8 +29,8 @@ struct ConversationTurnsTests {
     func linkedTurnsComeBackUnderTheConversationsIds() throws {
         let call = ToolCall(id: "call-1", name: "weather", arguments: GeneratedContent(properties: [:]))
         let result = ToolResult(toolCallID: "call-1", name: "weather", output: .text("fog"))
-        let first = TurgaiConversations.TurnID()
-        let second = TurgaiConversations.TurnID()
+        let first = AnswerID()
+        let second = AnswerID()
         let events: [AgentEvent] = [
             .history(.received(input("weather?", at: 1), turn: Hail.TurnID("a1"))),
             .history(.called(call, at: Date(timeIntervalSince1970: 2))),
@@ -51,7 +51,7 @@ struct ConversationTurnsTests {
             from: try AgentHistory(journal: events),
             links: [AgentTurnID(rawValue: "a1"): first, AgentTurnID(rawValue: "a3"): second])
 
-        #expect(turns.map(\.id) == [first, second])
+        #expect(turns.map(\.id) == [RoundID(first), RoundID(second)])
         #expect(turns.first?.message == "weather?")
         #expect(turns.first?.steps.count == 2)
         #expect(turns.first?.outcome == .replied("Foggy.", at: Date(timeIntervalSince1970: 4)))

@@ -35,7 +35,7 @@ public enum TelegramInboundEvent: Equatable, Sendable {
     case message(
         InboundMessage,
         telegramMessageID: Int64,
-        turnID: TurnID,
+        turnID: TelegramRoundID,
         supportsDrafts: Bool
     )
     case start(
@@ -135,15 +135,15 @@ public struct TelegramDeliveryConfiguration: Sendable, Equatable {
 public actor TelegramEventPublisher {
     private struct DraftKey: Hashable, Sendable {
         let conversationID: ConversationID
-        let turnID: TurnID
+        let turnID: TelegramRoundID
     }
 
     private let client: TelegramAPIClient
     private let maximumTextLength: Int
     private let delivery: TelegramDeliveryConfiguration
     private let clock = ContinuousClock()
-    private var sourceMessageIDs: [ConversationID: [TurnID: Int64]] = [:]
-    private var draftIDs: [ConversationID: [TurnID: Int64]] = [:]
+    private var sourceMessageIDs: [ConversationID: [TelegramRoundID: Int64]] = [:]
+    private var draftIDs: [ConversationID: [TelegramRoundID: Int64]] = [:]
     private var draftEnabledConversations: Set<ConversationID> = []
     private var lastSentDraftText: [DraftKey: String] = [:]
     private var lastTypingActionReservation: [ConversationID: ContinuousClock.Instant] = [:]
@@ -169,7 +169,8 @@ public actor TelegramEventPublisher {
             switch reply {
             case .step:
                 break
-            case .started(let conversationID, let turnID):
+            case .started(let conversationID, let round):
+                let turnID = TelegramRoundID(round)
                 await setReaction(
                     .thinking,
                     conversationID: conversationID,
@@ -177,7 +178,8 @@ public actor TelegramEventPublisher {
                 )
                 try await sendTypingAction(for: conversationID)
 
-            case .phase(let conversationID, let turnID, let phase):
+            case .phase(let conversationID, let round, let phase):
+                let turnID = TelegramRoundID(round)
                 switch phase {
                 case .thinking:
                     await setReaction(
@@ -195,7 +197,8 @@ public actor TelegramEventPublisher {
                     try await sendTypingAction(for: conversationID)
                 }
 
-            case .partial(let conversationID, let turnID, let text):
+            case .partial(let conversationID, let round, let text):
+                let turnID = TelegramRoundID(round)
                 guard draftEnabledConversations.contains(conversationID) else {
                     return
                 }
@@ -211,7 +214,8 @@ public actor TelegramEventPublisher {
                 try await client.sendMessageDraft(chatID, draftID, html, .html)
                 lastSentDraftText[key] = html
 
-            case .keepAlive(let conversationID, let turnID, let phase):
+            case .keepAlive(let conversationID, let round, let phase):
+                let turnID = TelegramRoundID(round)
                 guard phase == .thinking || phase == .typing else { return }
                 if draftEnabledConversations.contains(conversationID),
                     let html = lastSentDraftText[
@@ -236,7 +240,8 @@ public actor TelegramEventPublisher {
             case .status(let conversationID, _, _):
                 try await sendTypingAction(for: conversationID)
 
-            case .finished(let conversationID, let turnID, let text, _):
+            case .finished(let conversationID, let round, let text, _):
+                let turnID = TelegramRoundID(round)
                 let chatID = try chatID(for: conversationID)
                 let replyTo = replyParameters(
                     conversationID: conversationID,
@@ -261,7 +266,8 @@ public actor TelegramEventPublisher {
                 draftIDs[conversationID]?[turnID] = nil
                 lastSentDraftText[DraftKey(conversationID: conversationID, turnID: turnID)] = nil
 
-            case .completed(let conversationID, let turnID):
+            case .completed(let conversationID, let round):
+                let turnID = TelegramRoundID(round)
                 _ = try chatID(for: conversationID)
                 await setReaction(
                     nil,
@@ -272,7 +278,8 @@ public actor TelegramEventPublisher {
                 draftIDs[conversationID]?[turnID] = nil
                 lastSentDraftText[DraftKey(conversationID: conversationID, turnID: turnID)] = nil
 
-            case .failed(let conversationID, let turnID, let text):
+            case .failed(let conversationID, let round, let text):
+                let turnID = round.map(TelegramRoundID.init)
                 let chatID = try chatID(for: conversationID)
                 let replyTo = replyParameters(
                     conversationID: conversationID,
@@ -310,7 +317,8 @@ public actor TelegramEventPublisher {
             {
                 _ = try await sendMessage(text: chunk, chatID: chatID, replyParameters: nil)
             }
-        case .notice(let conversationID, let turnID, let text):
+        case .notice(let conversationID, let round, let text):
+            let turnID = round.map(TelegramRoundID.init)
             let chatID = try chatID(for: conversationID)
             let replyTo = replyParameters(
                 conversationID: conversationID,
@@ -327,7 +335,8 @@ public actor TelegramEventPublisher {
                 )
             }
 
-        case .noticeWithActions(let conversationID, let turnID, let text, let actions):
+        case .noticeWithActions(let conversationID, let round, let text, let actions):
+            let turnID = round.map(TelegramRoundID.init)
             let chatID = try chatID(for: conversationID)
             let replyTo = replyParameters(
                 conversationID: conversationID,
@@ -415,7 +424,7 @@ public actor TelegramEventPublisher {
     public func markSeen(
         conversationID: ConversationID,
         telegramMessageID: Int64,
-        turnID: TurnID
+        turnID: TelegramRoundID
     ) async throws {
         sourceMessageIDs[conversationID, default: [:]][turnID] = telegramMessageID
         let chatID = try chatID(for: conversationID)
@@ -578,7 +587,7 @@ public actor TelegramEventPublisher {
 
     private func draftID(
         for conversationID: ConversationID,
-        turnID: TurnID
+        turnID: TelegramRoundID
     ) -> Int64 {
         if let draftID = draftIDs[conversationID]?[turnID] {
             return draftID
@@ -592,7 +601,7 @@ public actor TelegramEventPublisher {
 
     private func replyParameters(
         conversationID: ConversationID,
-        turnID: TurnID?
+        turnID: TelegramRoundID?
     ) -> TelegramReplyParameters? {
         guard let turnID,
             let messageID = sourceMessageIDs[conversationID]?[turnID]
@@ -617,7 +626,7 @@ public actor TelegramEventPublisher {
     private func setReaction(
         _ reaction: TelegramReaction?,
         conversationID: ConversationID,
-        turnID: TurnID
+        turnID: TelegramRoundID
     ) async {
         guard let messageID = sourceMessageIDs[conversationID]?[turnID],
             let chatID = try? chatID(for: conversationID)

@@ -42,7 +42,7 @@ struct TelegramTests {
                     replyToMessage: replied.map { TelegramRepliedMessage(messageID: 1, from: $0) }))
             guard
                 case .message(let message, _, _, _) = TelegramBot.event(
-                    for: update, conversationChannel: ChannelID("telegram"), messageID: MessageID(), turnID: TurnID(),
+                    for: update, conversationChannel: ChannelID("telegram"), messageID: MessageID(), turnID: TelegramRoundID(),
                     bot: bot, usernames: ["bob": bob.id])
             else { return nil }
             return message.to
@@ -89,7 +89,7 @@ struct TelegramTests {
                 ),
                 conversationChannel: ChannelID("telegram"),
                 messageID: MessageID(rawValue: UUID()),
-                turnID: TurnID()
+                turnID: TelegramRoundID()
             )
         }
 
@@ -117,7 +117,7 @@ struct TelegramTests {
                     updateID: 1, message: TelegramMessage(messageID: 1, from: user, chat: chat, date: 100, text: text)),
                 conversationChannel: ChannelID("telegram"),
                 messageID: MessageID(rawValue: UUID()),
-                turnID: TurnID()
+                turnID: TelegramRoundID()
             )
         }
 
@@ -155,7 +155,7 @@ struct TelegramTests {
             ),
             conversationChannel: ChannelID("telegram"),
             messageID: MessageID(rawValue: UUID()),
-            turnID: TurnID()
+            turnID: TelegramRoundID()
         )
         let forget = TelegramBot.event(
             for: TelegramUpdate(
@@ -170,7 +170,7 @@ struct TelegramTests {
             ),
             conversationChannel: ChannelID("telegram"),
             messageID: MessageID(rawValue: UUID()),
-            turnID: TurnID()
+            turnID: TelegramRoundID()
         )
 
         #expect(
@@ -287,7 +287,7 @@ struct TelegramTests {
             idFactory: {
                 return (
                     MessageID(rawValue: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!),
-                    TurnID(rawValue: UUID(uuidString: "10000000-0000-0000-0000-000000000001")!)
+                    TelegramRoundID(rawValue: UUID(uuidString: "10000000-0000-0000-0000-000000000001")!)
                 )
             }
         )
@@ -430,7 +430,7 @@ struct TelegramTests {
                 for: update,
                 conversationChannel: ChannelID("telegram"),
                 messageID: MessageID(),
-                turnID: TurnID()
+                turnID: TelegramRoundID()
             ) == nil)
     }
 
@@ -447,7 +447,7 @@ struct TelegramTests {
                         chat: TelegramChat(id: 42, type: "group"), date: 100, text: text)),
                 conversationChannel: ChannelID("telegram"),
                 messageID: MessageID(),
-                turnID: TurnID()
+                turnID: TelegramRoundID()
             )
         }
 
@@ -540,7 +540,7 @@ struct TelegramTests {
             )
         )
         let conversationID = TelegramBot.conversationID(for: 42)
-        let turnID = TurnID()
+        let turnID = RoundID()
         await publisher.setDraftsEnabled(true, for: conversationID)
 
         try await publisher.publish(
@@ -619,7 +619,7 @@ struct TelegramTests {
             )
         )
         let conversationID = TelegramBot.conversationID(for: 42)
-        let turnID = TurnID()
+        let turnID = RoundID()
         await publisher.setDraftsEnabled(true, for: conversationID)
 
         try await publisher.publish(
@@ -656,7 +656,7 @@ struct TelegramTests {
             )
         )
         let conversationID = TelegramBot.conversationID(for: 42)
-        let turnID = TurnID()
+        let turnID = TelegramRoundID()
         await publisher.setDraftsEnabled(true, for: conversationID)
 
         try await publisher.markSeen(
@@ -668,20 +668,20 @@ struct TelegramTests {
             .reply(
                 .started(
                     conversationID: conversationID,
-                    turnID: turnID
+                    turnID: RoundID(turnID)
                 )))
         try await publisher.publish(
             .reply(
                 .phase(
                     conversationID: conversationID,
-                    turnID: turnID,
+                    turnID: RoundID(turnID),
                     phase: .typing
                 )))
         try await publisher.publish(
             .reply(
                 .finished(
                     conversationID: conversationID,
-                    turnID: turnID,
+                    turnID: RoundID(turnID),
                     text: "done",
                     at: Date(timeIntervalSince1970: 1)
                 )))
@@ -723,7 +723,7 @@ struct TelegramTests {
             )
         )
         let conversationID = TelegramBot.conversationID(for: 42)
-        let turnID = TurnID()
+        let turnID = RoundID()
         await publisher.setDraftsEnabled(true, for: conversationID)
 
         await #expect(throws: TelegramAPIError.rateLimited(retryAfter: .milliseconds(1))) {
@@ -745,7 +745,7 @@ struct TelegramTests {
         let recorder = TelegramCallRecorder(responses: [])
         let publisher = TelegramEventPublisher(client: makeClient(recorder: recorder))
         let conversationID = TelegramBot.conversationID(for: 42)
-        let turnID = TurnID()
+        let turnID = RoundID()
 
         try await publisher.publish(
             .reply(

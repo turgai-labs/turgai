@@ -228,7 +228,7 @@ extension PersonListsTests {
             let asked = InboundMessage(
                 conversationID: chat, participantID: ParticipantID(channel: chat.channel, rawValue: ann.id),
                 person: ann, text: "Dinner?", receivedAt: Date())
-            let turnID = TurgaiConversations.TurnID()
+            let turnID = RoundID()
             let bot = TurgaiConversations.BotID(helper.id)
             let journal = Conversation.persistenceID(for: chat, in: id.address)
             let events: [ConversationEvent] = [
@@ -297,7 +297,7 @@ extension PersonListsTests {
 
 /// Whether `turnID`'s reply is kept as delivered in `journal`, once it is, or after two seconds:
 /// it's kept a moment after it's taken.
-private func delivered(_ turnID: TurgaiConversations.TurnID, in journal: String, of store: MemoryEventStore) async
+private func delivered(_ turnID: RoundID, in journal: String, of store: MemoryEventStore) async
     -> Bool
 {
     for _ in 0..<100 {

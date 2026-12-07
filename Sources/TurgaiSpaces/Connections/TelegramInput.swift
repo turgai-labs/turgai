@@ -157,7 +157,7 @@ public enum ConversationCommand: Sendable, Equatable {
 public enum ConversationInput: Sendable, Equatable {
     case message(
         InboundMessage,
-        turnID: TurnID
+        turnID: TelegramRoundID
     )
     /// The session, a chat's on its platform, shown what happens in it, for everyone in the chat.
     case connectChat(ConversationID)

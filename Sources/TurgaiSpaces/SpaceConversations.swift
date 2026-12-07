@@ -209,7 +209,7 @@ extension Space {
     /// What the bot of its conversation `id` did in each of its turns, step by step, as `person`,
     /// one of its people, reads them: the earliest first. Its agent there says its own.
     public distributed func turns(in id: ConversationID, for person: TurgaiPeople.UserID) async throws
-        -> [ConversationTurn]
+        -> [ConversationRound]
     {
         _ = try permissions(of: person)
         let conversation = try await conversation(id)
