@@ -39,6 +39,10 @@ public enum ConversationTurns {
                 at: at)
         case .noticed(let notice, let at):
             .noticed(words: notice.words, at: at)
+        case .said(let more):
+            // More said while the turn ran: shown as what the turn was told, until turns show it
+            // as their own kind of step.
+            .noticed(words: text(more.content), at: more.at)
         }
     }
 

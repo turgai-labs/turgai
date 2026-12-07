@@ -1,5 +1,5 @@
 {
-  "originHash" : "22a9b97eded1690d12d0aaba08314f61870de5c8e93a72278b8242b91fd7d8f3",
+  "originHash" : "bd8eab0ee10af182cf4ba340e1c9b845b72933249c2e0b29ca623a522bd3d363",
   "pins" : [
     {
       "identity" : "anylanguagemodel",
@@ -132,8 +132,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/akbashev/hail.git",
       "state" : {
-        "branch" : "turgai-integration",
-        "revision" : "2b892789f5412b6a35761835c3ff32b97450b59f"
+        "branch" : "agent-turn",
+        "revision" : "4eff01dd465b043d7edb37f78e8c758d5f835c3b"
       }
     },
     {

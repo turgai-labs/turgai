@@ -22,7 +22,7 @@ enum UserAgentRunner {
         sourceAgentID: AgentID
     ) async throws -> String {
         let agent = try await ToolRun(toolName, calledBy: sourceAgentID.role).agent(on: actorSystem)
-        return try await agent.respond(instruction)
+        return try await agent.respond(to: instruction)
     }
 }
 

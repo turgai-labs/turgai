@@ -30,11 +30,10 @@ struct RecordedTurn: Sendable {
 
     /// Sends `text` to the agent, recording the turn from its updates.
     static func send(_ text: String, to agent: Agent, on system: ClusterSystem) async -> RecordedTurn {
-        let stream = AgentStream<AgentReply>(actorSystem: system)
-        let recording = Task {
-            var turn = RecordedTurn()
-            var requested: [String: String] = [:]
-            for await update in stream.updates {
+        var turn = RecordedTurn()
+        var requested: [String: String] = [:]
+        do {
+            for try await update in agent.streamResponse(to: text, generating: AgentReply.self) {
                 switch update.event {
                 case .toolRequested(let call, _):
                     requested[call.id] = call.arguments.jsonString
@@ -64,21 +63,10 @@ struct RecordedTurn: Sendable {
                     break
                 }
             }
-            return turn
-        }
-        do {
-            try await stream.send(text, to: agent)
         } catch {
             // The model may fail after several useful tool calls. Keep those calls in the trace.
-            stream.finish()
-            var partial = await recording.value
-            partial.failure = String(describing: error)
-            partial.context = try? await agent.contextSnapshot.contextUsage
-            partial.notices = await notices(of: agent)
-            return partial
+            turn.failure = String(describing: error)
         }
-        stream.finish()
-        var turn = await recording.value
         turn.context = try? await agent.contextSnapshot.contextUsage
         turn.notices = await notices(of: agent)
         return turn
