@@ -9,19 +9,19 @@ public enum ConversationTurns {
     /// The turns `history` tells that `links` names, each as the conversation's turn it was. One
     /// with no link, as a rerun after a restart leaves, wasn't one of the conversation's turns.
     public static func turns(
-        from history: AgentHistory, links: [AgentTurnID: TurgaiConversations.TurnID]
-    ) -> [ConversationTurn] {
+        from history: AgentHistory, links: [AgentTurnID: AnswerID]
+    ) -> [ConversationRound] {
         let closed = history.closed.compactMap { turn in
             links[AgentTurnID(turn.id)].map { id in
-                ConversationTurn(
-                    id: id, message: text(turn.input.content), startedAt: turn.input.at, steps: turn.steps.map(step),
+                ConversationRound(
+                    id: RoundID(id), message: text(turn.input.content), startedAt: turn.input.at, steps: turn.steps.map(step),
                     outcome: outcome(turn.outcome))
             }
         }
         let open = history.open.flatMap { turn in
             links[AgentTurnID(turn.id)].map { id in
-                ConversationTurn(
-                    id: id, message: text(turn.input.content), startedAt: turn.input.at, steps: turn.steps.map(step),
+                ConversationRound(
+                    id: RoundID(id), message: text(turn.input.content), startedAt: turn.input.at, steps: turn.steps.map(step),
                     outcome: .running)
             }
         }
@@ -46,7 +46,7 @@ public enum ConversationTurns {
         }
     }
 
-    private static func outcome(_ outcome: AgentHistory.Outcome) -> ConversationTurn.Outcome {
+    private static func outcome(_ outcome: AgentHistory.Outcome) -> ConversationRound.Outcome {
         switch outcome {
         case .replied(let reply): .replied(text(reply.content), at: reply.at)
         case .failed(let failure): .failed(String(describing: failure.error), at: failure.at)

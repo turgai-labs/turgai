@@ -63,10 +63,10 @@ public distributed actor ConversationBot {
     /// The space it's a bot of, read from what reaches it.
     let home: SpaceAddress
     /// The turn it's answering, while one is.
-    var answering: (turnID: TurgaiConversations.TurnID, task: Task<Void, Never>)?
+    var answering: (turnID: AnswerID, task: Task<Void, Never>)?
     /// Its agent's turn each of its turns opened, until it ends: what a failure or a cancellation
     /// links to, as a reply does on its own.
-    var agentTurns: [TurgaiConversations.TurnID: AgentTurnID] = [:]
+    var agentTurns: [AnswerID: AgentTurnID] = [:]
     /// The turn it's answering, as what it does in it shows it.
     var followedTurn: FollowedTurn?
     /// The request naming its conversation, while one runs.
@@ -294,7 +294,7 @@ public distributed actor ConversationBot {
                     conversationID: config.conversationID,
                     participantID: ParticipantID(channel: config.conversationID.channel, rawValue: person.id),
                     person: person, text: Self.diagnosticsRequest, receivedAt: Date()),
-                turnID: TurgaiConversations.TurnID()))
+                turnID: AnswerID()))
     }
 }
 
@@ -310,13 +310,13 @@ extension ConversationBot: ConversationParticipant {
         switch event {
         case .said(let message, let turnID?)
         where message.to.isEmpty || message.to.contains(.bot(bot)):
-            try await dispatch(.receive(message: message, turnID: turnID))
+            try await dispatch(.receive(message: message, turnID: AnswerID(turnID)))
         case .reset:
             try await dispatch(.reset)
         case .stopped:
             try await dispatch(.stop)
         case .answered(_, let request, let answer, _):
-            try await dispatch(.answered(request, answer, turnID: TurgaiConversations.TurnID(), at: Date()))
+            try await dispatch(.answered(request, answer, turnID: AnswerID(), at: Date()))
         case .left(_, .bot(bot)), .deleted:
             try await dispatch(.reset)
             return .unfollowed
@@ -329,9 +329,9 @@ extension ConversationBot: ConversationParticipant {
 
 /// What its model did with one of a bot's turns, as the turn's run tells it.
 public enum ConversationModelEvent: Codable, Sendable, Equatable {
-    case completed(turnID: TurgaiConversations.TurnID, completion: ConversationCompletion)
+    case completed(turnID: AnswerID, completion: ConversationCompletion)
     case failed(
-        turnID: TurgaiConversations.TurnID,
+        turnID: AnswerID,
         kind: ConversationFailureKind,
         message: String,
         /// The agent's turn it failed in, when the agent had opened one.

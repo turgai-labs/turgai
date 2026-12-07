@@ -72,7 +72,7 @@ public struct MessageID: Hashable, Codable, Sendable {
     }
 }
 
-public struct TurnID: Hashable, Codable, Sendable {
+public struct RoundID: Hashable, Codable, Sendable {
     public let rawValue: UUID
 
     public init(rawValue: UUID = UUID()) {
@@ -412,13 +412,13 @@ public enum ConversationEvent: Codable, Sendable, Equatable {
     case titled(ConversationTitle)
     /// One of its people said something in it: answered by its bots in the turn `answeredIn` when
     /// it's said to them, or to no one in particular; by no one otherwise.
-    case said(InboundMessage, answeredIn: TurnID?)
+    case said(InboundMessage, answeredIn: RoundID?)
     /// One of its bots replied, in a turn of its own: kept until one of those following it takes it.
     case replied(BotReply)
     /// One of its bots' turns ended with no reply, as it says why.
     case unanswered(BotFailure)
     /// One of those following it took the reply of the turn `turnID`.
-    case replyDelivered(TurnID)
+    case replyDelivered(RoundID)
     case reset
     /// One of its people deleted it: no one reads it any more.
     case deleted(by: Person)
@@ -480,7 +480,7 @@ public struct ConversationFailure: Error, Hashable, Codable, Sendable {
 
 public enum ConversationStatus: Hashable, Codable, Sendable {
     case idle
-    case running(TurnID)
+    case running(RoundID)
     case failed(ConversationFailure)
 }
 
@@ -658,7 +658,7 @@ public struct ConversationState: Hashable, Codable, Sendable {
 
     /// `message` said in it, answered in the turn `answeredIn` when its bots answer it: none when
     /// it's been said already.
-    public func saying(_ message: InboundMessage, answeredIn turnID: TurnID?) -> [ConversationEvent] {
+    public func saying(_ message: InboundMessage, answeredIn turnID: RoundID?) -> [ConversationEvent] {
         history.contains { $0.id == "message:\(message.id.rawValue.uuidString)" }
             ? [] : [.said(message, answeredIn: turnID)]
     }
@@ -748,17 +748,17 @@ public enum ReplyPhase: String, Hashable, Codable, Sendable {
 }
 
 public enum ReplyEvent: Hashable, Codable, Sendable {
-    case started(conversationID: ConversationID, turnID: TurnID)
-    case phase(conversationID: ConversationID, turnID: TurnID, phase: ReplyPhase)
-    case status(conversationID: ConversationID, turnID: TurnID, message: String)
+    case started(conversationID: ConversationID, turnID: RoundID)
+    case phase(conversationID: ConversationID, turnID: RoundID, phase: ReplyPhase)
+    case status(conversationID: ConversationID, turnID: RoundID, message: String)
     /// One thing the agent did, for those watching the turn step by step.
-    case step(conversationID: ConversationID, turnID: TurnID, step: ReplyStep)
-    case partial(conversationID: ConversationID, turnID: TurnID, text: String)
-    case keepAlive(conversationID: ConversationID, turnID: TurnID, phase: ReplyPhase)
+    case step(conversationID: ConversationID, turnID: RoundID, step: ReplyStep)
+    case partial(conversationID: ConversationID, turnID: RoundID, text: String)
+    case keepAlive(conversationID: ConversationID, turnID: RoundID, phase: ReplyPhase)
     /// The reply, said `at` then.
-    case finished(conversationID: ConversationID, turnID: TurnID, text: String, at: Date)
-    case completed(conversationID: ConversationID, turnID: TurnID)
-    case failed(conversationID: ConversationID, turnID: TurnID?, message: String)
+    case finished(conversationID: ConversationID, turnID: RoundID, text: String, at: Date)
+    case completed(conversationID: ConversationID, turnID: RoundID)
+    case failed(conversationID: ConversationID, turnID: RoundID?, message: String)
 }
 
 extension ReplyEvent {
@@ -774,7 +774,7 @@ extension ReplyEvent {
     }
 }
 
-public struct ConversationTurn: Hashable, Codable, Sendable {
+public struct ConversationRound: Hashable, Codable, Sendable {
     public enum Outcome: Hashable, Codable, Sendable {
         case running
         case replied(String, at: Date)
@@ -785,13 +785,13 @@ public struct ConversationTurn: Hashable, Codable, Sendable {
     }
 
     /// The turn's own ID, as its turn events carry it: two turns for one message are two turns.
-    public let id: TurnID
+    public let id: RoundID
     public let message: String
     public let startedAt: Date
     public var steps: [ReplyStep]
     public var outcome: Outcome
 
-    public init(id: TurnID, message: String, startedAt: Date, steps: [ReplyStep] = [], outcome: Outcome = .running) {
+    public init(id: RoundID, message: String, startedAt: Date, steps: [ReplyStep] = [], outcome: Outcome = .running) {
         self.id = id
         self.message = message
         self.startedAt = startedAt
@@ -823,18 +823,18 @@ public struct OutboundAction: Hashable, Codable, Sendable {
 public enum OutboundEvent: Hashable, Codable, Sendable {
     /// One of its people said `message`: answered by its bots in the turn `answeredIn` when it's
     /// said to them.
-    case said(InboundMessage, answeredIn: TurnID?)
+    case said(InboundMessage, answeredIn: RoundID?)
     case reply(ReplyEvent)
     /// Someone asked its space's admins for access: each link shows it to them.
     case asked(conversationID: ConversationID, AccessRequest)
     /// An admin answered it: every link hears the answer, so each stops asking.
     case answered(conversationID: ConversationID, AccessRequest, AccessAnswer, by: Person)
-    case notice(conversationID: ConversationID, turnID: TurnID?, text: String)
+    case notice(conversationID: ConversationID, turnID: RoundID?, text: String)
     /// One of its space's objects posted in it.
     case posted(conversationID: ConversationID, ObjectPost)
     case noticeWithActions(
         conversationID: ConversationID,
-        turnID: TurnID?,
+        turnID: RoundID?,
         text: String,
         actions: [OutboundAction]
     )
@@ -877,13 +877,13 @@ extension ConversationState {
 
 /// A reply one of its bots said in a conversation, in a turn of its own.
 public struct BotReply: Hashable, Codable, Sendable {
-    public let turnID: TurnID
+    public let turnID: RoundID
     public let bot: BotID
     public let reply: ConversationReply
     /// When it was said.
     public let at: Date
 
-    public init(turnID: TurnID, bot: BotID, reply: ConversationReply, at: Date) {
+    public init(turnID: RoundID, bot: BotID, reply: ConversationReply, at: Date) {
         self.turnID = turnID
         self.bot = bot
         self.reply = reply
@@ -895,13 +895,13 @@ public struct BotReply: Hashable, Codable, Sendable {
 
 /// One of a conversation's bots' turns that ended with no reply, and why.
 public struct BotFailure: Hashable, Codable, Sendable {
-    public let turnID: TurnID
+    public let turnID: RoundID
     public let bot: BotID
     public let failure: ConversationFailure
     /// When it ended.
     public let at: Date
 
-    public init(turnID: TurnID, bot: BotID, failure: ConversationFailure, at: Date) {
+    public init(turnID: RoundID, bot: BotID, failure: ConversationFailure, at: Date) {
         self.turnID = turnID
         self.bot = bot
         self.failure = failure

@@ -8,6 +8,17 @@ import TurgaiEssentials
     import Foundation
 #endif
 
+/// The answer a bot gives to a message, by its own id: the bot keeps what it's answering, and what
+/// it answered, under it. It's the id of the conversation's round the answer is for, as the bot
+/// holds it; the two are told apart, and converted where the bot and its conversation meet.
+public struct AnswerID: Hashable, Codable, Sendable {
+    public let rawValue: UUID
+
+    public init(rawValue: UUID = UUID()) {
+        self.rawValue = rawValue
+    }
+}
+
 /// One of the agent's turns, by the id its own history keeps it under: what a conversation's turn
 /// links to, to find what the agent did.
 public struct AgentTurnID: Hashable, Codable, Sendable {
@@ -21,9 +32,9 @@ public struct AgentTurnID: Hashable, Codable, Sendable {
 /// A message a bot answers, in the turn its conversation named for it.
 public struct PendingConversationMessage: Hashable, Codable, Sendable {
     public let message: InboundMessage
-    public let turnID: TurnID
+    public let turnID: AnswerID
 
-    public init(message: InboundMessage, turnID: TurnID) {
+    public init(message: InboundMessage, turnID: AnswerID) {
         self.message = message
         self.turnID = turnID
     }
@@ -43,7 +54,14 @@ public enum ConversationCompletion: Hashable, Codable, Sendable {
 /// A bot's inbox in a conversation: the messages waiting for it, the one it's answering, and how its
 /// last turn ended. It answers one at a time.
 public struct AgentInbox: Hashable, Codable, Sendable {
-    public internal(set) var status: ConversationStatus = .idle
+    /// What the bot is doing with its inbox: nothing, answering, or stopped at an answer that failed.
+    public enum Status: Hashable, Codable, Sendable {
+        case idle
+        case running(AnswerID)
+        case failed(ConversationFailure)
+    }
+
+    public internal(set) var status: Status = .idle
     /// The messages it took, the last 256: one sent again isn't taken twice.
     public internal(set) var acceptedMessageIDs: [MessageID] = []
     public internal(set) var pendingMessages: [PendingConversationMessage] = []
@@ -51,7 +69,7 @@ public struct AgentInbox: Hashable, Codable, Sendable {
 
     public init() {}
 
-    public var activeTurnID: TurnID? {
+    public var activeTurnID: AnswerID? {
         guard case .running(let turnID) = status else { return nil }
         return turnID
     }
@@ -84,7 +102,7 @@ public struct AgentInbox: Hashable, Codable, Sendable {
 
     /// The inbox once the turn on `turnID` has its reply: the reply ends the turn, before its
     /// completion is journaled, so a crash between the two can't lose it.
-    func answered(_ turnID: TurnID) -> AgentInbox {
+    func answered(_ turnID: AnswerID) -> AgentInbox {
         guard activeTurnID == turnID else { return self }
         var next = self
         next.activeMessage = nil
@@ -115,18 +133,18 @@ public enum AgentInboxEvent: Hashable, Codable, Sendable {
     /// A message waits while another is answered.
     case queued(PendingConversationMessage)
     case turnStarted(PendingConversationMessage)
-    case turnCompleted(TurnID)
+    case turnCompleted(AnswerID)
     /// The turn failed, `at` then: in the agent's turn `agentTurn`, when the agent had opened one.
-    case turnFailed(TurnID, ConversationFailure, agentTurn: AgentTurnID?, at: Date)
+    case turnFailed(AnswerID, ConversationFailure, agentTurn: AgentTurnID?, at: Date)
 }
 
 /// The turn a bot runs to answer a message, on behalf of whoever said it.
 public struct ConversationTurnRequest: Hashable, Codable, Sendable {
     public let conversationID: ConversationID
-    public let turnID: TurnID
+    public let turnID: AnswerID
     public let message: InboundMessage
 
-    public init(conversationID: ConversationID, turnID: TurnID, message: InboundMessage) {
+    public init(conversationID: ConversationID, turnID: AnswerID, message: InboundMessage) {
         self.conversationID = conversationID
         self.turnID = turnID
         self.message = message
@@ -140,9 +158,9 @@ public struct ConversationTurnRequest: Hashable, Codable, Sendable {
 /// Which of a conversation's turns each of a bot's agent's turns was: how what the agent did is
 /// found again.
 public struct ConversationAgentTurns: Hashable, Codable, Sendable {
-    public let links: [AgentTurnID: TurnID]
+    public let links: [AgentTurnID: AnswerID]
 
-    public init(links: [AgentTurnID: TurnID]) {
+    public init(links: [AgentTurnID: AnswerID]) {
         self.links = links
     }
 }
@@ -160,7 +178,7 @@ public enum BotEvent: Codable, Sendable, Equatable {
     /// agent's turn `agentTurn`, or that a turn ended with none.
     case saying(BotMessage, agentTurn: AgentTurnID?)
     /// Its conversation took what it said in the turn `turnID`.
-    case said(TurnID)
+    case said(AnswerID)
     /// Its conversation was emptied: nothing waits, and no turn runs.
     case reset
 }
@@ -174,7 +192,7 @@ public struct BotState: Hashable, Codable, Sendable {
     /// What it said that its conversation hasn't taken yet, in the order it said it.
     public internal(set) var unsaid: [BotMessage] = []
     /// Which of its conversation's turns each of its agent's turns was.
-    public internal(set) var agentTurns: [AgentTurnID: TurnID] = [:]
+    public internal(set) var agentTurns: [AgentTurnID: AnswerID] = [:]
 
     public init() {}
 
@@ -214,10 +232,10 @@ public struct BotState: Hashable, Codable, Sendable {
 
 extension BotMessage {
     /// The turn it's of: none for what's only shown.
-    var turnID: TurnID? {
+    var turnID: AnswerID? {
         switch self {
-        case .reply(let reply): reply.turnID
-        case .failure(let failed): failed.turnID
+        case .reply(let reply): AnswerID(reply.turnID)
+        case .failure(let failed): AnswerID(failed.turnID)
         case .show: nil
         }
     }
@@ -229,25 +247,25 @@ public enum BotEffect: Hashable, Sendable {
     case runReply(ConversationTurnRequest)
     /// Tells its conversation what it says or shows.
     case tell(BotMessage)
-    case cancelModel(TurnID)
+    case cancelModel(AnswerID)
 }
 
 /// What happens to a bot in a conversation.
 public enum BotAction: Sendable {
     /// Its conversation says `message`, which it answers in the turn `turnID`.
-    case receive(message: InboundMessage, turnID: TurnID)
+    case receive(message: InboundMessage, turnID: AnswerID)
     /// The turn running now needed what its scope didn't allow, which its space's admins are asked
     /// for, as `id`.
     case awaiting(AccessRequestID)
     /// An admin answered `request`: the turn that waited for it continues, as `turnID`, with the
     /// answer, on behalf of whoever asked.
-    case answered(AccessRequest, AccessAnswer, turnID: TurnID, at: Date)
+    case answered(AccessRequest, AccessAnswer, turnID: AnswerID, at: Date)
     /// The model finished the turn `at` then.
-    case modelCompleted(turnID: TurnID, completion: ConversationCompletion, at: Date)
+    case modelCompleted(turnID: AnswerID, completion: ConversationCompletion, at: Date)
     /// The model failed the turn `at` then, in the agent's turn `agentTurn` when it had opened one.
-    case modelFailed(turnID: TurnID, failure: ConversationFailure, agentTurn: AgentTurnID?, at: Date)
+    case modelFailed(turnID: AnswerID, failure: ConversationFailure, agentTurn: AgentTurnID?, at: Date)
     /// Its conversation took what it said in the turn `turnID`.
-    case said(TurnID)
+    case said(AnswerID)
     case reset
     /// The turn running now stopped, the conversation kept: the model's failure, as cancelled,
     /// closes the turn.
@@ -326,11 +344,11 @@ extension BotDecision {
             var effects: [BotEffect] = []
             switch completion {
             case .reply(let reply, let agentTurn):
-                let said = BotMessage.reply(BotReply(turnID: turnID, bot: bot, reply: reply, at: at))
+                let said = BotMessage.reply(BotReply(turnID: RoundID(turnID), bot: bot, reply: reply, at: at))
                 events.append(.saying(said, agentTurn: agentTurn))
                 effects.append(.tell(said))
             case .void:
-                effects.append(.tell(.show(.reply(.completed(conversationID: conversationID, turnID: turnID)))))
+                effects.append(.tell(.show(.reply(.completed(conversationID: conversationID, turnID: RoundID(turnID))))))
             }
             events.append(.inbox(.turnCompleted(turnID)))
             let next = startingNext(in: conversationID, as: state)
@@ -338,7 +356,7 @@ extension BotDecision {
 
         case .modelFailed(let turnID, let failure, let agentTurn, let at):
             guard state.inbox.activeTurnID == turnID else { return BotDecision() }
-            let said = BotMessage.failure(BotFailure(turnID: turnID, bot: bot, failure: failure, at: at))
+            let said = BotMessage.failure(BotFailure(turnID: RoundID(turnID), bot: bot, failure: failure, at: at))
             // A message already waiting is the person's next word: it starts now, as after a reply.
             let next = startingNext(in: conversationID, as: state)
             return BotDecision(
@@ -377,7 +395,7 @@ extension BotDecision {
         -> [BotEffect]
     {
         [
-            .tell(.show(.reply(.started(conversationID: conversationID, turnID: pending.turnID)))),
+            .tell(.show(.reply(.started(conversationID: conversationID, turnID: RoundID(pending.turnID))))),
             .runReply(ConversationTurnRequest(pending, in: conversationID)),
         ]
     }

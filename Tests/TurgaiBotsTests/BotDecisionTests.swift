@@ -46,8 +46,8 @@ struct BotDecisionTests {
         )
     }
 
-    private func makeTurnID(_ value: UInt8) -> TurgaiConversations.TurnID {
-        TurgaiConversations.TurnID(rawValue: UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, value)))
+    private func makeTurnID(_ value: UInt8) -> AnswerID {
+        AnswerID(rawValue: UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, value)))
     }
 
     private func makeReply(_ text: String) -> ConversationReply {
@@ -62,7 +62,7 @@ struct BotDecisionTests {
             conversationID: conversationID, participantID: participantID, person: person,
             text: "What's the forecast?",
             receivedAt: Date(timeIntervalSince1970: 1))
-        let turn = TurgaiConversations.TurnID()
+        let turn = AnswerID()
         var state = step(
             BotState(),
             .receive(message: asked, turnID: turn)
@@ -78,7 +78,7 @@ struct BotDecisionTests {
         #expect(BotDecision(.awaiting(request.id), for: bot, in: conversationID, as: state).events.isEmpty)
         state = step(state, .modelCompleted(turnID: turn, completion: .void, at: replied)).0
 
-        let next = TurgaiConversations.TurnID()
+        let next = AnswerID()
         let (continued, effects) = step(
             state, .answered(request, .once, turnID: next, at: Date(timeIntervalSince1970: 2)))
         #expect(continued.awaiting.isEmpty)
@@ -93,7 +93,7 @@ struct BotDecisionTests {
         // An answer no turn waits for continues nothing.
         #expect(
             BotDecision(
-                .answered(request, .no, turnID: TurgaiConversations.TurnID(), at: Date()), for: bot, in: conversationID,
+                .answered(request, .no, turnID: AnswerID(), at: Date()), for: bot, in: conversationID,
                 as: continued
             ).events.isEmpty)
     }
@@ -222,7 +222,7 @@ struct BotDecisionTests {
 
         #expect(completed.inbox.status == .idle)
         // Said to its conversation, and kept until the conversation takes it.
-        let said = BotMessage.reply(BotReply(turnID: turnID, bot: bot, reply: ConversationReply("hello")!, at: replied))
+        let said = BotMessage.reply(BotReply(turnID: RoundID(turnID), bot: bot, reply: ConversationReply("hello")!, at: replied))
         #expect(completed.unsaid == [said])
         #expect(effects == [.tell(said)])
         // It keeps which of its agent's turns answered it.
@@ -252,7 +252,7 @@ struct BotDecisionTests {
 
         #expect(completed.inbox.status == .idle)
         #expect(completed.unsaid.isEmpty)
-        #expect(effects == [.tell(.show(.reply(.completed(conversationID: conversationID, turnID: turnID))))])
+        #expect(effects == [.tell(.show(.reply(.completed(conversationID: conversationID, turnID: RoundID(turnID)))))])
     }
 
     @Test
@@ -352,7 +352,7 @@ struct BotDecisionTests {
         // Said to its conversation: the turn ended with no reply.
         #expect(
             failureEffects == [
-                .tell(.failure(BotFailure(turnID: makeTurnID(2), bot: bot, failure: failure, at: replied)))
+                .tell(.failure(BotFailure(turnID: RoundID(makeTurnID(2)), bot: bot, failure: failure, at: replied)))
             ])
     }
 

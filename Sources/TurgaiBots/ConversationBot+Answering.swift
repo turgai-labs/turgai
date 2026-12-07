@@ -125,7 +125,7 @@ extension ConversationBot {
     }
 
     /// The turn `turnID` ended: its agent's own turn it opened, if it did.
-    private func ended(_ turnID: TurgaiConversations.TurnID) -> AgentTurnID? {
+    private func ended(_ turnID: AnswerID) -> AgentTurnID? {
         if answering?.turnID == turnID { answering = nil }
         return agentTurns.removeValue(forKey: turnID)
     }
@@ -133,7 +133,7 @@ extension ConversationBot {
     // MARK: Following the agent's turn
 
     /// One thing the agent did in the turn `turnID`, shown as part of it.
-    private func follow(_ event: HailModelEvent, of turnID: TurgaiConversations.TurnID) async {
+    private func follow(_ event: HailModelEvent, of turnID: AnswerID) async {
         let conversationID = config.conversationID
         if case .started(let agentTurn) = event {
             agentTurns[turnID] = agentTurn
@@ -150,26 +150,26 @@ extension ConversationBot {
         case .reasoning:
             show(phase: .thinking, of: &turn)
         case .status(let message):
-            tell(.show(.reply(.status(conversationID: conversationID, turnID: turnID, message: message))))
+            tell(.show(.reply(.status(conversationID: conversationID, turnID: RoundID(turnID), message: message))))
         case .toolCalled(let name, let arguments, let at):
-            tell(.show(.reply(.status(conversationID: conversationID, turnID: turnID, message: "Using \(name)…"))))
+            tell(.show(.reply(.status(conversationID: conversationID, turnID: RoundID(turnID), message: "Using \(name)…"))))
             tell(
                 .show(
                     .reply(
                         .step(
-                            conversationID: conversationID, turnID: turnID,
+                            conversationID: conversationID, turnID: RoundID(turnID),
                             step: .toolCalled(name: name, arguments: arguments, at: at)))))
         case .toolFinished(let name, let output, let failure, let at):
             tell(
                 .show(
                     .reply(
                         .step(
-                            conversationID: conversationID, turnID: turnID,
+                            conversationID: conversationID, turnID: RoundID(turnID),
                             step: .toolFinished(name: name, output: output, failure: failure, at: at)))))
         case .reply(let text):
             show(phase: .typing, of: &turn)
             turn.text = text
-            tell(.show(.reply(.partial(conversationID: conversationID, turnID: turnID, text: turn.text))))
+            tell(.show(.reply(.partial(conversationID: conversationID, turnID: RoundID(turnID), text: turn.text))))
         case .needed(let request):
             // The turn's scope didn't allow it: it asks its space, in the turn's own chain.
             do {
@@ -187,7 +187,7 @@ extension ConversationBot {
     private func show(phase: ReplyPhase, of turn: inout FollowedTurn) {
         guard turn.phase != phase else { return }
         turn.phase = phase
-        tell(.show(.reply(.phase(conversationID: config.conversationID, turnID: turn.id, phase: phase))))
+        tell(.show(.reply(.phase(conversationID: config.conversationID, turnID: RoundID(turn.id), phase: phase))))
     }
 
     // MARK: After a turn
@@ -274,7 +274,7 @@ extension ConversationBot {
 
 /// The turn a bot is answering: what it shows, so far.
 struct FollowedTurn: Sendable {
-    let id: TurgaiConversations.TurnID
+    let id: AnswerID
     var phase: ReplyPhase = .thinking
     var text = ""
 }
@@ -285,7 +285,7 @@ private struct TurnScope: ScopeLifecycle {
     typealias Update = Never
 
     let conversationID: ConversationID
-    let turnID: TurgaiConversations.TurnID
+    let turnID: AnswerID
     let broadcast: @Sendable (OutboundEvent) async -> Void
     /// What the turn is doing now, as the bot follows it from the agent's activity.
     let phase: @Sendable () async -> ReplyPhase
@@ -295,7 +295,7 @@ private struct TurnScope: ScopeLifecycle {
     func start() async {}
 
     func heartbeat() async {
-        await broadcast(.reply(.keepAlive(conversationID: conversationID, turnID: turnID, phase: await phase())))
+        await broadcast(.reply(.keepAlive(conversationID: conversationID, turnID: RoundID(turnID), phase: await phase())))
     }
 
     func perform(using _: PartialSink<Never>) async throws -> ConversationCompletion {

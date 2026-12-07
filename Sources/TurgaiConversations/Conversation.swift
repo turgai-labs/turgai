@@ -84,9 +84,9 @@ public distributed actor Conversation {
     /// The last event going out to those following it, each next one told after it.
     private var tellingFollowers: Task<Void, Never>?
     /// The turns whose reply is going out to its followers now: not sent again meanwhile.
-    private var delivering: Set<TurnID> = []
+    private var delivering: Set<RoundID> = []
     /// The turn each of its bots is answering, and what it shows of it last, as each bot shows it.
-    private var answering: [BotID: (turnID: TurnID, shown: ReplyEvent)] = [:]
+    private var answering: [BotID: (turnID: RoundID, shown: ReplyEvent)] = [:]
     /// Takes the noted message's mark off once it has shown long enough.
     private var unnoting: Task<Void, Never>?
     /// How long a noted message shows its mark.
@@ -437,7 +437,7 @@ public distributed actor Conversation {
         guard !message.text.trimmed().isEmpty || !message.attachments.isEmpty else {
             throw ConversationActorError.emptyMessage
         }
-        let turnID = try state.answers(message) ? TurnID() : nil
+        let turnID = try state.answers(message) ? RoundID() : nil
         if turnID != nil {
             // A mark a restart left is taken off with the next message to its bots.
             await unnote()

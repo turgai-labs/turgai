@@ -223,7 +223,7 @@ public enum TelegramBotError: Error, Equatable, Sendable {
 /// persists each accepted checkpoint. Its connection stream is a work stream
 /// with one consumer; it is not a broadcast mechanism.
 public actor TelegramBot {
-    public typealias IDFactory = @Sendable () -> (MessageID, TurnID)
+    public typealias IDFactory = @Sendable () -> (MessageID, TelegramRoundID)
     public typealias ConnectionStream = AsyncStream<TelegramConnection>
     public typealias CallbackHandler = @Sendable (TelegramCallbackQuery) async -> Bool
 
@@ -258,7 +258,7 @@ public actor TelegramBot {
         initialOffset: Int64? = nil,
         checkpointOffset: @escaping @Sendable (Int64) async throws -> Void,
         configuration: TelegramBotConfiguration = TelegramBotConfiguration(),
-        idFactory: @escaping IDFactory = { (MessageID(), TurnID()) },
+        idFactory: @escaping IDFactory = { (MessageID(), TelegramRoundID()) },
         logger: Logger = Logger(label: "turgai.telegram"),
         callbackHandler: @escaping CallbackHandler = { _ in false }
     ) {
@@ -403,7 +403,7 @@ public actor TelegramBot {
         for update: TelegramUpdate,
         conversationChannel: ChannelID,
         messageID: MessageID,
-        turnID: TurnID,
+        turnID: TelegramRoundID,
         attachments: [Attachment] = [],
         bot: TelegramUser? = nil,
         usernames: [String: Int64] = [:]

@@ -51,7 +51,7 @@ struct ConversationTests {
         var record = ConversationState(conversationID: conversationID)
         let bot = BotID.bot()
         for event in try record.starting(with: bot, by: .ann) { record.apply(event) }
-        let turnID = TurgaiConversations.TurnID()
+        let turnID = RoundID()
         let asked = InboundMessage(
             conversationID: conversationID, participantID: ParticipantID("ann"), person: .ann, text: "plan dinner",
             receivedAt: Date(timeIntervalSince1970: 1))
@@ -65,7 +65,7 @@ struct ConversationTests {
         #expect(record.replying(reply).isEmpty)
         #expect(
             record.replying(
-                BotReply(turnID: TurgaiConversations.TurnID(), bot: .bot(), reply: reply.reply, at: reply.at)
+                BotReply(turnID: RoundID(), bot: .bot(), reply: reply.reply, at: reply.at)
             ).isEmpty)
     }
 
@@ -105,14 +105,14 @@ struct ConversationTests {
         let failure = ConversationFailure(kind: .model, message: "unavailable")
         for event in record.failing(
             BotFailure(
-                turnID: TurgaiConversations.TurnID(), bot: bot, failure: failure, at: Date(timeIntervalSince1970: 1)))
+                turnID: RoundID(), bot: bot, failure: failure, at: Date(timeIntervalSince1970: 1)))
         {
             record.apply(event)
         }
         #expect(record.lastFailure == failure)
         for event in record.replying(
             BotReply(
-                turnID: TurgaiConversations.TurnID(), bot: bot, reply: ConversationReply("here")!,
+                turnID: RoundID(), bot: bot, reply: ConversationReply("here")!,
                 at: Date(timeIntervalSince1970: 2)))
         {
             record.apply(event)

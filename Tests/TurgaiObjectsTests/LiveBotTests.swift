@@ -167,7 +167,7 @@ private actor Replies {
     func add(_ change: UserChange) { changes.append(change) }
 
     /// The finished replies it was told, in order.
-    func replies() -> [(turnID: TurgaiConversations.TurnID, text: String)] {
+    func replies() -> [(turnID: RoundID, text: String)] {
         changes.compactMap {
             guard case .conversation(_, .reply(.finished(_, let turnID, let text, _))) = $0 else { return nil }
             return (turnID, text)
@@ -177,14 +177,14 @@ private actor Replies {
     /// The first finished reply it was told in a turn other than `besides`, once it is, or none
     /// after `limit`.
     func reply(
-        within limit: Duration, besides: TurgaiConversations.TurnID? = nil
-    ) async -> (turnID: TurgaiConversations.TurnID, text: String)? {
+        within limit: Duration, besides: RoundID? = nil
+    ) async -> (turnID: RoundID, text: String)? {
         await waiting(limit) { $0.replies().first { $0.turnID != besides } }
     }
 
     /// The turn the conversation named for the first message its bots answer, once it's told it,
     /// or none after `limit`.
-    func answering(within limit: Duration) async -> TurgaiConversations.TurnID? {
+    func answering(within limit: Duration) async -> RoundID? {
         await waiting(limit) { replies in
             replies.changes.lazy.compactMap {
                 guard case .conversation(_, .said(_, let turnID?)) = $0 else { return nil }
@@ -226,7 +226,7 @@ private actor Replies {
 }
 
 /// Whether `turnID`'s reply is kept as delivered in `journal`, once it is, or after two seconds.
-private func delivered(_ turnID: TurgaiConversations.TurnID, in journal: String, of store: MemoryEventStore) async
+private func delivered(_ turnID: RoundID, in journal: String, of store: MemoryEventStore) async
     -> Bool
 {
     for _ in 0..<100 {

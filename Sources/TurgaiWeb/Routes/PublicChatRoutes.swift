@@ -2883,7 +2883,7 @@ extension TurnStep {
 
 extension TurnRecord {
     /// A past turn, as the chat protocol sends it, identified as its live turn events identify it.
-    init(_ turn: ConversationTurn) {
+    init(_ turn: ConversationRound) {
         let outcome: TurnOutcome =
             switch turn.outcome {
             case .running: .running

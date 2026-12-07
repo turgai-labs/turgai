@@ -20,7 +20,6 @@ import TurgaiTelegram
 /// keeps the replaceable preview as a value, while reliable events stay in a
 /// FIFO queue until their transport effect completes.
 enum TelegramDelivery {
-    typealias TurnID = TurgaiConversations.TurnID
 
     enum Input: Sendable {
         case preview(Preview)
@@ -30,7 +29,7 @@ enum TelegramDelivery {
 
     struct Preview: Sendable {
         let event: OutboundEvent
-        let turnID: TurnID
+        let turnID: TelegramRoundID
     }
 
     struct State: Sendable {
@@ -49,7 +48,7 @@ enum TelegramDelivery {
                 return false
             }
 
-            var turnID: TurnID? {
+            var turnID: TelegramRoundID? {
                 switch self {
                 case .idle:
                     nil
@@ -65,7 +64,7 @@ enum TelegramDelivery {
         var reliableInFlight: OutboundDelivery?
         var nextPreviewAt: ContinuousClock.Instant?
         var rateLimitRetries = 0
-        var terminalizedTurns: Set<TurnID> = []
+        var terminalizedTurns: Set<TelegramRoundID> = []
         var inputFinished = false
 
         var isQuiescent: Bool {
@@ -84,7 +83,7 @@ enum TelegramDelivery {
         case previewReceived(Preview, at: ContinuousClock.Instant)
         case terminalReceived(
             OutboundDelivery,
-            turnID: TurnID?,
+            turnID: TelegramRoundID?,
             at: ContinuousClock.Instant
         )
         case requiredReceived(OutboundDelivery, at: ContinuousClock.Instant)
@@ -247,7 +246,12 @@ enum TelegramDelivery {
         return .sendPreview(preview)
     }
 
-    static func turnID(of event: OutboundEvent) -> TurnID? {
+    static func turnID(of event: OutboundEvent) -> TelegramRoundID? {
+        round(of: event).map(TelegramRoundID.init)
+    }
+
+    /// The conversation's round `event` is of, if it's of one.
+    private static func round(of event: OutboundEvent) -> RoundID? {
         switch event {
         case .said(_, let turnID):
             turnID
@@ -1069,12 +1073,12 @@ extension ChannelBot {
 
     /// `error`, which something done in the chat `conversationID` ran into, shown there.
     private func failed(
-        _ error: any Error, turnID: TurgaiConversations.TurnID? = nil, in conversationID: ConversationID
+        _ error: any Error, turnID: TelegramRoundID? = nil, in conversationID: ConversationID
     )
         async
     {
         _ = await show(
-            .reply(.failed(conversationID: conversationID, turnID: turnID, message: String(describing: error))),
+            .reply(.failed(conversationID: conversationID, turnID: turnID.map(RoundID.init), message: String(describing: error))),
             in: conversationID)
     }
 }
