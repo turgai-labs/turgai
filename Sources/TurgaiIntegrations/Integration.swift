@@ -75,11 +75,10 @@ public struct ChatAttachment: Hashable, Codable, Sendable {
 
 /// Something said in a chat.
 public struct ChatMessage: Hashable, Sendable {
-    /// Who a message is said to, as its platform tells: no one in particular; whoever answers in
-    /// the chat; or the people it names.
+    /// Who a message is said to, as its platform tells: no one in particular, which whoever
+    /// answers in the chat takes as said to it; or the people it names.
     public enum Addressees: Hashable, Sendable {
-        case everyone
-        case answerer
+        case anyone
         case users([ChatUser])
     }
 
@@ -90,12 +89,13 @@ public struct ChatMessage: Hashable, Sendable {
     public let attachments: [ChatAttachment]
     public let at: Date
     public let to: Addressees
-    /// The answer to it, as what's shown of that answer will name it.
+    /// The answer to it, as what's shown of that answer names it: the same for the same message,
+    /// however often its platform gives it, so given again it's known as the same.
     public let answer: AnswerID
 
     public init(
         id: ChatMessageID, chat: ChatID, by: ChatUser, text: String, attachments: [ChatAttachment], at: Date,
-        to: Addressees, answer: AnswerID = AnswerID()
+        to: Addressees, answer: AnswerID
     ) {
         self.id = id
         self.chat = chat
@@ -110,8 +110,6 @@ public struct ChatMessage: Hashable, Sendable {
 
 /// What happened in a chat.
 public enum Heard: Hashable, Sendable {
-    /// The chat is one of the platform's from now on: what's shown in it reaches it.
-    case opened(ChatID)
     case message(ChatMessage)
     /// A command given in the chat, by its name and what follows it: whoever the platform is
     /// integrated with says what it means.
@@ -213,9 +211,11 @@ public enum Shown: Hashable, Sendable {
 /// A chat platform something is integrated with: Telegram, and others like it. It says what
 /// happens in its chats, shows in them what it's given, and gets their files.
 public protocol IntegrationProvider: Sendable {
-    /// What happens in its chats, as it happens, until it stops.
-    var heard: AsyncStream<Heard> { get }
-    /// `showing`, shown in `chat`.
+    /// Serves its chats until it's stopped: each thing that happens in one is handed to `hear`,
+    /// which it waits for before it takes the next. What `hear` throws is shown in the chat, once,
+    /// and what was heard isn't handed over again.
+    func run(hearing hear: @escaping @Sendable (Heard) async throws -> Void) async throws
+    /// `showing`, shown in `chat`: once it's there, when it must arrive.
     func show(_ showing: Showing, in chat: ChatID) async -> Shown
     /// The file `attachment` of one of its chats.
     func fetch(_ attachment: String) async throws -> ChatFile

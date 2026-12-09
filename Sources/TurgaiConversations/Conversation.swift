@@ -435,15 +435,16 @@ public distributed actor Conversation {
         return telling
     }
 
-    /// `message`, said in it: kept, and told to those following it, answered by its bots in a turn
-    /// it names when it's said to them, or to no one in particular. Refused when it's said to
+    /// `message`, said in it: kept, and told to those following it, answered by its bots in a round
+    /// named after it when it's said to them, or to no one in particular. Refused when it's said to
     /// someone not in it.
     private func say(_ message: InboundMessage) async throws {
         guard message.conversationID == conversationID else { throw ConversationActorError.conversationMismatch }
         guard !message.text.trimmed().isEmpty || !message.attachments.isEmpty else {
             throw ConversationActorError.emptyMessage
         }
-        let turnID = try state.answers(message) ? RoundID() : nil
+        // A round is named after what opened it: said again, a message opens the same round.
+        let turnID = try state.answers(message) ? RoundID(rawValue: message.id.rawValue) : nil
         if turnID != nil {
             // A mark a restart left is taken off with the next message to its bots.
             await unnote()

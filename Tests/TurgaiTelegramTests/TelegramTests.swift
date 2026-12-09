@@ -1,10 +1,8 @@
 import Logging
 import Testing
 import TurgaiCalls
-import TurgaiConversations
-import TurgaiPeople
+import TurgaiIntegrations
 
-@testable import TurgaiSpaces
 @testable import TurgaiTelegram
 
 #if canImport(FoundationEssentials)
@@ -23,9 +21,9 @@ struct TelegramTests {
         #expect(TelegramAPIClient.contentType(nil, ofFileAt: "documents/file_2") == nil)
     }
 
-    /// Who a message is said to, as Telegram marks it: the bot, by a mention or a reply to it, is
-    /// no one in particular, which its agent answers; a person, replied to or mentioned by name or
-    /// by a username someone wrote under, is that person; a username no one wrote under is no one.
+    /// Who a message is said to: no one in particular when it's to the bot, or names no one; whoever
+    /// it mentions or replies to otherwise, by a username someone wrote under. A username no one
+    /// wrote under is no one.
     @Test
     func aMessageIsSaidToWhoItMentionsOrRepliesTo() {
         let bot = TelegramUser(id: 1, isBot: true, firstName: "Turgai", username: "TurgaiBot")
@@ -33,42 +31,37 @@ struct TelegramTests {
         let bob = TelegramUser(id: 8, firstName: "Bob", username: "bob")
         let group = TelegramChat(id: -100, type: "supergroup", title: "Family")
         func to(_ text: String, entities: [TelegramEntity]? = nil, replyingTo replied: TelegramUser? = nil)
-            -> Set<Participant>?
+            -> ChatMessage.Addressees?
         {
             let update = TelegramUpdate(
                 updateID: 1,
                 message: TelegramMessage(
                     messageID: 2, from: ann, chat: group, date: 100, text: text, entities: entities,
                     replyToMessage: replied.map { TelegramRepliedMessage(messageID: 1, from: $0) }))
-            guard
-                case .message(let message, _, _, _) = TelegramBot.event(
-                    for: update, conversationChannel: ChannelID("telegram"), messageID: MessageID(), turnID: TelegramRoundID(),
-                    bot: bot, usernames: ["bob": bob.id])
+            guard case .message(let message) = TelegramProvider.heard(for: update, bot: bot, usernames: ["bob": bob.id])
             else { return nil }
             return message.to
         }
+        let toBob = ChatMessage.Addressees.users([ChatUser(id: "8", displayName: nil, handle: nil)])
 
-        #expect(to("what's for dinner?") == [])
-        #expect(to("sure", replyingTo: bot) == [])
+        #expect(to("what's for dinner?") == .anyone)
+        #expect(to("sure", replyingTo: bot) == .anyone)
         #expect(
             to("@TurgaiBot what's for dinner?", entities: [TelegramEntity(type: "mention", offset: 0, length: 10)])
-                == [])
-        #expect(to("pasta?", replyingTo: bob) == [.person(Person(.telegram(bob.id)))])
-        #expect(
-            to("@bob pasta?", entities: [TelegramEntity(type: "mention", offset: 0, length: 4)]) == [
-                .person(Person(.telegram(bob.id)))
-            ])
+                == .anyone)
+        #expect(to("pasta?", replyingTo: bob) == toBob)
+        #expect(to("@bob pasta?", entities: [TelegramEntity(type: "mention", offset: 0, length: 4)]) == toBob)
         #expect(
             to("Bob, pasta?", entities: [TelegramEntity(type: "text_mention", offset: 0, length: 3, user: bob)])
-                == [.person(Person(.telegram(bob.id)))])
-        #expect(to("@cat pasta?", entities: [TelegramEntity(type: "mention", offset: 0, length: 4)]) == [])
+                == toBob)
+        #expect(to("@cat pasta?", entities: [TelegramEntity(type: "mention", offset: 0, length: 4)]) == .anyone)
         #expect(
             to(
                 "@TurgaiBot ask @bob",
                 entities: [
                     TelegramEntity(type: "mention", offset: 0, length: 10),
                     TelegramEntity(type: "mention", offset: 15, length: 4),
-                ]) == [])
+                ]) == .anyone)
     }
 
     @Test
@@ -77,8 +70,8 @@ struct TelegramTests {
         let tapper = TelegramUser(id: 8, firstName: "Parent")
         let chat = TelegramChat(id: 42)
         let request = AccessRequestID(UUID())
-        func tap(_ answer: AccessAnswer) -> TelegramInboundEvent? {
-            TelegramBot.event(
+        func tap(_ answer: AccessAnswer) -> Heard? {
+            TelegramProvider.heard(
                 for: TelegramUpdate(
                     updateID: 1,
                     callbackQuery: TelegramCallbackQuery(
@@ -86,269 +79,216 @@ struct TelegramTests {
                         from: tapper,
                         message: TelegramMessage(messageID: 1, from: asker, chat: chat, date: 100, text: "Allow this?"),
                         data: TelegramAnswerButton.data(for: request, answer))
-                ),
-                conversationChannel: ChannelID("telegram"),
-                messageID: MessageID(rawValue: UUID()),
-                turnID: TelegramRoundID()
-            )
+                ))
         }
 
-        // Whoever taps answers; the chat's space decides whether their answer counts.
-        let parent = UserID.telegram(tapper.id)
-        let conversationID = TelegramBot.conversationID(for: chat.id)
+        // Whoever taps answers; whoever the chat is integrated with decides whether it counts.
+        let parent = ChatUser(id: "8", displayName: "Parent", handle: nil)
         for answer in [AccessAnswer.once, .always, .everyone, .no] {
-            #expect(tap(answer) == .answer(conversationID: conversationID, request, answer, by: parent))
+            #expect(tap(answer) == .answered(request, answer, in: ChatID(rawValue: "42"), by: parent))
         }
         // Data that isn't a button's is no answer.
         #expect(TelegramAnswerButton.answer(in: "turgai-access:sometimes:\(request)") == nil)
     }
 
-    /// What `/memory`'s buttons send: forgetting one fact by its id, and turning memory on or off.
+    /// A command it was told of is handed over by its name, with what follows it, whoever's bot it
+    /// names and however it's written; anything else that starts with a slash is something said.
     @Test
-    func botMapsMemoryButtonsToTheirCommands() {
+    func aCommandIsHandedOverByItsName() {
         let user = TelegramUser(id: 7, firstName: "John")
-        let chat = TelegramChat(id: 42)
-        let participantID = TelegramBot.participantID(for: user.id)
-        let userID = UserID.telegram(user.id)
-        let conversationID = TelegramBot.conversationID(for: chat.id)
-        func event(_ text: String) -> TelegramInboundEvent? {
-            TelegramBot.event(
+        let john = ChatUser(id: "7", displayName: "John", handle: nil)
+        let chat = ChatID(rawValue: "42")
+        func heard(_ text: String) -> Heard? {
+            TelegramProvider.heard(
                 for: TelegramUpdate(
-                    updateID: 1, message: TelegramMessage(messageID: 1, from: user, chat: chat, date: 100, text: text)),
-                conversationChannel: ChannelID("telegram"),
-                messageID: MessageID(rawValue: UUID()),
-                turnID: TelegramRoundID()
-            )
+                    updateID: 1,
+                    message: TelegramMessage(messageID: 1, from: user, chat: TelegramChat(id: 42), date: 100, text: text)),
+                commands: ["forget-fact", "memory-off", "start", "reset"])
         }
 
         #expect(
-            event("/forget-fact 5E8E4B9A-0000-4000-8000-000000000001")
-                == .command(
-                    .forgetFact(
-                        id: "5E8E4B9A-0000-4000-8000-000000000001", conversationID: conversationID,
-                        participantID: participantID, userID: userID)))
-        #expect(
-            event("/memory-off")
-                == .command(.memoryOff(conversationID: conversationID, participantID: participantID, userID: userID)))
-        #expect(
-            event("/memory-on")
-                == .command(.memoryOn(conversationID: conversationID, participantID: participantID, userID: userID)))
-    }
-
-    @Test
-    func botMapsMemoryCommandsToTheRequestingUser() {
-        let user = TelegramUser(id: 7, firstName: "John")
-        let chat = TelegramChat(id: 42)
-        let participantID = TelegramBot.participantID(for: user.id)
-        let userID = UserID.telegram(user.id)
-
-        let memory = TelegramBot.event(
-            for: TelegramUpdate(
-                updateID: 1,
-                message: TelegramMessage(
-                    messageID: 1,
-                    from: user,
-                    chat: chat,
-                    date: 100,
-                    text: "/memory"
-                )
-            ),
-            conversationChannel: ChannelID("telegram"),
-            messageID: MessageID(rawValue: UUID()),
-            turnID: TelegramRoundID()
-        )
-        let forget = TelegramBot.event(
-            for: TelegramUpdate(
-                updateID: 2,
-                message: TelegramMessage(
-                    messageID: 2,
-                    from: user,
-                    chat: chat,
-                    date: 101,
-                    text: "/forget"
-                )
-            ),
-            conversationChannel: ChannelID("telegram"),
-            messageID: MessageID(rawValue: UUID()),
-            turnID: TelegramRoundID()
-        )
-
-        #expect(
-            memory
-                == .memory(
-                    conversationID: TelegramBot.conversationID(for: chat.id),
-                    participantID: participantID,
-                    userID: userID
-                )
-        )
-        #expect(
-            forget
-                == .forget(
-                    conversationID: TelegramBot.conversationID(for: chat.id),
-                    participantID: participantID,
-                    userID: userID
-                )
-        )
-    }
-
-    @Test
-    func botCanRestoreAConversationWithoutATelegramUpdate() async throws {
-        let bot = TelegramBot(
-            client: makeClient(recorder: TelegramCallRecorder(responses: [])),
-            into: SpaceID(),
-            conversationChannel: ChannelID("telegram"),
-            initialOffset: nil,
-            checkpointOffset: { _ in }
-        )
-        let conversationID = TelegramBot.conversationID(for: 42)
-        let connectionStream = try await bot.connections()
-        let consumer = Task { () -> ConversationInput? in
-            for await connection in connectionStream {
-                let inbound = await connection.inbound
-                for await delivery in inbound {
-                    await delivery.receipt.acknowledge()
-                    return delivery.input
-                }
-            }
-            return nil
+            heard("/forget-fact 5E8E4B9A-0000-4000-8000-000000000001")
+                == .command(name: "forget-fact", argument: "5E8E4B9A-0000-4000-8000-000000000001", in: chat, by: john))
+        #expect(heard("/memory-off") == .command(name: "memory-off", argument: nil, in: chat, by: john))
+        #expect(heard("/start@turgai_bot") == .command(name: "start", argument: nil, in: chat, by: john))
+        #expect(heard("/RESET extra") == .command(name: "reset", argument: "extra", in: chat, by: john))
+        guard case .message(let message) = heard("/shrug whatever") else {
+            Issue.record("a command no one knows is something said")
+            return
         }
-
-        #expect(await bot.connect(conversationID: conversationID))
-        #expect(await consumer.value == .connectChat(conversationID))
-        await bot.stop()
+        #expect(message.text == "/shrug whatever")
     }
 
+    /// What happens in its chats is handed over in order, a chat it isn't allowed in left out, and
+    /// its place moves past every update, those for no one among them.
     @Test
-    func botNormalizesCommandsFiltersChatsAndReportsOffsets() async throws {
+    func itHandsOverWhatItHearsAndKeepsItsPlace() async throws {
         let chat = TelegramChat(id: 42)
-        let user = TelegramUser(
-            id: 7,
-            firstName: "John",
-            lastName: "Appleseed",
-            username: "johnappleseed"
-        )
+        let user = TelegramUser(id: 7, firstName: "John", lastName: "Appleseed", username: "johnappleseed")
+        func update(_ id: Int64, _ text: String, in chat: TelegramChat) -> TelegramUpdate {
+            TelegramUpdate(
+                updateID: id, message: TelegramMessage(messageID: id - 9, from: user, chat: chat, date: 90 + id, text: text))
+        }
         let updates = [
-            TelegramUpdate(
-                updateID: 10,
-                message: TelegramMessage(
-                    messageID: 1,
-                    from: user,
-                    chat: chat,
-                    date: 100,
-                    text: "/start@turgai_bot"
-                )
-            ),
-            TelegramUpdate(
-                updateID: 11,
-                message: TelegramMessage(
-                    messageID: 2,
-                    from: user,
-                    chat: chat,
-                    date: 101,
-                    text: "hello Turgai"
-                )
-            ),
-            TelegramUpdate(
-                updateID: 12,
-                message: TelegramMessage(
-                    messageID: 3,
-                    from: user,
-                    chat: chat,
-                    date: 102,
-                    text: "/RESET extra"
-                )
-            ),
-            TelegramUpdate(
-                updateID: 13,
-                message: TelegramMessage(
-                    messageID: 4,
-                    from: user,
-                    chat: TelegramChat(id: 999),
-                    date: 103,
-                    text: "ignored"
-                )
-            ),
+            update(10, "/start@turgai_bot", in: chat), update(11, "hello Turgai", in: chat),
+            update(12, "/RESET extra", in: chat), update(13, "ignored", in: TelegramChat(id: 999)),
             TelegramUpdate(updateID: 14),
         ]
         let recorder = TelegramCallRecorder(responses: [updates])
-        let client = makeClient(recorder: recorder)
         let offsets = TelegramOffsetRecorder()
-        let bot = TelegramBot(
-            client: client,
-            into: SpaceID(),
-            conversationChannel: ChannelID("telegram"),
-            allowedChatIDs: [42],
-            initialOffset: nil,
-            checkpointOffset: { offset in await offsets.checkpoint(offset) },
-            configuration: TelegramBotConfiguration(
-                timeout: 1,
-                retryDelay: .milliseconds(1)
-            ),
-            idFactory: {
-                return (
-                    MessageID(rawValue: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!),
-                    TelegramRoundID(rawValue: UUID(uuidString: "10000000-0000-0000-0000-000000000001")!)
-                )
-            }
-        )
+        let heard = HeardRecorder()
+        let provider = TelegramProvider(
+            client: makeClient(recorder: recorder), allowedChatIDs: [42], commands: ["start", "reset"],
+            checkpoint: { await offsets.checkpoint($0) },
+            configuration: TelegramProviderConfiguration(timeout: 1, retryDelay: .milliseconds(1)))
+        let running = Task { try await provider.run { await heard.add($0) } }
 
-        let connectionStream = try await bot.connections()
-        await #expect(throws: TelegramBotError.connectionsAlreadySubscribed) {
-            _ = try await bot.connections()
-        }
+        #expect(await eventually { await offsets.currentOffset == 15 })
+        running.cancel()
+        _ = await running.result
 
-        let consumer = Task { () -> [ConversationInput] in
-            var received: [ConversationInput] = []
-            for await connection in connectionStream {
-                let inbound = await connection.inbound
-                for await delivery in inbound {
-                    received.append(delivery.input)
-                    await delivery.receipt.acknowledge()
-                    if received.count == 2 {
-                        return received
-                    }
-                }
-            }
-            return received
-        }
-        let runTask = Task { try await bot.run() }
-
-        let received = await consumer.value
-        #expect(received.count == 2)
-        let participantID = TelegramBot.participantID(for: 7)
-        let userID = UserID.telegram(7)
-        if case .message(let message, _) = received[0] {
+        let john = ChatUser(id: "7", displayName: "John Appleseed", handle: "johnappleseed")
+        let all = await heard.all
+        #expect(all.count == 3)
+        #expect(all.first == .command(name: "start", argument: nil, in: ChatID(rawValue: "42"), by: john))
+        if case .message(let message)? = all.dropFirst().first {
             #expect(message.text == "hello Turgai")
-            #expect(message.participantID == participantID)
-            #expect(message.person == Person(userID))
-            #expect(
-                message.author
-                    == MessageAuthor(
-                        displayName: "John Appleseed",
-                        handle: "johnappleseed"
-                    )
-            )
-            #expect(message.receivedAt == Date(timeIntervalSince1970: 101))
+            #expect(message.by == john)
+            #expect(message.id == ChatMessageID(rawValue: "2"))
+            #expect(message.at == Date(timeIntervalSince1970: 101))
         } else {
-            Issue.record("Expected the first application input to be a message")
+            Issue.record("Expected the second thing heard to be a message")
         }
-        #expect(received[1] == .reset(TelegramBot.conversationID(for: 42), by: userID))
+        #expect(all.last == .command(name: "reset", argument: "extra", in: ChatID(rawValue: "42"), by: john))
+        #expect(await recorder.requestedOffsets.first! == nil)
+    }
 
-        // The bot persists offsets after processing every update, including
-        // updates that are filtered out before reaching a connection.
-        let deadline = Date().addingTimeInterval(2)
-        var requestedOffsets = await recorder.requestedOffsets
-        while Date() < deadline,
-            !requestedOffsets.contains(where: { $0 == 15 })
-        {
-            try await Task.sleep(for: .milliseconds(10))
-            requestedOffsets = await recorder.requestedOffsets
+    /// Its place in Telegram's updates moves on only once what an update said was handled: while
+    /// it's still being handled, nothing is kept.
+    @Test
+    func itsPlaceMovesOnOnlyPastWhatWasHandled() async throws {
+        let recorder = TelegramCallRecorder(responses: [[said(5, "hi")]])
+        let offsets = TelegramOffsetRecorder()
+        let (handling, handled) = AsyncStream.makeStream(of: Void.self)
+        let heard = HeardRecorder()
+        let provider = TelegramProvider(
+            client: makeClient(recorder: recorder), checkpoint: { await offsets.checkpoint($0) },
+            configuration: TelegramProviderConfiguration(timeout: 1, retryDelay: .milliseconds(1)))
+        let running = Task {
+            try await provider.run {
+                await heard.add($0)
+                for await _ in handling { break }
+            }
         }
-        #expect(requestedOffsets.first! == nil)
-        #expect(requestedOffsets.contains(15))
-        #expect(await offsets.currentOffset == 15)
-        await bot.stop()
-        _ = try? await runTask.value
+        #expect(await eventually { await heard.all.count == 1 })
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await offsets.currentOffset == nil)
+
+        handled.yield()
+        #expect(await eventually { await offsets.currentOffset == 6 })
+        running.cancel()
+        _ = await running.result
+    }
+
+    /// The same Telegram message given again, as after a stop between handling it and keeping the
+    /// place, is the same message: it's handed over under the same answer, so whoever hears it says
+    /// it once. Another message has another.
+    @Test
+    func aMessageGivenAgainIsTheSameMessage() async throws {
+        let heard = HeardRecorder()
+        let provider = TelegramProvider(client: makeClient(recorder: TelegramCallRecorder(responses: [])), checkpoint: { _ in })
+        for update in [said(5, "plan dinner"), said(5, "plan dinner"), said(6, "and wine")] {
+            try await provider.receive(update) { await heard.add($0) }
+        }
+        let answers = await heard.all.compactMap { heard -> AnswerID? in
+            if case .message(let message) = heard { message.answer } else { nil }
+        }
+        #expect(answers.count == 3)
+        #expect(answers[0] == answers[1])
+        #expect(answers[0] != answers[2])
+    }
+
+    /// A message whose handling fails is said so in its chat, once, as a reply to it, and doesn't
+    /// hold up what comes after it: the next is handed over, and its place moves past both.
+    @Test
+    func aMessageThatFailsDoesntHoldUpTheRest() async throws {
+        struct CantBeHandled: Error, CustomStringConvertible {
+            var description: String { "That can't be done here." }
+        }
+        let recorder = TelegramCallRecorder(responses: [[said(5, "can't be handled"), said(6, "fine")]])
+        let offsets = TelegramOffsetRecorder()
+        let heard = HeardRecorder()
+        let provider = TelegramProvider(
+            client: makeClient(recorder: recorder), checkpoint: { await offsets.checkpoint($0) },
+            configuration: TelegramProviderConfiguration(timeout: 1, retryDelay: .milliseconds(1)))
+        let running = Task {
+            try await provider.run { happened in
+                await heard.add(happened)
+                if case .message(let message) = happened, message.text == "can't be handled" { throw CantBeHandled() }
+            }
+        }
+        #expect(await eventually { await offsets.currentOffset == 7 })
+        running.cancel()
+        _ = await running.result
+
+        #expect(await heard.all.count == 2)
+        #expect(await recorder.sentMessages == ["That can't be done here."])
+        #expect(await recorder.sentReplyMessageIDs == [50])
+    }
+
+    /// What must arrive is taken once it's sent: a reply Telegram refuses is missed, to be given
+    /// again; and while it doesn't run, nothing gets there.
+    @Test
+    func aReplyThatIsntSentIsMissed() async throws {
+        let recorder = TelegramCallRecorder(responses: [])
+        let provider = TelegramProvider(
+            client: makeClient(recorder: recorder), allowedChatIDs: [42], checkpoint: { _ in },
+            configuration: TelegramProviderConfiguration(
+                timeout: 1, retryDelay: .milliseconds(1),
+                delivery: TelegramDeliveryConfiguration(minimumDraftInterval: .zero, sendBackoff: [])))
+        let chat = ChatID(rawValue: "42")
+        let answer = AnswerID()
+        #expect(await provider.show(.finished(answer, text: "too early"), in: chat) == .missed)
+
+        let running = Task { try await provider.run { _ in } }
+        #expect(await eventually { await !recorder.requestedOffsets.isEmpty })
+        #expect(await provider.show(.finished(answer, text: "done"), in: ChatID(rawValue: "999")) == .noSuchChat)
+        #expect(await provider.show(.finished(answer, text: "done"), in: chat) == .shown)
+
+        await recorder.failSends()
+        #expect(await provider.show(.finished(answer, text: "lost"), in: chat) == .missed)
+        running.cancel()
+        _ = await running.result
+        #expect(await recorder.sentMessages == ["done"])
+    }
+
+    /// Previews are shown as they can be, the newest only, and the answer itself still goes out
+    /// after them.
+    @Test
+    func previewsDontHoldUpTheAnswer() async throws {
+        let recorder = TelegramCallRecorder(responses: [])
+        let provider = TelegramProvider(
+            client: makeClient(recorder: recorder), checkpoint: { _ in },
+            configuration: TelegramProviderConfiguration(
+                timeout: 1, retryDelay: .milliseconds(1),
+                delivery: TelegramDeliveryConfiguration(minimumDraftInterval: .zero)))
+        let chat = ChatID(rawValue: "42")
+        let running = Task { try await provider.run { _ in } }
+        #expect(await eventually { await !recorder.requestedOffsets.isEmpty })
+        // A message in a private chat, which shows the answer as it's written.
+        try await provider.receive(said(5, "plan dinner")) { _ in }
+        let answer = TelegramProvider.answer(toMessage: 50, in: 42)
+
+        for text in ["Pa", "Past", "Pasta"] { #expect(await provider.show(.preview(answer, text: text), in: chat) == .shown) }
+        #expect(await provider.show(.finished(answer, text: "Pasta."), in: chat) == .shown)
+        running.cancel()
+        _ = await running.result
+
+        #expect(await recorder.sentMessages == ["Pasta."])
+        #expect(await recorder.sentReplyMessageIDs == [50])
+        let drafts = await recorder.sentDrafts
+        #expect(drafts.count <= 3)
+        #expect(drafts.allSatisfy { "Pasta".hasPrefix($0) })
     }
 
     @Test
@@ -392,214 +332,64 @@ struct TelegramTests {
     }
 
     @Test
-    func botStopsWhenTelegramRejectsItsToken() async throws {
+    func itStopsWhenTelegramRejectsItsToken() async throws {
         let recorder = TelegramCallRecorder(responses: [])
         await recorder.failGetUpdates(with: .httpStatus(401))
-        let bot = TelegramBot(
-            client: makeClient(recorder: recorder),
-            into: SpaceID(),
-            conversationChannel: ChannelID("telegram"),
-            initialOffset: nil,
-            checkpointOffset: { _ in },
-            configuration: TelegramBotConfiguration(
-                timeout: 1,
-                retryDelay: .milliseconds(1)
-            )
-        )
+        let provider = TelegramProvider(
+            client: makeClient(recorder: recorder), checkpoint: { _ in },
+            configuration: TelegramProviderConfiguration(timeout: 1, retryDelay: .milliseconds(1)))
 
-        try await bot.run()
+        try await provider.run { _ in }
 
         #expect(await recorder.requestedOffsets == [nil])
     }
 
     @Test
-    func mapperSkipsMessagesWithoutTextOrSender() {
+    func anUpdateWithNoSenderSaysNothingHappened() {
         let update = TelegramUpdate(
-            updateID: 1,
-            message: TelegramMessage(
-                messageID: 1,
-                from: nil,
-                chat: TelegramChat(id: 42),
-                date: 100,
-                text: "hello"
-            )
-        )
-
-        #expect(
-            TelegramBot.event(
-                for: update,
-                conversationChannel: ChannelID("telegram"),
-                messageID: MessageID(),
-                turnID: TelegramRoundID()
-            ) == nil)
-    }
-
-    /// `/link` does nothing while linking is set aside: no code is made in a chat, and none
-    /// entered there links anyone.
-    @Test
-    func botIgnoresLink() {
-        func event(_ text: String) -> TelegramInboundEvent? {
-            TelegramBot.event(
-                for: TelegramUpdate(
-                    updateID: 1,
-                    message: TelegramMessage(
-                        messageID: 1, from: TelegramUser(id: 7, firstName: "Ann"),
-                        chat: TelegramChat(id: 42, type: "group"), date: 100, text: text)),
-                conversationChannel: ChannelID("telegram"),
-                messageID: MessageID(),
-                turnID: TelegramRoundID()
-            )
-        }
-
-        #expect(event("/link") == nil)
-        #expect(event("/link K7Q-4P2") == nil)
+            updateID: 1, message: TelegramMessage(messageID: 1, from: nil, chat: TelegramChat(id: 42), date: 100, text: "hello"))
+        #expect(TelegramProvider.heard(for: update) == nil)
     }
 
     @Test
-    func botKeepsPhotoFileIDOpaqueWithoutDownloadingIt() async throws {
+    func aPhotosFileIDIsKeptOpaqueWithoutDownloadingIt() async throws {
         let update = TelegramUpdate(
             updateID: 1,
             message: TelegramMessage(
-                messageID: 1,
-                from: TelegramUser(id: 7),
-                chat: TelegramChat(id: 42),
-                date: 100,
-                text: nil,
+                messageID: 1, from: TelegramUser(id: 7), chat: TelegramChat(id: 42), date: 100, text: nil,
                 caption: "What is this?",
                 photo: [
+                    TelegramPhotoSize(fileID: "small", fileUniqueID: "small-unique", width: 100, height: 100, fileSize: 10),
                     TelegramPhotoSize(
-                        fileID: "small",
-                        fileUniqueID: "small-unique",
-                        width: 100,
-                        height: 100,
-                        fileSize: 10
-                    ),
-                    TelegramPhotoSize(
-                        fileID: "large",
-                        fileUniqueID: "large-unique",
-                        width: 1000,
-                        height: 1000,
-                        fileSize: 100
-                    ),
-                ]
-            )
-        )
-        let recorder = TelegramCallRecorder(responses: [[update]])
-        let bot = TelegramBot(
-            client: makeClient(recorder: recorder),
-            into: SpaceID(),
-            conversationChannel: ChannelID("telegram"),
-            allowedChatIDs: [42],
-            initialOffset: nil,
-            checkpointOffset: { _ in },
-            configuration: TelegramBotConfiguration(
-                timeout: 1,
-                retryDelay: .milliseconds(1)
-            )
-        )
-
-        let connectionStream = try await bot.connections()
-        let consumer = Task { () -> ConversationInput? in
-            for await connection in connectionStream {
-                let inbound = await connection.inbound
-                for await delivery in inbound {
-                    await delivery.receipt.acknowledge()
-                    return delivery.input
-                }
-            }
-            return nil
-        }
-        let runTask = Task { try await bot.run() }
-
-        let received = await consumer.value
-        if case .message(let message, _) = received {
-            #expect(message.text == "What is this?")
-            #expect(message.channelMessageID == ChannelMessageID(rawValue: "1"))
-            #expect(message.attachments.count == 1)
-            #expect(message.attachments.first?.kind == AttachmentKind.image)
-            #expect(message.attachments.first?.id.rawValue == "large")
-            #expect(message.attachments.first?.mimeType == "image/jpeg")
-        } else {
+                        fileID: "large", fileUniqueID: "large-unique", width: 1000, height: 1000, fileSize: 100),
+                ]))
+        guard case .message(let message) = TelegramProvider.heard(for: update) else {
             Issue.record("Expected an attachment message")
+            return
         }
-        #expect(await recorder.requestedFileIDs.isEmpty)
-
-        await bot.stop()
-        _ = await runTask.result
+        #expect(message.text == "What is this?")
+        #expect(message.id == ChatMessageID(rawValue: "1"))
+        #expect(message.attachments == [ChatAttachment(id: "large", kind: .image, filename: nil, mimeType: "image/jpeg")])
     }
 
     @Test
-    func publisherRendersScopedReplyLifecycleAndSplitsLongReplies() async throws {
+    func anAnswerIsShownFromItsStartToItsEndAndSplitWhenLong() async throws {
         let recorder = TelegramCallRecorder(responses: [])
-        let publisher = TelegramEventPublisher(
-            client: makeClient(recorder: recorder),
-            maximumTextLength: 3,
-            delivery: TelegramDeliveryConfiguration(
-                minimumDraftInterval: .zero,
-                minimumTypingActionInterval: .zero
-            )
-        )
-        let conversationID = TelegramBot.conversationID(for: 42)
-        let turnID = RoundID()
-        await publisher.setDraftsEnabled(true, for: conversationID)
+        let shower = TelegramShower(
+            client: makeClient(recorder: recorder), maximumTextLength: 3,
+            delivery: TelegramDeliveryConfiguration(minimumDraftInterval: .zero, minimumTypingActionInterval: .zero))
+        let answer = AnswerID()
+        await shower.showDrafts(true, in: 42)
 
-        try await publisher.publish(
-            .reply(
-                .started(
-                    conversationID: conversationID,
-                    turnID: turnID
-                )))
-        try await publisher.publish(
-            .reply(
-                .keepAlive(
-                    conversationID: conversationID,
-                    turnID: turnID,
-                    phase: .thinking
-                )))
-        try await publisher.publish(
-            .reply(
-                .phase(
-                    conversationID: conversationID,
-                    turnID: turnID,
-                    phase: .typing
-                )))
-        try await publisher.publish(
-            .reply(
-                .partial(
-                    conversationID: conversationID,
-                    turnID: turnID,
-                    text: "ab"
-                )))
-        try await publisher.publish(
-            .reply(
-                .partial(
-                    conversationID: conversationID,
-                    turnID: turnID,
-                    text: "abcdef"
-                )))
-        try await publisher.publish(
-            .reply(
-                .keepAlive(
-                    conversationID: conversationID,
-                    turnID: turnID,
-                    phase: .typing
-                )))
-        try await publisher.publish(
-            .reply(
-                .finished(
-                    conversationID: conversationID,
-                    turnID: turnID,
-                    text: "abcdef",
-                    at: Date(timeIntervalSince1970: 1)
-                )))
+        try await shower.show(.started(answer), in: 42)
+        try await shower.show(.working(answer, .thinking), in: 42)
+        try await shower.show(.phase(answer, .typing), in: 42)
+        try await shower.show(.preview(answer, text: "ab"), in: 42)
+        try await shower.show(.preview(answer, text: "abcdef"), in: 42)
+        try await shower.show(.working(answer, .typing), in: 42)
+        try await shower.show(.finished(answer, text: "abcdef"), in: 42)
 
-        #expect(
-            await recorder.sentActions == [
-                "typing",
-                "typing",
-                "typing",
-                "typing",
-            ])
+        #expect(await recorder.sentActions == ["typing", "typing", "typing", "typing"])
         #expect(await recorder.sentDrafts == ["ab", "abc", "abc"])
         #expect(await recorder.sentDraftIDs.count == 3)
         #expect(await recorder.sentDraftIDs[0] == recorder.sentDraftIDs[1])
@@ -609,82 +399,34 @@ struct TelegramTests {
     }
 
     @Test
-    func publisherKeepsTheDraftPrefixStableAroundMarkdown() async throws {
+    func aDraftsPrefixStaysStableAroundMarkdown() async throws {
         let recorder = TelegramCallRecorder(responses: [])
-        let publisher = TelegramEventPublisher(
+        let shower = TelegramShower(
             client: makeClient(recorder: recorder),
-            delivery: TelegramDeliveryConfiguration(
-                minimumDraftInterval: .zero,
-                minimumTypingActionInterval: .zero
-            )
-        )
-        let conversationID = TelegramBot.conversationID(for: 42)
-        let turnID = RoundID()
-        await publisher.setDraftsEnabled(true, for: conversationID)
+            delivery: TelegramDeliveryConfiguration(minimumDraftInterval: .zero, minimumTypingActionInterval: .zero))
+        let answer = AnswerID()
+        await shower.showDrafts(true, in: 42)
 
-        try await publisher.publish(
-            .reply(
-                .partial(
-                    conversationID: conversationID,
-                    turnID: turnID,
-                    text: "The **weather"
-                )))
-        try await publisher.publish(
-            .reply(
-                .partial(
-                    conversationID: conversationID,
-                    turnID: turnID,
-                    text: "The **weather** is clear"
-                )))
+        try await shower.show(.preview(answer, text: "The **weather"), in: 42)
+        try await shower.show(.preview(answer, text: "The **weather** is clear"), in: 42)
 
-        #expect(
-            await recorder.sentDrafts == [
-                "The ",
-                "The <b>weather</b> is clear",
-            ])
+        #expect(await recorder.sentDrafts == ["The ", "The <b>weather</b> is clear"])
         #expect(await recorder.sentDraftIDs.count == 2)
         #expect(await recorder.sentDraftIDs[0] == recorder.sentDraftIDs[1])
     }
 
     @Test
-    func publisherRepliesToTheMessageThatStartedTheTurn() async throws {
+    func anAnswerRepliesToTheMessageThatAskedForIt() async throws {
         let recorder = TelegramCallRecorder(responses: [])
-        let publisher = TelegramEventPublisher(
+        let shower = TelegramShower(
             client: makeClient(recorder: recorder),
-            delivery: TelegramDeliveryConfiguration(
-                minimumTypingActionInterval: .zero
-            )
-        )
-        let conversationID = TelegramBot.conversationID(for: 42)
-        let turnID = TelegramRoundID()
-        await publisher.setDraftsEnabled(true, for: conversationID)
+            delivery: TelegramDeliveryConfiguration(minimumTypingActionInterval: .zero))
+        let answer = AnswerID()
 
-        try await publisher.markSeen(
-            conversationID: conversationID,
-            telegramMessageID: 123,
-            turnID: turnID
-        )
-        try await publisher.publish(
-            .reply(
-                .started(
-                    conversationID: conversationID,
-                    turnID: RoundID(turnID)
-                )))
-        try await publisher.publish(
-            .reply(
-                .phase(
-                    conversationID: conversationID,
-                    turnID: RoundID(turnID),
-                    phase: .typing
-                )))
-        try await publisher.publish(
-            .reply(
-                .finished(
-                    conversationID: conversationID,
-                    turnID: RoundID(turnID),
-                    text: "done",
-                    at: Date(timeIntervalSince1970: 1)
-                )))
+        try await shower.asked(answer, by: 123, in: 42, showingDrafts: true)
+        try await shower.show(.started(answer), in: 42)
+        try await shower.show(.phase(answer, .typing), in: 42)
+        try await shower.show(.finished(answer, text: "done"), in: 42)
 
         #expect(await recorder.sentActions == ["typing", "typing"])
         #expect(await recorder.reactionMessageIDs == [123, 123, 123, 123])
@@ -693,47 +435,30 @@ struct TelegramTests {
         #expect(await recorder.sentReplyMessageIDs == [123])
     }
 
-    /// A noted message is marked by its Telegram id, and its mark is taken off again; one Telegram
-    /// gave no id has none.
+    /// A noted message is marked by its Telegram id, and its mark is taken off again.
     @Test
-    func publisherMarksANotedMessageAndTakesTheMarkOff() async throws {
+    func aNotedMessageIsMarkedAndItsMarkTakenOff() async throws {
         let recorder = TelegramCallRecorder(responses: [])
-        let publisher = TelegramEventPublisher(client: makeClient(recorder: recorder))
-        let conversationID = TelegramBot.conversationID(for: 42)
-        let noted = NotedMessage(id: MessageID(), channelID: ChannelMessageID(rawValue: "123"))
+        let shower = TelegramShower(client: makeClient(recorder: recorder))
 
-        try await publisher.publish(.noted(conversationID: conversationID, noted))
-        try await publisher.publish(.unnoted(conversationID: conversationID, noted))
-        try await publisher.publish(
-            .noted(conversationID: conversationID, NotedMessage(id: MessageID(), channelID: nil)))
+        try await shower.show(.noted(ChatMessageID(rawValue: "123")), in: 42)
+        try await shower.show(.unnoted(ChatMessageID(rawValue: "123")), in: 42)
 
         #expect(await recorder.reactionMessageIDs == [123, 123])
         #expect(await recorder.sentReactions == [.noted, nil])
     }
 
     @Test
-    func publisherSurfacesRateLimitedDrafts() async throws {
+    func aRateLimitedDraftIsSurfaced() async throws {
         let recorder = TelegramCallRecorder(responses: [])
         await recorder.rateLimitNextDrafts(1)
-        let publisher = TelegramEventPublisher(
+        let shower = TelegramShower(
             client: makeClient(recorder: recorder),
-            delivery: TelegramDeliveryConfiguration(
-                minimumDraftInterval: .zero,
-                fallbackRateLimitDelay: .milliseconds(1)
-            )
-        )
-        let conversationID = TelegramBot.conversationID(for: 42)
-        let turnID = RoundID()
-        await publisher.setDraftsEnabled(true, for: conversationID)
+            delivery: TelegramDeliveryConfiguration(minimumDraftInterval: .zero, fallbackRateLimitDelay: .milliseconds(1)))
+        await shower.showDrafts(true, in: 42)
 
         await #expect(throws: TelegramAPIError.rateLimited(retryAfter: .milliseconds(1))) {
-            try await publisher.publish(
-                .reply(
-                    .partial(
-                        conversationID: conversationID,
-                        turnID: turnID,
-                        text: "hello"
-                    )))
+            try await shower.show(.preview(AnswerID(), text: "hello"), in: 42)
         }
 
         #expect(await recorder.draftAttempts == 1)
@@ -741,19 +466,11 @@ struct TelegramTests {
     }
 
     @Test
-    func publisherDeliversFailuresAsTerminalMessages() async throws {
+    func aFailureIsSentAsAMessage() async throws {
         let recorder = TelegramCallRecorder(responses: [])
-        let publisher = TelegramEventPublisher(client: makeClient(recorder: recorder))
-        let conversationID = TelegramBot.conversationID(for: 42)
-        let turnID = RoundID()
+        let shower = TelegramShower(client: makeClient(recorder: recorder))
 
-        try await publisher.publish(
-            .reply(
-                .failed(
-                    conversationID: conversationID,
-                    turnID: turnID,
-                    message: "Something went wrong."
-                )))
+        try await shower.show(.failed(AnswerID(), text: "Something went wrong."), in: 42)
 
         #expect(await recorder.sentMessages == ["Something went wrong."])
         #expect(await recorder.sentReplyMessageIDs == [nil])
@@ -764,6 +481,24 @@ struct TelegramTests {
         #expect(throws: TelegramAPIConfigurationError.emptyToken) {
             try TelegramAPIClient.live(token: "")
         }
+    }
+}
+
+/// Ann saying `text` in the private chat 42, as Telegram's update `id`: its message's id is ten
+/// times that.
+private func said(_ id: Int64, _ text: String) -> TelegramUpdate {
+    TelegramUpdate(
+        updateID: id,
+        message: TelegramMessage(
+            messageID: id * 10, from: TelegramUser(id: 7, firstName: "Ann"), chat: TelegramChat(id: 42), date: 100,
+            text: text))
+}
+
+private actor HeardRecorder {
+    private(set) var all: [Heard] = []
+
+    func add(_ heard: Heard) {
+        all.append(heard)
     }
 }
 
@@ -803,7 +538,7 @@ private func makeClient(
             )
         },
         sendMessage: { chatID, text, parseMode, replyParameters in
-            await recorder.sendMessage(
+            try await recorder.sendMessage(
                 chatID: chatID,
                 text: text,
                 parseMode: parseMode,
@@ -921,12 +656,20 @@ private actor TelegramCallRecorder {
         administratorRequests += 1
     }
 
+    private var sendsFail = false
+
+    /// From now on, Telegram refuses every message.
+    func failSends() {
+        sendsFail = true
+    }
+
     func sendMessage(
         chatID: Int64,
         text: String,
         parseMode: TelegramParseMode?,
         replyParameters: TelegramReplyParameters?
-    ) -> TelegramMessage {
+    ) throws -> TelegramMessage {
+        if sendsFail { throw TelegramAPIError.api(code: 500, message: "Internal Server Error") }
         sentMessages.append(text)
         sentParseModes.append(parseMode)
         sentReplyMessageIDs.append(replyParameters?.messageID)
