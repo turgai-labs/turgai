@@ -21,14 +21,14 @@ struct ChatCallTests {
     func theButtonStartsACallAndEndsIt() async {
         let (events, call) = AsyncThrowingStream<CallEvent, any Error>.makeStream()
         let started = LockIsolated<[ConversationID]>([])
-        let modes = LockIsolated<[SpeakingOver]>([])
+        let modes = LockIsolated<[CallSettings]>([])
         let ended = LockIsolated(0)
         let store = TestStore(initialState: open) {
             ChatFeature()
         } withDependencies: {
-            $0.voice.start = { conversation, speakingOver in
+            $0.voice.start = { conversation, settings in
                 started.withValue { $0.append(conversation) }
-                modes.withValue { $0.append(speakingOver) }
+                modes.withValue { $0.append(settings) }
                 return events
             }
             $0.voice.end = { ended.withValue { $0 += 1 } }
@@ -37,8 +37,8 @@ struct ChatCallTests {
         await store.send(.view(.callTapped)) { $0.call = .starting }
         await store.receive(\.callStarted) { $0.call = .on(hearing: "") }
         #expect(started.value == [dinner])
-        // Cutting in, until they choose otherwise.
-        #expect(modes.value == [.interrupts])
+        // Cutting in, and in the device's own language, until they choose otherwise.
+        #expect(modes.value == [CallSettings(speakingOver: .interrupts, language: nil)])
 
         call.yield(.hearing("plan"))
         await store.receive(\.callEvent) { $0.call = .on(hearing: "plan") }
