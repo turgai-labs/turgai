@@ -116,6 +116,8 @@ package struct ChatFeature {
         @Presents package var turnDetails: TurnDetails.State?
         /// The spoken conversation in it, while one is held.
         package var call = Call.off
+        /// The person's preferences: what speaking over the bot does in a call is among them.
+        @SharedReader(.preferences) package var preferences
         /// What's typed to say in it.
         package var draft = ""
         /// Whether the message field has the keyboard: it does as a conversation is brought up, ready
@@ -457,9 +459,10 @@ package struct ChatFeature {
             guard !state.call.isHeld else { return endCall(&state) }
             guard state.canSay, let conversation = state.open?.id else { return .none }
             state.call = .starting
-            return .run { send in
+            // Cutting in, until they choose otherwise.
+            return .run { [speakingOver = state.preferences.speakingOver ?? .interrupts] send in
                 do {
-                    let events = try await voice.start(conversation)
+                    let events = try await voice.start(conversation, speakingOver)
                     await send(.callStarted)
                     for try await event in events { await send(.callEvent(event)) }
                     await send(.callEnded(why: nil))

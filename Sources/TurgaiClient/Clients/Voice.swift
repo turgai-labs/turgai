@@ -8,6 +8,59 @@ import TurgaiModels
     import LocalSpeech
 #endif
 
+/// What a call does with something the person said, whole: says it to the bot now, or holds it until
+/// the bot has answered and been heard out. It decides; the call does it.
+struct SpokenTurns: Equatable, Sendable {
+    let speakingOver: SpeakingOver
+    /// A message was said and its reply hasn't ended.
+    private var awaitingReply = false
+    /// The reply is being spoken.
+    private var speaking = false
+    /// What was said meanwhile, in the order it was said.
+    private var held: [String] = []
+
+    init(_ speakingOver: SpeakingOver) {
+        self.speakingOver = speakingOver
+    }
+
+    /// `text` was said: what's said to the bot now, if anything.
+    mutating func heard(_ text: String) -> String? {
+        switch speakingOver {
+        case .interrupts:
+            awaitingReply = true
+            return text
+        case .waits:
+            held.append(text)
+            return next()
+        }
+    }
+
+    /// The reply started being spoken.
+    mutating func startedSpeaking() {
+        speaking = true
+    }
+
+    /// The reply ended, as text: what's said to the bot now, if anything.
+    mutating func replyEnded() -> String? {
+        awaitingReply = false
+        return next()
+    }
+
+    /// The reply has been heard out, or was cut off: what's said to the bot now, if anything.
+    mutating func stoppedSpeaking() -> String? {
+        speaking = false
+        return next()
+    }
+
+    /// What was held, said as one, once the bot isn't answering and isn't being heard.
+    private mutating func next() -> String? {
+        guard !awaitingReply, !speaking, !held.isEmpty else { return nil }
+        defer { held = [] }
+        awaitingReply = true
+        return held.joined(separator: " ")
+    }
+}
+
 /// What happens in a spoken conversation, as the chat shows it.
 package enum CallEvent: Equatable, Sendable {
     /// What the person is saying now, so far: shown while they say it, and nothing between turns.
@@ -20,10 +73,11 @@ package enum CallEvent: Equatable, Sendable {
 /// call itself.
 @DependencyClient
 package struct Voice: Sendable {
-    /// Starts a call in `conversation`, which the app's connection has open: what to show of it,
-    /// until it's ended or it fails.
+    /// Starts a call in `conversation`, which the app's connection has open, in which speaking over
+    /// the bot does what `speakingOver` says: what to show of it, until it's ended or it fails.
     package var start:
-        @Sendable (_ conversation: ConversationID) async throws -> AsyncThrowingStream<CallEvent, any Error>
+        @Sendable (_ conversation: ConversationID, _ speakingOver: SpeakingOver) async throws
+            -> AsyncThrowingStream<CallEvent, any Error>
     /// Ends the call: nothing more is heard or spoken.
     package var end: @Sendable () async -> Void
 }
@@ -33,7 +87,7 @@ extension Voice: DependencyKey {
         #if canImport(AVFAudio)
             return .onDevice()
         #else
-            return Voice(start: { _ in throw NoVoice() }, end: {})
+            return Voice(start: { _, _ in throw NoVoice() }, end: {})
         #endif
     }()
 }
@@ -84,9 +138,9 @@ struct ReplyPieces: Equatable, Sendable {
         package static func onDevice(locale: Locale = .current) -> Voice {
             let call = DeviceCall(locale: locale)
             return Voice(
-                start: { conversation in
+                start: { conversation, speakingOver in
                     @Dependency(\.chat) var chat
-                    return try await call.start(in: conversation, over: chat)
+                    return try await call.start(in: conversation, over: chat, speakingOver: speakingOver)
                 },
                 end: { await call.end() })
         }
@@ -102,24 +156,32 @@ struct ReplyPieces: Equatable, Sendable {
         private var pieces = ReplyPieces()
         /// Where the reply being spoken gets its text.
         private var writing: AsyncStream<String>.Continuation?
+        /// What's done with each thing said: said now, or held until the bot's been heard out.
+        private var turns = SpokenTurns(.interrupts)
+        /// The app's connection, while the call is held: what's said goes out on it.
+        private var chat: LiveClient?
 
         init(locale: Locale) {
             self.locale = locale
         }
 
-        func start(in conversation: ConversationID, over chat: LiveClient) async throws
+        func start(in conversation: ConversationID, over chat: LiveClient, speakingOver: SpeakingOver) async throws
             -> AsyncThrowingStream<CallEvent, any Error>
         {
             await end()
             let call = VoiceCall(
-                hearing: SystemSpeechTranscriptionModel(locale: locale), voice: SystemSpeechSynthesisModel())
+                hearing: SystemSpeechTranscriptionModel(locale: locale), voice: SystemSpeechSynthesisModel(),
+                whenHeard: speakingOver == .interrupts ? .stopsSpeaking : .keepsSpeaking)
             self.call = call
+            self.chat = chat
+            turns = SpokenTurns(speakingOver)
             let heard = try await call.start()
             replies = Task { [weak self] in
                 for await event in await chat.events() where event.conversationID == conversation {
                     switch event.payload {
                     case .turnPartial(_, _, let reply): await self?.replied(reply.text, whole: false)
                     case .turnCompleted(_, _, let message): await self?.replied(message.text, whole: true)
+                    case .turnFailed: await self?.replyFailed()
                     default: break
                     }
                 }
@@ -135,8 +197,7 @@ struct ReplyPieces: Equatable, Sendable {
                                 continuation.yield(.hearing(""))
                                 let said = text.trimmingCharacters(in: .whitespacesAndNewlines)
                                 guard !said.isEmpty else { continue }
-                                // Said in the conversation the connection has open, as if typed.
-                                try await chat.send(.message(SendMessageRequest(id: MessageID(), text: said, to: [])))
+                                try await self.heard(said)
                             case .failed(_, let reason):
                                 log.info("A turn of speech wasn't made out: \(reason, privacy: .public)")
                             }
@@ -150,8 +211,38 @@ struct ReplyPieces: Equatable, Sendable {
             }
         }
 
+        /// `text`, which the person said: said to the bot now, or held until it's been heard out.
+        private func heard(_ text: String) async throws {
+            if let now = turns.heard(text) { try await say(now) }
+        }
+
+        /// `text` said in the conversation the connection has open, as if typed.
+        private func say(_ text: String) async throws {
+            try await chat?.send(.message(SendMessageRequest(id: MessageID(), text: text, to: [])))
+        }
+
+        /// What was held is said, now that the bot can hear it: nothing when nothing was.
+        private func sayHeld(_ held: String?) async {
+            guard let held else { return }
+            do {
+                try await say(held)
+            } catch {
+                log.error("What was said while it answered wasn't sent: \(error, privacy: .public)")
+            }
+        }
+
+        /// The reply ended with none.
+        private func replyFailed() async {
+            await sayHeld(turns.replyEnded())
+        }
+
+        /// The reply has been heard out, or was cut off.
+        private func stoppedSpeaking() async {
+            await sayHeld(turns.stoppedSpeaking())
+        }
+
         /// The reply as far as it's written, or `whole` as it ended: what's new of it is spoken.
-        private func replied(_ text: String, whole: Bool) {
+        private func replied(_ text: String, whole: Bool) async {
             guard let call else { return }
             switch pieces.take(text) {
             case .nothing: break
@@ -166,6 +257,7 @@ struct ReplyPieces: Equatable, Sendable {
                 writing?.finish()
                 writing = nil
                 pieces = ReplyPieces()
+                await sayHeld(turns.replyEnded())
             }
         }
 
@@ -178,12 +270,14 @@ struct ReplyPieces: Equatable, Sendable {
             let (text, writing) = AsyncStream.makeStream(of: String.self)
             self.writing = writing
             writing.yield(piece)
+            turns.startedSpeaking()
             Task {
                 do {
                     try await call.say(text)
                 } catch {
                     log.error("A reply wasn't spoken: \(error, privacy: .public)")
                 }
+                await self.stoppedSpeaking()
             }
         }
 
@@ -195,6 +289,7 @@ struct ReplyPieces: Equatable, Sendable {
             pieces = ReplyPieces()
             await call?.end()
             call = nil
+            chat = nil
         }
     }
 #endif

@@ -1,6 +1,7 @@
 import ComposableArchitecture
 import SwiftUI
 import TurgaiDesign
+import TurgaiModels
 
 /// The signed-in person's profile: their initial on a stamp of their messages' yellow and their
 /// name; what's remembered about them, and Forget Everything…, which asks again; Sign Out. As they
@@ -37,6 +38,9 @@ package struct ProfileView: View {
                         .disabled(!store.canForget)
                 }
             }
+            // Talking with a bot: what speaking over it does.
+            SectionTitle("Talking")
+            SpeakingOverRow(speakingOver: $store.speakingOver.sending(\.view.speakingOverPicked))
             // Signing out, apart at the end.
             SectionTitle("Account")
             Inline(.items) { Button("Sign Out") { send(.signOutTapped) }.buttonStyle(.glass) }
@@ -50,6 +54,28 @@ package struct ProfileView: View {
 }
 
 /// Who they are: their initial on a stamp, and their name as the window's headline.
+/// What speaking over a bot does while they talk with it, to choose.
+private struct SpeakingOverRow: View {
+    @Binding var speakingOver: SpeakingOver
+
+    private var detail: String {
+        switch speakingOver {
+        case .interrupts: "It stops, and hears what you say at once."
+        case .waits: "It finishes what it's saying, then hears what you said."
+        }
+    }
+
+    var body: some View {
+        Row("When I speak while it's answering", detail: detail) {
+            Picker("When I speak while it's answering", selection: $speakingOver) {
+                Text("It stops").tag(SpeakingOver.interrupts)
+                Text("It finishes").tag(SpeakingOver.waits)
+            }
+            .labelsHidden()
+        }
+    }
+}
+
 private struct ProfileHeading: View {
     package let initial: String
     package let name: String

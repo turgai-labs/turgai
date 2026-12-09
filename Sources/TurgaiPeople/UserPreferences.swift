@@ -18,17 +18,30 @@ public struct PreferredPage: RawRepresentable, Hashable, Codable, Sendable {
 public struct Preferences: Codable, Sendable, Equatable {
     /// Each space's pages in the order the person put them; pages not in it come after, as listed.
     public var pageOrder: [SpaceAddress: [PreferredPage]]?
+    /// What speaking over a bot does while they talk with it.
+    public var speakingOver: SpeakingOver?
 
-    public init(pageOrder: [SpaceAddress: [PreferredPage]]? = nil) {
+    public init(pageOrder: [SpaceAddress: [PreferredPage]]? = nil, speakingOver: SpeakingOver? = nil) {
         self.pageOrder = pageOrder
+        self.speakingOver = speakingOver
     }
 
     /// `change` over these: what it leaves unset stays, and a space's order it sets replaces only
     /// that space's.
     public func merging(_ change: Preferences) -> Preferences {
         Preferences(
-            pageOrder: change.pageOrder.map { (pageOrder ?? [:]).merging($0) { _, changed in changed } } ?? pageOrder)
+            pageOrder: change.pageOrder.map { (pageOrder ?? [:]).merging($0) { _, changed in changed } } ?? pageOrder,
+            speakingOver: change.speakingOver ?? speakingOver)
     }
+}
+
+/// What becomes of a bot's answer when the person speaks while it's being given, as they talk with
+/// it: theirs to choose.
+public enum SpeakingOver: String, Codable, Sendable, Equatable {
+    /// The bot stops speaking, and what they say goes to it at once.
+    case interrupts
+    /// The bot finishes what it's saying, and what they said goes to it after.
+    case waits
 }
 
 /// Events in a person's preferences' journal.
