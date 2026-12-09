@@ -56,7 +56,7 @@ public enum TelegramConnections {
                 logger: logger)
             let chats = SpaceChats(
                 of: provider, in: space, following: run, channel: connection.channel, on: system,
-                talkedIn: { try await cursor.talked(in: $0) }, logger: logger)
+                linking: dependencies.linking, talkedIn: { try await cursor.talked(in: $0) }, logger: logger)
             try await chats.run(resuming: persisted, serving: serving)
             return ConnectionStopped("Its bot stopped.")
         } catch is CancellationError {
@@ -84,15 +84,18 @@ actor SpaceChats<Provider: IntegrationProvider> {
     private var joined: Set<ConversationID> = []
     /// Its chats kept as talked in since it started.
     private var kept: Set<ConversationID> = []
+    /// Who's the same human as whom, which `/link` says.
+    private let linking: PersonLinking
     /// Keeps that one of its chats was talked in.
     private let talkedIn: @Sendable (ConversationID) async throws -> Void
     private let logger: Logger
 
     init(
         of provider: Provider, in space: SpaceID, following run: ConnectionRun, channel: ChannelID,
-        on actorSystem: ClusterSystem, talkedIn: @escaping @Sendable (ConversationID) async throws -> Void,
-        logger: Logger
+        on actorSystem: ClusterSystem, linking: PersonLinking,
+        talkedIn: @escaping @Sendable (ConversationID) async throws -> Void, logger: Logger
     ) {
+        self.linking = linking
         self.provider = provider
         self.space = space
         self.run = run
@@ -240,7 +243,8 @@ actor SpaceChats<Provider: IntegrationProvider> {
                 saved memory.
                 """, in: conversationID)
         case "link":
-            // Linking is set aside for now: a code said in a group links whoever enters it.
+            // Linking is set aside for now: a code said in a group links whoever enters it. Once it
+            // isn't, this is what does it: `await link(LinkAsk(argument), by: person, in: conversationID)`.
             return
         case "memory": return try await memory(nil, of: person, shownIn: conversationID)
         case "forget": return try await memory(.forgetEverything, of: person, shownIn: conversationID)
@@ -291,6 +295,37 @@ actor SpaceChats<Provider: IntegrationProvider> {
         await tell(
             MemoryPresentation.text(remembered, remembering: remembering),
             buttons: MemoryPresentation.actions(for: remembered, remembering: remembering), in: conversationID)
+    }
+
+    /// `/link`, asked in the chat `conversationID` by `person`: answered in the chat alone.
+    private func link(_ ask: LinkAsk, by person: TurgaiPeople.UserID, in conversationID: ConversationID) async {
+        let reply: String
+        do {
+            switch ask {
+            case .newCode:
+                let code = try await linking.code(for: person)
+                let minutes = Int(PersonLinking.codeLifetime / 60)
+                reply = "Your link code: \(code). Enter it in Turgai on your Mac within \(minutes) minutes."
+            case .code(let code):
+                reply = "Linked: this is you, as \(Self.said(try await linking.link(person, using: code)))."
+            case .notACode:
+                reply = PersonLinkingError.codeDoesNotWork.description
+            }
+        } catch let error as PersonLinkingError {
+            reply = error.description
+        } catch {
+            reply = "Couldn't link: \(error)"
+        }
+        await tell(reply, in: conversationID)
+    }
+
+    /// A linked person, as a reply names them.
+    private static func said(_ person: TurgaiPeople.UserID) -> String {
+        switch person {
+        case .account: "your Turgai account"
+        case .telegram(let id): "Telegram user \(id)"
+        case .guest: "a guest"
+        }
     }
 
     /// The chat `conversationID` is one of its connection's from now on, which a restart shows
