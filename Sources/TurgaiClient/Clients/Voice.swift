@@ -296,9 +296,12 @@ struct ReplyPieces: Equatable, Sendable {
             if let now = turns.heard(text) { try await say(now) }
         }
 
-        /// `text` said in the conversation the connection has open, as if typed.
+        /// `text` said in the conversation the connection has open, told as spoken in a call.
         private func say(_ text: String) async throws {
-            try await chat?.send(.message(SendMessageRequest(id: MessageID(), text: text, to: [])))
+            try await chat?.send(
+                .message(
+                    SendMessageRequest(
+                        id: MessageID(), text: text, to: [], context: MessageContext(facts: [.spoken]))))
         }
 
         /// What was held is said, now that the bot can hear it: nothing when nothing was.

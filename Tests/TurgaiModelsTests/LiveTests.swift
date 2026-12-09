@@ -19,6 +19,23 @@ struct LiveTests {
         #expect(decoded == request)
     }
 
+    /// A message said in a call tells so over the connection, and one that tells nothing, as an
+    /// older app's, reads as telling nothing.
+    @Test
+    func aMessageTellsWhatWasSoWhenItWasSaid() throws {
+        let spoken = LiveCommand.message(
+            SendMessageRequest(id: MessageID(), text: "Hello", context: MessageContext(facts: [.spoken])))
+        let sent = try JSONEncoder().encode(spoken)
+        #expect(try JSONDecoder().decode(LiveCommand.self, from: sent) == spoken)
+
+        let older = #"{"type":"message","id":"AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE","text":"Hello"}"#
+        guard case .message(let request) = try JSONDecoder().decode(LiveCommand.self, from: Data(older.utf8)) else {
+            Issue.record("It isn't a message")
+            return
+        }
+        #expect(request.context == .none)
+    }
+
     @Test
     func eventEncodesConversationAndMessage() throws {
         let conversationID = ConversationID(rawValue: "bot-default-AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")

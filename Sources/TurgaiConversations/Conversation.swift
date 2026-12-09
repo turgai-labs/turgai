@@ -318,7 +318,7 @@ public distributed actor Conversation {
                     id: said.id, channelMessageID: said.channelMessageID, conversationID: conversationID,
                     participantID: ParticipantID(channel: conversationID.channel, rawValue: person.id), person: person,
                     author: said.author, text: said.text, attachments: said.attachments, receivedAt: said.at,
-                    to: said.to, through: said.through))
+                    to: said.to, through: said.through, context: said.context))
         }
     }
 

@@ -22,7 +22,7 @@ public enum LiveCommand: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case type, id, text, to, answer, conversationID
+        case type, id, text, to, context, answer, conversationID
         case ref, ask, topic, remembering, preferences, space, chat, name, change, path, version, event
     }
 
@@ -38,7 +38,8 @@ public enum LiveCommand: Codable, Equatable, Sendable {
                 SendMessageRequest(
                     id: try values.decode(MessageID.self, forKey: .id),
                     text: try values.decode(String.self, forKey: .text),
-                    to: try values.decodeIfPresent([ParticipantRef].self, forKey: .to) ?? []
+                    to: try values.decodeIfPresent([ParticipantRef].self, forKey: .to) ?? [],
+                    context: try values.decodeIfPresent(MessageContext.self, forKey: .context) ?? .none
                 ))
         case .push:
             self = .push(ref: try values.decode(PushRef.self, forKey: .ref), ask: try Self.ask(in: values))
@@ -125,6 +126,7 @@ public enum LiveCommand: Codable, Equatable, Sendable {
             try values.encode(request.id, forKey: .id)
             try values.encode(request.text, forKey: .text)
             try values.encode(request.to, forKey: .to)
+            try values.encode(request.context, forKey: .context)
         case .push(let ref, let ask):
             try values.encode(Kind.push, forKey: .type)
             try values.encode(ref, forKey: .ref)

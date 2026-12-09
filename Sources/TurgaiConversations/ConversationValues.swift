@@ -252,6 +252,8 @@ public struct InboundMessage: Hashable, Codable, Sendable {
     public let to: Set<Participant>
     /// The follower it came through, which shows it already: none from its writer's own apps.
     public let through: VirtualActorID?
+    /// What was so when it was said.
+    public let context: [MessageFact]
 
     public init(
         id: MessageID = MessageID(),
@@ -264,7 +266,8 @@ public struct InboundMessage: Hashable, Codable, Sendable {
         attachments: [Attachment] = [],
         receivedAt: Date,
         to: Set<Participant> = [],
-        through: VirtualActorID? = nil
+        through: VirtualActorID? = nil,
+        context: [MessageFact] = []
     ) {
         self.id = id
         self.channelMessageID = channelMessageID
@@ -277,6 +280,29 @@ public struct InboundMessage: Hashable, Codable, Sendable {
         self.receivedAt = receivedAt
         self.to = to
         self.through = through
+        self.context = context
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, channelMessageID, conversationID, participantID, person, author, text, attachments, receivedAt
+        case to, through, context
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(MessageID.self, forKey: .id)
+        channelMessageID = try values.decodeIfPresent(ChannelMessageID.self, forKey: .channelMessageID)
+        conversationID = try values.decode(ConversationID.self, forKey: .conversationID)
+        participantID = try values.decode(ParticipantID.self, forKey: .participantID)
+        person = try values.decode(Person.self, forKey: .person)
+        author = try values.decodeIfPresent(MessageAuthor.self, forKey: .author)
+        text = try values.decode(String.self, forKey: .text)
+        attachments = try values.decode([Attachment].self, forKey: .attachments)
+        receivedAt = try values.decode(Date.self, forKey: .receivedAt)
+        to = try values.decode(Set<Participant>.self, forKey: .to)
+        through = try values.decodeIfPresent(VirtualActorID.self, forKey: .through)
+        // Nothing told of one said before a message could tell.
+        context = try values.decodeIfPresent([MessageFact].self, forKey: .context) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -292,6 +318,7 @@ public struct InboundMessage: Hashable, Codable, Sendable {
         try container.encode(receivedAt, forKey: .receivedAt)
         try container.encode(to, forKey: .to)
         try container.encodeIfPresent(through, forKey: .through)
+        try container.encode(context, forKey: .context)
     }
 }
 

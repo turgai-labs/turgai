@@ -44,14 +44,47 @@ extension Round {
         public let reference: String?
         public let text: String
         public let attachments: [Attachment]
+        /// What was so when it was said, as whoever sent it tells it.
+        public let context: [Fact]
         public let at: Date
 
-        public init(id: UUID = UUID(), reference: String? = nil, text: String, attachments: [Attachment] = [], at: Date) {
+        public init(
+            id: UUID = UUID(), reference: String? = nil, text: String, attachments: [Attachment] = [],
+            context: [Fact] = [], at: Date
+        ) {
             self.id = id
             self.reference = reference
             self.text = text
             self.attachments = attachments
+            self.context = context
             self.at = at
+        }
+
+        public init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            id = try values.decode(UUID.self, forKey: .id)
+            reference = try values.decodeIfPresent(String.self, forKey: .reference)
+            text = try values.decode(String.self, forKey: .text)
+            attachments = try values.decode([Attachment].self, forKey: .attachments)
+            // Nothing told of one given before a message could tell.
+            context = try values.decodeIfPresent([Fact].self, forKey: .context) ?? []
+            at = try values.decode(Date.self, forKey: .at)
+        }
+    }
+
+    /// Something that was so when a message was said, which the bot's agent reads with it: the bot
+    /// reads nothing into it.
+    public struct Fact: Hashable, Codable, Sendable {
+        public let kind: String
+        /// It, as the agent reads it.
+        public let description: String
+        /// The id of what it points at, as the agent's tools take it: none when it points at nothing.
+        public let reference: String?
+
+        public init(kind: String, description: String, reference: String? = nil) {
+            self.kind = kind
+            self.description = description
+            self.reference = reference
         }
     }
 }

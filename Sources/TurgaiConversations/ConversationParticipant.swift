@@ -53,6 +53,22 @@ public enum ConversationMessage: Hashable, Codable, Sendable {
     case disconnect
 }
 
+/// Something that was so when a message was said, as whoever sent it tells it: the conversation
+/// keeps it with the message, for those the message is said to, and reads nothing into it.
+public struct MessageFact: Hashable, Codable, Sendable {
+    public let kind: String
+    /// It, in words.
+    public let description: String
+    /// The id of what it points at: none when it points at nothing.
+    public let reference: String?
+
+    public init(kind: String, description: String, reference: String? = nil) {
+        self.kind = kind
+        self.description = description
+        self.reference = reference
+    }
+}
+
 /// Something a participant says in a conversation, as it was said.
 public struct Said: Hashable, Codable, Sendable {
     public let id: MessageID
@@ -67,11 +83,13 @@ public struct Said: Hashable, Codable, Sendable {
     public let to: Set<Participant>
     /// The follower it came through, which shows it already: none from a participant's own apps.
     public let through: VirtualActorID?
+    /// What was so when it was said.
+    public let context: [MessageFact]
 
     public init(
         id: MessageID = MessageID(), channelMessageID: ChannelMessageID? = nil, author: MessageAuthor? = nil,
         text: String, attachments: [Attachment] = [], at: Date = Date(), to: Set<Participant> = [],
-        through: VirtualActorID? = nil
+        through: VirtualActorID? = nil, context: [MessageFact] = []
     ) {
         self.id = id
         self.channelMessageID = channelMessageID
@@ -81,5 +99,6 @@ public struct Said: Hashable, Codable, Sendable {
         self.at = at
         self.to = to
         self.through = through
+        self.context = context
     }
 }

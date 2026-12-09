@@ -1899,7 +1899,11 @@ private func say(
         for case .person(let mentioned) in to {
             try await space.add(.person(mentioned), to: conversation.domainID, by: person)
         }
-        try await topics.say(.message(Said(id: .init(rawValue: request.id.rawValue), text: text, to: Set(to))))
+        try await topics.say(
+            .message(
+                Said(
+                    id: .init(rawValue: request.id.rawValue), text: text, to: Set(to),
+                    context: request.context.facts.map(MessageFact.init))))
     } catch {
         system.log.warning(
             "A message didn't reach its conversation",
@@ -2474,7 +2478,10 @@ private func send(
             try await space.add(.person(mentioned), to: conversation.domainID, by: person)
         }
         try await user.send(
-            .message(Said(id: .init(rawValue: input.id.rawValue), text: text, at: receivedAt, to: to)), to: room)
+            .message(
+                Said(
+                    id: .init(rawValue: input.id.rawValue), text: text, at: receivedAt, to: to,
+                    context: input.context.facts.map(MessageFact.init))), to: room)
     } catch {
         system.log.warning(
             "A message didn't reach its conversation",
@@ -2982,5 +2989,12 @@ extension TurgaiModels.Conversation {
             id: .init(rawValue: listing.id.externalAddress.rawValue),
             botID: listing.bot.map { .init(rawValue: $0.role) },
             title: listing.title, spaceID: listing.space.api, people: listing.people)
+    }
+}
+
+extension MessageFact {
+    /// What an app told of a message, as its conversation keeps it.
+    init(_ fact: TurgaiModels.MessageContext.Fact) {
+        self.init(kind: fact.kind.rawValue, description: fact.description, reference: fact.reference)
     }
 }

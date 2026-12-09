@@ -217,20 +217,78 @@ public struct CreateConversationRequest: Codable, Equatable, Sendable {
     }
 }
 
+/// What was so when a message was said, as the app it's sent from tells it: facts its bot's agent
+/// reads with the message, each of a kind only whoever sends it has to know.
+public struct MessageContext: Codable, Equatable, Sendable {
+    /// One thing that was so.
+    public struct Fact: Codable, Equatable, Sendable {
+        /// What kind of fact it is.
+        public struct Kind: RawRepresentable, Codable, Hashable, Sendable {
+            public let rawValue: String
+
+            public init(rawValue: String) {
+                self.rawValue = rawValue
+            }
+
+            public init(from decoder: Decoder) throws {
+                rawValue = try decoder.singleValueContainer().decode(String.self)
+            }
+
+            public func encode(to encoder: Encoder) throws {
+                var value = encoder.singleValueContainer()
+                try value.encode(rawValue)
+            }
+
+            /// It was said in a call.
+            public static let call = Kind(rawValue: "call")
+        }
+
+        public let kind: Kind
+        /// It, as the agent reads it.
+        public let description: String
+        /// The id of what it points at, as the agent's tools take it: none when it points at nothing.
+        public let reference: String?
+
+        public init(kind: Kind, description: String, reference: String? = nil) {
+            self.kind = kind
+            self.description = description
+            self.reference = reference
+        }
+
+        /// It was said aloud in a call, where the reply is spoken.
+        public static let spoken = Fact(
+            kind: .call,
+            description: "Spoken in a voice call, and your reply is read aloud:"
+                + " answer in short plain sentences, with no formatting, lists or links.")
+    }
+
+    public var facts: [Fact]
+
+    public init(facts: [Fact] = []) {
+        self.facts = facts
+    }
+
+    /// Nothing told: as a message typed with nothing pointed at.
+    public static let none = MessageContext()
+}
+
 public struct SendMessageRequest: Codable, Equatable, Sendable, Identifiable {
     public let id: MessageID
     public let text: String
     /// Who it's said to: none for no one in particular, which the conversation's agent answers. Said
     /// only to people, no agent answers it.
     public let to: [ParticipantRef]
+    /// What was so when it was said.
+    public let context: MessageContext
 
-    public init(id: MessageID, text: String, to: [ParticipantRef] = []) {
+    public init(id: MessageID, text: String, to: [ParticipantRef] = [], context: MessageContext = .none) {
         self.id = id
         self.text = text
         self.to = to
+        self.context = context
     }
 
-    private enum CodingKeys: String, CodingKey { case id, text, to }
+    private enum CodingKeys: String, CodingKey { case id, text, to, context }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -238,6 +296,8 @@ public struct SendMessageRequest: Codable, Equatable, Sendable, Identifiable {
         text = try values.decode(String.self, forKey: .text)
         // Said to no one in particular unless it says who.
         to = try values.decodeIfPresent([ParticipantRef].self, forKey: .to) ?? []
+        // Nothing told unless it tells.
+        context = try values.decodeIfPresent(MessageContext.self, forKey: .context) ?? .none
     }
 }
 
