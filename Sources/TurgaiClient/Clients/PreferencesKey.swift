@@ -82,7 +82,9 @@ package struct PreferencesKey: SharedKey {
     package func save(_ value: Preferences, context: SaveContext, continuation: SaveContinuation) {
         let was = heard.withValue { $0.preferences }
         let orders = value.pageOrder?.filter { was.pageOrder?[$0.key] != $0.value } ?? [:]
-        let change = Preferences(pageOrder: orders.isEmpty ? nil : orders)
+        let change = Preferences(
+            pageOrder: orders.isEmpty ? nil : orders,
+            speakingOver: value.speakingOver == was.speakingOver ? nil : value.speakingOver)
         guard change != Preferences() else { return continuation.resume() }
         Task { [chat, heard] in
             do {

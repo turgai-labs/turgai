@@ -46,6 +46,12 @@ package struct ProfileFeature {
         /// Who's signed in: none while no one is.
         @SharedReader(.currentUser) package var currentUser
         package var memory = Memory.reading
+        /// Their preferences, the same wherever they're signed in: what speaking over a bot does
+        /// while they talk with it is among them.
+        @Shared(.preferences) package var preferences
+
+        /// What speaking over a bot does: cutting in, until they choose otherwise.
+        package var speakingOver: SpeakingOver { preferences.speakingOver ?? .interrupts }
         /// Why the last change to what's remembered didn't work, when it didn't: it's as it was.
         package var problem: String?
         /// Asking whether to forget everything, while it asks.
@@ -125,6 +131,8 @@ package struct ProfileFeature {
             case forgetTapped
             /// The remembering switch, turned on or off.
             case rememberingToggled(Bool)
+            /// What speaking over the bot does in a call, as they pick it.
+            case speakingOverPicked(SpeakingOver)
             /// Sign Out: they ask the app to sign them out.
             case signOutTapped
         }
@@ -200,6 +208,10 @@ package struct ProfileFeature {
                 guard case .read(let summary) = state.memory else { return .none }
                 state.memory = .read(MemorySummary(nodes: summary.nodes, remembering: was))
                 state.problem = Self.notChanged(failure)
+                return .none
+
+            case .view(.speakingOverPicked(let picked)):
+                state.$preferences.withLock { $0.speakingOver = picked }
                 return .none
 
             case .view(.signOutTapped):

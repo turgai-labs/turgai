@@ -2208,23 +2208,35 @@ extension MemorySummary.Remembering {
 extension TurgaiModels.Preferences {
     /// `preferences`, as the API gives them.
     fileprivate init(_ preferences: TurgaiPeople.Preferences) throws(SpaceIDError) {
+        let speakingOver: TurgaiModels.SpeakingOver? = preferences.speakingOver.map {
+            switch $0 {
+            case .interrupts: .interrupts
+            case .waits: .waits
+            }
+        }
         guard let order = preferences.pageOrder else {
-            self.init()
+            self.init(speakingOver: speakingOver)
             return
         }
         var pageOrder: [TurgaiModels.SpaceID: [MadeObjectID]] = [:]
         for (space, pages) in order {
             pageOrder[try TurgaiSpaces.SpaceID(space).api] = pages.map { MadeObjectID(rawValue: $0.rawValue) }
         }
-        self.init(pageOrder: pageOrder)
+        self.init(pageOrder: pageOrder, speakingOver: speakingOver)
     }
 }
 
 extension TurgaiPeople.Preferences {
     /// What the API's `preferences` set: none when they name a space that isn't one.
     fileprivate init?(_ preferences: TurgaiModels.Preferences) {
+        let speakingOver: TurgaiPeople.SpeakingOver? = preferences.speakingOver.map {
+            switch $0 {
+            case .interrupts: .interrupts
+            case .waits: .waits
+            }
+        }
         guard let order = preferences.pageOrder else {
-            self.init()
+            self.init(speakingOver: speakingOver)
             return
         }
         var pageOrder: [SpaceAddress: [PreferredPage]] = [:]
@@ -2232,7 +2244,7 @@ extension TurgaiPeople.Preferences {
             guard let id = TurgaiSpaces.SpaceID(space) else { return nil }
             pageOrder[id.address] = pages.map { PreferredPage(rawValue: $0.rawValue) }
         }
-        self.init(pageOrder: pageOrder)
+        self.init(pageOrder: pageOrder, speakingOver: speakingOver)
     }
 }
 

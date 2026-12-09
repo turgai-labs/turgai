@@ -25,6 +25,11 @@ struct UserTests {
             had.merging(Preferences(pageOrder: [home: [clock, menu]]))
                 == Preferences(pageOrder: [home: [clock, menu], work: [notes]]))
         #expect(had.merging(Preferences()) == had)
+        // What speaking over a bot does is set by itself, and stays as other parts change.
+        let waits = had.merging(Preferences(speakingOver: .waits))
+        #expect(waits.speakingOver == .waits)
+        #expect(waits.pageOrder == had.pageOrder)
+        #expect(waits.merging(Preferences(pageOrder: [home: [clock, menu]])).speakingOver == .waits)
         #expect(
             Preferences().merging(Preferences(pageOrder: [work: [notes]])) == Preferences(pageOrder: [work: [notes]]))
     }
