@@ -1,10 +1,8 @@
 import Foundation
 import Testing
-import TurgaiConversations
-import TurgaiTelegram
+import TurgaiIntegrations
 
-@testable import TurgaiPeople
-@testable import TurgaiSpaces
+@testable import TurgaiTelegram
 
 @Test
 func terminalSuppressesRateLimitedPreviewRetry() {
@@ -12,29 +10,10 @@ func terminalSuppressesRateLimitedPreviewRetry() {
         minimumDraftInterval: .zero,
         maximumRateLimitRetries: 3
     )
-    let conversationID = TelegramBot.conversationID(for: 42)
-    let turnID = TelegramRoundID()
+    let turnID = AnswerID()
     let now = ContinuousClock.now
-    let preview = TelegramDelivery.Preview(
-        event: .reply(
-            .partial(
-                conversationID: conversationID,
-                turnID: RoundID(turnID),
-                text: "draft"
-            )
-        ),
-        turnID: turnID
-    )
-    let terminal = OutboundDelivery(
-        event: .reply(
-            .finished(
-                conversationID: conversationID,
-                turnID: RoundID(turnID),
-                text: "done",
-                at: Date(timeIntervalSince1970: 1)
-            )
-        )
-    )
+    let preview = TelegramDelivery.Preview(showing: .preview(turnID, text: "draft"), answer: turnID)
+    let terminal = TelegramDelivery.Reliable(.finished(turnID, text: "done"))
     var state = TelegramDelivery.State()
 
     let firstEffect = TelegramDelivery.reduce(
@@ -46,7 +25,7 @@ func terminalSuppressesRateLimitedPreviewRetry() {
 
     let terminalEffect = TelegramDelivery.reduce(
         &state,
-        .terminalReceived(terminal, turnID: turnID, at: now),
+        .terminalReceived(terminal, answer: turnID, at: now),
         configuration: configuration
     )
     #expect(terminalEffect.isNone)
@@ -75,42 +54,14 @@ func terminalDuringPreviewRetryDoesNotPoisonNextTurn() {
         minimumDraftInterval: .zero,
         maximumRateLimitRetries: 1
     )
-    let conversationID = TelegramBot.conversationID(for: 42)
-    let firstTurnID = TelegramRoundID()
-    let secondTurnID = TelegramRoundID()
+    let firstTurnID = AnswerID()
+    let secondTurnID = AnswerID()
     let now = ContinuousClock.now
     let firstUntil = now.advanced(by: .seconds(1))
     let secondUntil = now.advanced(by: .seconds(2))
-    let firstPreview = TelegramDelivery.Preview(
-        event: .reply(
-            .partial(
-                conversationID: conversationID,
-                turnID: RoundID(firstTurnID),
-                text: "first draft"
-            )
-        ),
-        turnID: firstTurnID
-    )
-    let secondPreview = TelegramDelivery.Preview(
-        event: .reply(
-            .partial(
-                conversationID: conversationID,
-                turnID: RoundID(secondTurnID),
-                text: "second draft"
-            )
-        ),
-        turnID: secondTurnID
-    )
-    let terminal = OutboundDelivery(
-        event: .reply(
-            .finished(
-                conversationID: conversationID,
-                turnID: RoundID(firstTurnID),
-                text: "first answer",
-                at: Date(timeIntervalSince1970: 1)
-            )
-        )
-    )
+    let firstPreview = TelegramDelivery.Preview(showing: .preview(firstTurnID, text: "first draft"), answer: firstTurnID)
+    let secondPreview = TelegramDelivery.Preview(showing: .preview(secondTurnID, text: "second draft"), answer: secondTurnID)
+    let terminal = TelegramDelivery.Reliable(.finished(firstTurnID, text: "first answer"))
     var state = TelegramDelivery.State()
 
     let firstEffect = TelegramDelivery.reduce(
@@ -129,7 +80,7 @@ func terminalDuringPreviewRetryDoesNotPoisonNextTurn() {
 
     let terminalEffect = TelegramDelivery.reduce(
         &state,
-        .terminalReceived(terminal, turnID: firstTurnID, at: now),
+        .terminalReceived(terminal, answer: firstTurnID, at: now),
         configuration: configuration
     )
     #expect(terminalEffect.isSendReliable)
@@ -168,21 +119,11 @@ func previewRateLimitRetriesAreBounded() {
         minimumDraftInterval: .zero,
         maximumRateLimitRetries: 1
     )
-    let conversationID = TelegramBot.conversationID(for: 42)
-    let turnID = TelegramRoundID()
+    let turnID = AnswerID()
     let now = ContinuousClock.now
     let firstUntil = now.advanced(by: .seconds(1))
     let secondUntil = now.advanced(by: .seconds(2))
-    let preview = TelegramDelivery.Preview(
-        event: .reply(
-            .partial(
-                conversationID: conversationID,
-                turnID: RoundID(turnID),
-                text: "draft"
-            )
-        ),
-        turnID: turnID
-    )
+    let preview = TelegramDelivery.Preview(showing: .preview(turnID, text: "draft"), answer: turnID)
     var state = TelegramDelivery.State()
 
     let firstEffect = TelegramDelivery.reduce(
@@ -234,26 +175,10 @@ func previewCooldownDoesNotBlockReliableDelivery() {
         minimumDraftInterval: .seconds(10),
         maximumRateLimitRetries: 0
     )
-    let conversationID = TelegramBot.conversationID(for: 42)
-    let turnID = TelegramRoundID()
+    let turnID = AnswerID()
     let now = ContinuousClock.now
-    let preview = TelegramDelivery.Preview(
-        event: .reply(
-            .partial(
-                conversationID: conversationID,
-                turnID: RoundID(turnID),
-                text: "draft"
-            )
-        ),
-        turnID: turnID
-    )
-    let notice = OutboundDelivery(
-        event: .notice(
-            conversationID: conversationID,
-            turnID: RoundID(turnID),
-            text: "notice"
-        )
-    )
+    let preview = TelegramDelivery.Preview(showing: .preview(turnID, text: "draft"), answer: turnID)
+    let notice = TelegramDelivery.Reliable(.notice("notice", of: turnID, buttons: []))
     var state = TelegramDelivery.State()
 
     _ = TelegramDelivery.reduce(
@@ -288,20 +213,10 @@ func exhaustedRateLimitKeepsCooldownForTheLatestPreview() {
         minimumDraftInterval: .zero,
         maximumRateLimitRetries: 0
     )
-    let conversationID = TelegramBot.conversationID(for: 42)
-    let turnID = TelegramRoundID()
+    let turnID = AnswerID()
     let now = ContinuousClock.now
     let until = now.advanced(by: .seconds(5))
-    let preview = TelegramDelivery.Preview(
-        event: .reply(
-            .partial(
-                conversationID: conversationID,
-                turnID: RoundID(turnID),
-                text: "draft"
-            )
-        ),
-        turnID: turnID
-    )
+    let preview = TelegramDelivery.Preview(showing: .preview(turnID, text: "draft"), answer: turnID)
     var state = TelegramDelivery.State()
 
     _ = TelegramDelivery.reduce(

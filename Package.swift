@@ -168,6 +168,7 @@ let package = Package(
                 .product(name: "AttributedCalls", package: "cluster-attributed-calls"),
                 .product(name: "RunningActors", package: "cluster-running-actors"),
                 "TurgaiAgents",
+                "TurgaiIntegrations",
                 "TurgaiTelegram",
                 "TurgaiObjects",
                 "TurgaiConversations",
@@ -349,6 +350,8 @@ let package = Package(
             name: "TurgaiTelegram",
             dependencies: [
                 "TurgaiEssentials",
+                "TurgaiCalls",
+                "TurgaiIntegrations",
                 .product(name: "AsyncHTTPClient", package: "async-http-client"),
                 .product(name: "Logging", package: "swift-log"),
                 .product(name: "Hummingbird", package: "hummingbird"),
@@ -549,11 +552,11 @@ let package = Package(
         ),
         .testTarget(
             name: "TurgaiTelegramTests",
-            dependencies: ["TurgaiConversations", "TurgaiSpaces", "TurgaiTelegram"]
+            dependencies: ["TurgaiConversations", "TurgaiIntegrations", "TurgaiSpaces", "TurgaiTelegram"]
         ),
         .testTarget(
             name: "TurgaiDeliveryTests",
-            dependencies: ["TurgaiConversations", "TurgaiSpaces", "TurgaiTelegram"]
+            dependencies: ["TurgaiConversations", "TurgaiIntegrations", "TurgaiSpaces", "TurgaiTelegram"]
         ),
         .target(
             name: "TurgaiPersistence",
