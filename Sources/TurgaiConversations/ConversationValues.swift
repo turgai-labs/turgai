@@ -580,7 +580,7 @@ public struct ConversationState: Hashable, Codable, Sendable {
             }
 
         case .replied(let reply):
-            unanswered.removeAll { $0.id == reply.turnID }
+            unanswered.removeAll { $0.id == reply.turnID || reply.also.contains($0.id) }
             if !pendingReplies.contains(where: { $0.turnID == reply.turnID }) { pendingReplies.append(reply) }
             lastFailure = nil
             appendHistory(
@@ -589,7 +589,7 @@ public struct ConversationState: Hashable, Codable, Sendable {
                     author: .bot(reply.bot), at: reply.at))
 
         case .unanswered(let failed):
-            unanswered.removeAll { $0.id == failed.turnID }
+            unanswered.removeAll { $0.id == failed.turnID || failed.also.contains($0.id) }
             lastFailure = failed.failure
             appendHistory(
                 ConversationHistoryEntry(
@@ -920,17 +920,21 @@ public struct UnansweredRound: Hashable, Codable, Sendable {
 }
 
 public struct BotReply: Hashable, Codable, Sendable {
+    /// The round it's kept under: the first it answers.
     public let turnID: RoundID
     public let bot: BotID
     public let reply: ConversationReply
     /// When it was said.
     public let at: Date
+    /// The other rounds it answers too: what was said while the bot was answering the first.
+    public let also: [RoundID]
 
-    public init(turnID: RoundID, bot: BotID, reply: ConversationReply, at: Date) {
+    public init(turnID: RoundID, bot: BotID, reply: ConversationReply, at: Date, also: [RoundID] = []) {
         self.turnID = turnID
         self.bot = bot
         self.reply = reply
         self.at = at
+        self.also = also
     }
 
     public var text: String { reply.text }
@@ -938,17 +942,21 @@ public struct BotReply: Hashable, Codable, Sendable {
 
 /// One of a conversation's bots' turns that ended with no reply, and why.
 public struct BotFailure: Hashable, Codable, Sendable {
+    /// The round it's kept under: the first that ended with no reply.
     public let turnID: RoundID
     public let bot: BotID
     public let failure: ConversationFailure
     /// When it ended.
     public let at: Date
+    /// The other rounds that ended with it.
+    public let also: [RoundID]
 
-    public init(turnID: RoundID, bot: BotID, failure: ConversationFailure, at: Date) {
+    public init(turnID: RoundID, bot: BotID, failure: ConversationFailure, at: Date, also: [RoundID] = []) {
         self.turnID = turnID
         self.bot = bot
         self.failure = failure
         self.at = at
+        self.also = also
     }
 }
 

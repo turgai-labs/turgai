@@ -1,5 +1,5 @@
 {
-  "originHash" : "bd8eab0ee10af182cf4ba340e1c9b845b72933249c2e0b29ca623a522bd3d363",
+  "originHash" : "b6333be97dd6cd2272dfd5569479248657a7e10d3e8a9a25ecb340bb3d690d7e",
   "pins" : [
     {
       "identity" : "anylanguagemodel",
@@ -133,7 +133,7 @@
       "location" : "https://github.com/akbashev/hail.git",
       "state" : {
         "branch" : "agent-turn",
-        "revision" : "4eff01dd465b043d7edb37f78e8c758d5f835c3b"
+        "revision" : "f88d59b74707b1fae64773e0526b4b4f53f09843"
       }
     },
     {

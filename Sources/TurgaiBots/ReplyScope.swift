@@ -35,7 +35,7 @@ protocol ScopeLifecycle: Sendable {
     func start() async
     func perform(using updates: PartialSink<Update>) async throws -> Result
     func update(_ update: Update) async
-    func heartbeat() async
+    func heartbeat() async throws
     func finish(_ outcome: ScopeOutcome<Result>) async
 }
 
@@ -70,7 +70,7 @@ func withScope<L: ScopeLifecycle>(
                     clock: .continuous
                 ) {
                     try Task.checkCancellation()
-                    await scope.heartbeat()
+                    try await scope.heartbeat()
                 }
                 throw ScopeError.heartbeatFinished
             }
