@@ -39,14 +39,14 @@ package struct TurgaiServerClient: Sendable {
     package var removeBot: @Sendable (SpaceID, BotID) async throws -> Void
     /// A bot its space's main one from now on.
     package var chooseMainBot: @Sendable (SpaceID, BotID) async throws -> Void
-    /// A space's connections, as the account's person, who may configure them, sees them.
-    package var connections: @Sendable (SpaceID) async throws -> [SpaceConnection]
-    /// A connection added to a space.
-    package var addConnection: @Sendable (SpaceID, ConnectionSettings) async throws -> Void
-    /// A space's connection as it's set up from now on.
-    package var changeConnection: @Sendable (SpaceID, _ id: String, ConnectionSettings) async throws -> Void
-    /// A connection removed from a space.
-    package var removeConnection: @Sendable (SpaceID, _ id: String) async throws -> Void
+    /// A space's integrations, as the account's person, who may configure them, sees them.
+    package var integrations: @Sendable (SpaceID) async throws -> [SpaceIntegration]
+    /// An integration added to a space.
+    package var addIntegration: @Sendable (SpaceID, IntegrationSettings) async throws -> Void
+    /// A space's integration as it's set up from now on.
+    package var changeIntegration: @Sendable (SpaceID, _ id: String, IntegrationSettings) async throws -> Void
+    /// An integration removed from a space.
+    package var removeIntegration: @Sendable (SpaceID, _ id: String) async throws -> Void
 }
 
 /// What the server refused, and why, as it said it.
@@ -130,19 +130,19 @@ extension TurgaiServerClient: DependencyKey {
                 _ = try await request(
                     "PUT", "api/v1/spaces/\(space.rawValue)/bots/\(id.rawValue)/main", as: auth)
             },
-            connections: { space in
-                try await api("GET", "api/v1/spaces/\(space.rawValue)/connections", as: auth)
+            integrations: { space in
+                try await api("GET", "api/v1/spaces/\(space.rawValue)/integrations", as: auth)
             },
-            addConnection: { space, settings in
+            addIntegration: { space, settings in
                 _ = try await request(
-                    "POST", "api/v1/spaces/\(space.rawValue)/connections", body: settings, as: auth)
+                    "POST", "api/v1/spaces/\(space.rawValue)/integrations", body: settings, as: auth)
             },
-            changeConnection: { space, id, settings in
+            changeIntegration: { space, id, settings in
                 _ = try await request(
-                    "PATCH", "api/v1/spaces/\(space.rawValue)/connections/\(id)", body: settings, as: auth)
+                    "PATCH", "api/v1/spaces/\(space.rawValue)/integrations/\(id)", body: settings, as: auth)
             },
-            removeConnection: { space, id in
-                _ = try await request("DELETE", "api/v1/spaces/\(space.rawValue)/connections/\(id)", as: auth)
+            removeIntegration: { space, id in
+                _ = try await request("DELETE", "api/v1/spaces/\(space.rawValue)/integrations/\(id)", as: auth)
             }
         )
     }()

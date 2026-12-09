@@ -63,8 +63,8 @@ public struct Permissions: Hashable, Codable, Sendable {
     public var bots: Bots?
     public var requests: Requests?
     public var tasks: Tasks?
-    /// Configuring its connections.
-    public var connections: Bool
+    /// Configuring its integrations.
+    public var integrations: Bool
     /// Deleting anyone's conversation in it.
     public var deleteConversations: Bool
     /// Naming and archiving it, and making its groups, what they may do, and its admins.
@@ -72,13 +72,13 @@ public struct Permissions: Hashable, Codable, Sendable {
 
     public init(
         people: People? = nil, bots: Bots? = nil, requests: Requests? = nil, tasks: Tasks? = nil,
-        connections: Bool = false, deleteConversations: Bool = false, configureSpace: Bool = false
+        integrations: Bool = false, deleteConversations: Bool = false, configureSpace: Bool = false
     ) {
         self.people = people
         self.bots = bots
         self.requests = requests
         self.tasks = tasks
-        self.connections = connections
+        self.integrations = integrations
         self.deleteConversations = deleteConversations
         self.configureSpace = configureSpace
     }
@@ -88,7 +88,7 @@ public struct Permissions: Hashable, Codable, Sendable {
 
     /// Everything: what a space's admins may.
     public static let all = Permissions(
-        people: .manage, bots: .configure, requests: .runAny, tasks: .manage, connections: true,
+        people: .manage, bots: .configure, requests: .runAny, tasks: .manage, integrations: true,
         deleteConversations: true, configureSpace: true)
 
     /// What whoever's in the members group may, as a space is made: see its people and use its bots.
@@ -106,7 +106,7 @@ public struct Permissions: Hashable, Codable, Sendable {
         return Permissions(
             people: further(people, other.people), bots: further(bots, other.bots),
             requests: further(requests, other.requests), tasks: further(tasks, other.tasks),
-            connections: connections || other.connections,
+            integrations: integrations || other.integrations,
             deleteConversations: deleteConversations || other.deleteConversations,
             configureSpace: configureSpace || other.configureSpace)
     }

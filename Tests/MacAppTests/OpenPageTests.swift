@@ -11,7 +11,7 @@ import TurgaiModels
 struct OpenPageTests {
     private let family = SpaceID(rawValue: "family")
     private let permissions = SpacePermissions(
-        people: .see, bots: .use, requests: nil, tasks: nil, connections: false, deleteConversations: false,
+        people: .see, bots: .use, requests: nil, tasks: nil, integrations: false, deleteConversations: false,
         configureSpace: false)
     private var menu: PageAddress { PageAddress(space: family, page: MadeObjectID(rawValue: "menu")) }
     private var dinner: Conversation {

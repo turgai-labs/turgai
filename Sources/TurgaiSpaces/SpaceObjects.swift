@@ -78,7 +78,7 @@ extension Space {
 
 /// A space is the room its people follow it in, as swift-chat's room is: one of them joins what
 /// they follow of it, and it tells those who joined each time that changes. It keeps who's online
-/// by person, never their connections, which are each person's own.
+/// by person, never their integrations, which are each person's own.
 extension Space {
     /// `person`, one of its people, following `topic` of it from now on: told each time it changes.
     /// Refused for someone who isn't in it.

@@ -151,12 +151,12 @@ extension ScreenPictures {
         func aSpacesConnections() async throws {
             try await sheet {
                 ClosingSheet(close: {}) {
-                    SpaceConnectionsPage(
+                    SpaceIntegrationsPage(
                         store: Store(
-                            initialState: SidebarFeature.SpaceConnections.State(
+                            initialState: SidebarFeature.SpaceIntegrations.State(
                                 space: Sample.inkling)
                         ) {
-                            SidebarFeature.SpaceConnections()
+                            SidebarFeature.SpaceIntegrations()
                         })
                 }
             }
@@ -241,7 +241,7 @@ enum Sample {
     static let inkling = SpaceSummary(
         id: SpaceID(rawValue: "inkling"), name: "Inkling",
         permissions: SpacePermissions(
-            people: .manage, bots: .configure, requests: .runAny, tasks: .manage, connections: true,
+            people: .manage, bots: .configure, requests: .runAny, tasks: .manage, integrations: true,
             deleteConversations: true, configureSpace: true),
         status: .active)
 

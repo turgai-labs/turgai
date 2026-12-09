@@ -59,22 +59,22 @@ public struct SpacePermissions: Codable, Hashable, Sendable {
     public let bots: Bots?
     public let requests: Requests?
     public let tasks: Tasks?
-    /// Configuring its connections.
-    public let connections: Bool
+    /// Configuring its integrations.
+    public let integrations: Bool
     /// Deleting anyone's conversation in it.
     public let deleteConversations: Bool
     /// Naming and archiving it, and making its groups, what they may do, and its admins.
     public let configureSpace: Bool
 
     public init(
-        people: People?, bots: Bots?, requests: Requests?, tasks: Tasks?, connections: Bool,
+        people: People?, bots: Bots?, requests: Requests?, tasks: Tasks?, integrations: Bool,
         deleteConversations: Bool, configureSpace: Bool
     ) {
         self.people = people
         self.bots = bots
         self.requests = requests
         self.tasks = tasks
-        self.connections = connections
+        self.integrations = integrations
         self.deleteConversations = deleteConversations
         self.configureSpace = configureSpace
     }
@@ -325,19 +325,19 @@ public struct JoinSpaceRequest: Codable, Hashable, Sendable {
     }
 }
 
-/// A connection of a space, as whoever configures them sees it: how it's set up, whether it has its
+/// An integration of a space, as whoever configures them sees it: how it's set up, whether it has its
 /// secret, whether it's running, and why it stopped last, when it stopped by itself.
-public struct SpaceConnection: Codable, Hashable, Sendable, Identifiable {
+public struct SpaceIntegration: Codable, Hashable, Sendable, Identifiable {
     public let id: String
     public let label: String
     public let enabled: Bool
-    public let platform: ConnectionPlatform
+    public let platform: IntegrationPlatform
     public let hasToken: Bool
     public let running: Bool
     public let stopped: String?
 
     public init(
-        id: String, label: String, enabled: Bool, platform: ConnectionPlatform, hasToken: Bool, running: Bool,
+        id: String, label: String, enabled: Bool, platform: IntegrationPlatform, hasToken: Bool, running: Bool,
         stopped: String?
     ) {
         self.id = id
@@ -350,21 +350,21 @@ public struct SpaceConnection: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// The platform a connection is on, with what it's set up with there.
-public enum ConnectionPlatform: Codable, Hashable, Sendable {
+/// The platform an integration is on, with what it's set up with there.
+public enum IntegrationPlatform: Codable, Hashable, Sendable {
     /// A Telegram bot, reached by the chats listed: every chat when none are.
     case telegram(chatIDs: [Int64])
 }
 
-/// A connection as whoever configures it gives it: a token typed now, which none keeps as it's
+/// An integration as whoever configures it gives it: a token typed now, which none keeps as it's
 /// saved; none keeps the saved one.
-public struct ConnectionSettings: Codable, Hashable, Sendable {
+public struct IntegrationSettings: Codable, Hashable, Sendable {
     public let label: String
     public let enabled: Bool
-    public let platform: ConnectionPlatform
+    public let platform: IntegrationPlatform
     public let token: String?
 
-    public init(label: String, enabled: Bool, platform: ConnectionPlatform, token: String?) {
+    public init(label: String, enabled: Bool, platform: IntegrationPlatform, token: String?) {
         self.label = label
         self.enabled = enabled
         self.platform = platform

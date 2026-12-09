@@ -1,12 +1,12 @@
 import Elementary
 import TurgaiSpaces
 
-/// A space's name, back to your spaces, and its pages: its bots, its connections for whoever may
+/// A space's name, back to your spaces, and its pages: its bots, its integrations for whoever may
 /// configure them, and chatting in it.
 struct SpaceTabs: HTML, Sendable {
     enum Tab: Sendable {
         case bots
-        case connections
+        case integrations
         case chat
     }
 
@@ -20,8 +20,8 @@ struct SpaceTabs: HTML, Sendable {
             TurgaiBreadcrumb(parentTitle: "Spaces", parentHref: "/", currentTitle: space.name.rawValue)
             nav(.class("app-nav-links"), .init(name: "aria-label", value: space.name.rawValue)) {
                 SpaceTabLink(href: path, label: "Bots", isActive: active == .bots)
-                if space.permissions.connections {
-                    SpaceTabLink(href: path + "/connections", label: "Connections", isActive: active == .connections)
+                if space.permissions.integrations {
+                    SpaceTabLink(href: path + "/integrations", label: "Integrations", isActive: active == .integrations)
                 }
                 SpaceTabLink(href: path + "/chat", label: "Chat", isActive: active == .chat)
             }

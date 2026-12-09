@@ -242,7 +242,7 @@ package struct ChatFeature {
         }
 
         /// What's wrong with the connection, while something is: none while it's connected.
-        package var connectionNotice: String? {
+        package var integrationNotice: String? {
             switch connection {
             case .connected: nil
             case .connecting: "Connecting…"

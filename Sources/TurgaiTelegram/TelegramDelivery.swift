@@ -6,7 +6,7 @@ import TurgaiIntegrations
     import Foundation
 #endif
 
-/// Pure delivery policy for one Telegram connection.
+/// Pure delivery policy for one Telegram chat.
 ///
 /// The input stream is intentionally bounded by the bridge. This reducer
 /// keeps the replaceable preview as a value, while reliable events stay in a

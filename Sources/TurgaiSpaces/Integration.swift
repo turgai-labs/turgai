@@ -7,15 +7,15 @@ import TurgaiEssentials
     import Foundation
 #endif
 
-/// A connection of a space: its own among the space's.
-public struct ConnectionID: Hashable, Codable, Sendable, CustomStringConvertible {
+/// An integration of a space: its own among the space's.
+public struct IntegrationID: Hashable, Codable, Sendable, CustomStringConvertible {
     public let rawValue: UUID
 
     public init(rawValue: UUID = UUID()) {
         self.rawValue = rawValue
     }
 
-    /// The connection `written` names: none when it names none.
+    /// The integration `written` names: none when it names none.
     public init?(_ written: String) {
         guard let id = UUID(uuidString: written) else { return nil }
         self.rawValue = id
@@ -24,8 +24,8 @@ public struct ConnectionID: Hashable, Codable, Sendable, CustomStringConvertible
     public var description: String { rawValue.uuidString }
 }
 
-/// What a connection is called among its space's: some words, at most 120 letters.
-public struct ConnectionLabel: Hashable, Codable, Sendable, CustomStringConvertible {
+/// What an integration is called among its space's: some words, at most 120 letters.
+public struct IntegrationLabel: Hashable, Codable, Sendable, CustomStringConvertible {
     public static let maximumLength = 120
 
     public let rawValue: String
@@ -40,9 +40,9 @@ public struct ConnectionLabel: Hashable, Codable, Sendable, CustomStringConverti
     public var description: String { rawValue }
 }
 
-/// The platform a connection is on, with what it's set up with there: its account's secret is
-/// kept apart, by the connection's id.
-public enum ConnectionPlatform: Hashable, Codable, Sendable {
+/// The platform an integration is on, with what it's set up with there: its account's secret is
+/// kept apart, by the integration's id.
+public enum IntegrationPlatform: Hashable, Codable, Sendable {
     /// A Telegram bot, reached by its chats.
     case telegram(TelegramAccess)
 
@@ -54,7 +54,7 @@ public enum ConnectionPlatform: Hashable, Codable, Sendable {
     }
 }
 
-/// Which Telegram chats reach a connection's bot: every chat when none are listed.
+/// Which Telegram chats reach an integration's bot: every chat when none are listed.
 public struct TelegramAccess: Hashable, Codable, Sendable {
     public var chatIDs: [Int64]
 
@@ -71,13 +71,13 @@ public struct TelegramAccess: Hashable, Codable, Sendable {
 /// A way into a space from a platform: an account there, whose chats are conversations of the
 /// space, answered by its main bot, whoever writes in them one of its members. It runs while it's
 /// enabled, and only once it's added.
-public struct Connection: Hashable, Codable, Sendable, Identifiable {
-    public let id: ConnectionID
-    public var label: ConnectionLabel
+public struct Integration: Hashable, Codable, Sendable, Identifiable {
+    public let id: IntegrationID
+    public var label: IntegrationLabel
     public var enabled: Bool
-    public var platform: ConnectionPlatform
+    public var platform: IntegrationPlatform
 
-    public init(id: ConnectionID = ConnectionID(), label: ConnectionLabel, enabled: Bool, platform: ConnectionPlatform)
+    public init(id: IntegrationID = IntegrationID(), label: IntegrationLabel, enabled: Bool, platform: IntegrationPlatform)
     {
         self.id = id
         self.label = label

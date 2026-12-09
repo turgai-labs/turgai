@@ -281,7 +281,7 @@ package struct SpaceMenuButton: View {
         case .settings: Button("Space Settings…", action: pick)
         case .invite: Button("Invite People…", action: pick)
         case .bots: Button("Bots…", action: pick)
-        case .connections: Button("Connections…", action: pick)
+        case .integrations: Button("Integrations…", action: pick)
         case .rename: Button("Rename “\(space)”…", action: pick)
         case .archive: Button("Archive “\(space)”…", action: pick)
         case .unarchive: Button("Unarchive", action: pick)
@@ -399,7 +399,7 @@ package struct SpaceList<Pages: View>: View {
             .sheet(item: dialogs.addSpace) { (adding: StoreOf<SidebarFeature.AddSpace>) in
                 AddSpaceSheet(store: adding, cancel: told(.dialogClosed))
             }
-        // A space's invites, bots, connections and settings.
+        // A space's invites, bots, integrations and settings.
         let configured =
             asked
             .sheet(item: dialogs.inviting) { (inviting: StoreOf<SidebarFeature.Inviting>) in
@@ -408,8 +408,8 @@ package struct SpaceList<Pages: View>: View {
             .sheet(item: dialogs.bots) { (bots: StoreOf<SidebarFeature.SpaceBots>) in
                 ClosingSheet(close: told(.dialogClosed)) { SpaceBotsPage(store: bots) }
             }
-            .sheet(item: dialogs.connections) { (connections: StoreOf<SidebarFeature.SpaceConnections>) in
-                ClosingSheet(close: told(.dialogClosed)) { SpaceConnectionsPage(store: connections) }
+            .sheet(item: dialogs.integrations) { (integrations: StoreOf<SidebarFeature.SpaceIntegrations>) in
+                ClosingSheet(close: told(.dialogClosed)) { SpaceIntegrationsPage(store: integrations) }
             }
             .sheet(item: dialogs.settings) { (settings: StoreOf<SidebarFeature.SpaceSettings>) in
                 SpaceSettingsView(store: settings) {

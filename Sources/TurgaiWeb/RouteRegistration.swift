@@ -53,7 +53,7 @@ extension TurgaiMainWebApp {
         registerCoreRoutes(on: router, dependencies: dependencies)
         registerToolRoutes(on: router, dependencies: dependencies)
         registerSpacePageRoutes(on: router, dependencies: dependencies)
-        registerConnectionRoutes(on: router, dependencies: dependencies)
+        registerIntegrationRoutes(on: router, dependencies: dependencies)
         registerPublicChatRoutes(on: router, dependencies: dependencies)
         registerAccountRoutes(on: router, dependencies: dependencies)
         registerPageRoutes(on: router, dependencies: dependencies)

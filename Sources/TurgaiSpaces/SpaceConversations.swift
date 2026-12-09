@@ -84,7 +84,7 @@ extension Space {
         }
     }
 
-    /// Its conversation `id`'s chat, as `person` writes in it through one of its connections: they're
+    /// Its conversation `id`'s chat, as `person` writes in it through one of its integrations: they're
     /// one of its members, unless they're in it already, and one of the conversation's people, which
     /// starts the first time, answered by its main bot.
     public distributed func chat(_ id: ConversationID, writtenBy person: TurgaiPeople.UserID) async throws
@@ -100,7 +100,7 @@ extension Space {
         return conversation
     }
 
-    /// Its conversation `id`'s chat, for the connection it's a chat of to follow: what happens in it
+    /// Its conversation `id`'s chat, for the integration it's a chat of to follow: what happens in it
     /// shown there.
     public distributed func chat(_ id: ConversationID) async throws -> Conversation {
         try await conversation(id)

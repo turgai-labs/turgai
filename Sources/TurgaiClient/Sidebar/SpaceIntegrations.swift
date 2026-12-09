@@ -3,16 +3,16 @@ import Foundation
 import TurgaiModels
 
 extension SidebarFeature {
-    /// A connection as it's written: what it's called, whether it's on, the chats that reach it,
+    /// An integration as it's written: what it's called, whether it's on, the chats that reach it,
     /// and a token typed now.
     @Reducer
-    package struct ConnectionForm {
+    package struct IntegrationForm {
         package init() {}
 
         @ObservableState
         package struct State: Equatable {
-            /// The connection it changes, when it changes one.
-            package let saved: SpaceConnection?
+            /// The integration it changes, when it changes one.
+            package let saved: SpaceIntegration?
             package var label = ""
             package var enabled = false
             /// The chats that reach it, comma-separated: empty is every chat.
@@ -20,7 +20,7 @@ extension SidebarFeature {
             /// A token typed now: empty keeps the saved one.
             package var token = ""
 
-            package init(changing saved: SpaceConnection? = nil) {
+            package init(changing saved: SpaceIntegration? = nil) {
                 self.saved = saved
                 guard let saved else { return }
                 label = saved.label
@@ -41,9 +41,9 @@ extension SidebarFeature {
             /// What an empty token means.
             package var tokenPrompt: String { saved?.hasToken == true ? "Saved" : "Required" }
 
-            /// The connection, as it's written.
-            package var settings: ConnectionSettings {
-                ConnectionSettings(
+            /// The integration, as it's written.
+            package var settings: IntegrationSettings {
+                IntegrationSettings(
                     label: label.trimmingCharacters(in: .whitespaces), enabled: enabled,
                     platform: .telegram(chatIDs: chats ?? []),
                     token: token.trimmingCharacters(in: .whitespaces).isEmpty ? nil : token)
@@ -59,32 +59,32 @@ extension SidebarFeature {
         }
     }
 
-    /// A space's connections, as whoever may configure them sees them: each running or not, and why
+    /// A space's integrations, as whoever may configure them sees them: each running or not, and why
     /// it stopped; one added, one changed, one removed; the form open while one's written.
     @Reducer
-    package struct SpaceConnections {
+    package struct SpaceIntegrations {
         package init() {}
 
         @ObservableState
         package struct State: Equatable {
             package let space: SpaceSummary
-            package var connections: [SpaceConnection] = []
-            /// The connection being written, while one is.
-            @Presents package var editing: ConnectionForm.State?
+            package var integrations: [SpaceIntegration] = []
+            /// The integration being written, while one is.
+            @Presents package var editing: IntegrationForm.State?
             package var saving = false
             /// What went wrong, when something did.
             package var error: String?
 
             package var canSave: Bool { !saving && editing?.canSave == true }
-            package var formTitle: String { editing?.saved == nil ? "New Telegram Connection" : "Change Connection" }
-            /// What its sheet is called: the connection being written, or the space's connections.
-            package var title: String { "Connections" }
+            package var formTitle: String { editing?.saved == nil ? "New Telegram Integration" : "Change Integration" }
+            /// What its sheet is called: the integration being written, or the space's integrations.
+            package var title: String { "Integrations" }
         }
 
         package enum Action: ViewAction {
-            case editing(PresentationAction<ConnectionForm.Action>)
+            case editing(PresentationAction<IntegrationForm.Action>)
             case shown
-            case read([SpaceConnection])
+            case read([SpaceIntegration])
             case saved
             /// Something failed, and why.
             case failed(String)
@@ -93,8 +93,8 @@ extension SidebarFeature {
             @CasePathable
             package enum View {
                 case addTapped
-                case changeTapped(SpaceConnection)
-                case removeTapped(SpaceConnection)
+                case changeTapped(SpaceIntegration)
+                case removeTapped(SpaceIntegration)
                 case saveTapped
             }
         }
@@ -115,18 +115,18 @@ extension SidebarFeature {
                     state.saving = false
                     return read(state)
 
-                case .read(let connections):
-                    state.connections = connections
+                case .read(let integrations):
+                    state.integrations = integrations
                     return .none
 
                 case .view(.addTapped):
                     state.error = nil
-                    state.editing = ConnectionForm.State()
+                    state.editing = IntegrationForm.State()
                     return .none
 
-                case .view(.changeTapped(let connection)):
+                case .view(.changeTapped(let integration)):
                     state.error = nil
-                    state.editing = ConnectionForm.State(changing: connection)
+                    state.editing = IntegrationForm.State(changing: integration)
                     return .none
 
                 case .view(.saveTapped):
@@ -134,18 +134,18 @@ extension SidebarFeature {
                     state.saving = true
                     state.error = nil
                     let settings = form.settings
-                    return run(state, otherwise: "Couldn't save the connection.") { space in
+                    return run(state, otherwise: "Couldn't save the integration.") { space in
                         if let saved = form.saved {
-                            try await server.changeConnection(space, saved.id, settings)
+                            try await server.changeIntegration(space, saved.id, settings)
                         } else {
-                            try await server.addConnection(space, settings)
+                            try await server.addIntegration(space, settings)
                         }
                     }
 
-                case .view(.removeTapped(let connection)):
+                case .view(.removeTapped(let integration)):
                     state.error = nil
-                    return run(state, otherwise: "Couldn't remove the connection.") { space in
-                        try await server.removeConnection(space, connection.id)
+                    return run(state, otherwise: "Couldn't remove the integration.") { space in
+                        try await server.removeIntegration(space, integration.id)
                     }
 
                 case .failed(let why):
@@ -154,21 +154,21 @@ extension SidebarFeature {
                     return .none
                 }
             }
-            .ifLet(\.$editing, action: \.editing) { ConnectionForm() }
+            .ifLet(\.$editing, action: \.editing) { IntegrationForm() }
         }
 
-        /// Its connections read again.
+        /// Its integrations read again.
         private func read(_ state: State) -> Effect<Action> {
             .run { [space = state.space.id] send in
                 do {
-                    await send(.read(try await server.connections(space)))
+                    await send(.read(try await server.integrations(space)))
                 } catch {
-                    await send(.failed("Couldn't read the space's connections."))
+                    await send(.failed("Couldn't read the space's integrations."))
                 }
             }
         }
 
-        /// `change` made, then its connections read again; why it failed when it did, the server's
+        /// `change` made, then its integrations read again; why it failed when it did, the server's
         /// words when it says, `otherwise` when it doesn't.
         private func run(
             _ state: State, otherwise: String, _ change: @escaping @Sendable (SpaceID) async throws -> Void
@@ -187,7 +187,7 @@ extension SidebarFeature {
     }
 }
 
-extension SpaceConnection {
+extension SpaceIntegration {
     /// Whether it runs, as its row says.
     package var status: String {
         if running { return "Telegram · running" }

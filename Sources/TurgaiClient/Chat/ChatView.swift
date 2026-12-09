@@ -62,7 +62,7 @@ package struct ChatView: View {
         .bind($store.composerFocused, to: $composerFocused)
         // Its name, and under it who's in it, or what's wrong with the connection while something is.
         .navigationTitle(title)
-        .navigationSubtitle(store.connectionNotice ?? store.participantsLine)
+        .navigationSubtitle(store.integrationNotice ?? store.participantsLine)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button("New Conversation", systemImage: "plus") { send(.newConversationTapped) }

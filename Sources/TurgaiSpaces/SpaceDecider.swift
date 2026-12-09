@@ -46,12 +46,12 @@ public enum SpaceEvent: Hashable, Codable, Sendable {
     /// The bot is the main one from now on: the one that answers when no other is asked for, or
     /// the one asked for is gone.
     case mainChosen(BotID)
-    /// A connection is a way into it from a platform: it runs while it's enabled.
-    case connectionAdded(Connection)
-    /// A connection is as it says from now on.
-    case connectionChanged(Connection)
-    /// A connection is no way into it any more.
-    case connectionRemoved(ConnectionID)
+    /// An integration is a way into it from a platform: it runs while it's enabled.
+    case integrationAdded(Integration)
+    /// An integration is as it says from now on.
+    case integrationChanged(Integration)
+    /// An integration is no way into it any more.
+    case integrationRemoved(IntegrationID)
     /// It shares what an answer to one of its requests shares.
     case shared(Sharing)
     /// Someone who manages its people made an invite.
@@ -103,9 +103,9 @@ public enum SpaceCommand: Hashable, Sendable {
     case changeBot(Bot, by: TurgaiPeople.UserID)
     case removeBot(BotID, by: TurgaiPeople.UserID)
     case chooseMain(BotID, by: TurgaiPeople.UserID)
-    case addConnection(Connection, by: TurgaiPeople.UserID)
-    case changeConnection(Connection, by: TurgaiPeople.UserID)
-    case removeConnection(ConnectionID, by: TurgaiPeople.UserID)
+    case addIntegration(Integration, by: TurgaiPeople.UserID)
+    case changeIntegration(Integration, by: TurgaiPeople.UserID)
+    case removeIntegration(IntegrationID, by: TurgaiPeople.UserID)
     case invite(SpaceInvite)
     case takeBack(SpaceInviteID, by: TurgaiPeople.UserID)
     /// `person` joins with the invite whose token hashes to `hash`, at `now`.
@@ -169,10 +169,10 @@ public enum SpaceRefusal: Error, Equatable, Codable, Sendable, CustomStringConve
     case botExists(BotID)
     /// Its main bot stays: another is chosen as main first.
     case mainBotStays
-    /// It has no connection like that.
-    case noSuchConnection(ConnectionID)
-    /// It has that connection already.
-    case connectionExists(ConnectionID)
+    /// It has no integration like that.
+    case noSuchIntegration(IntegrationID)
+    /// It has that integration already.
+    case integrationExists(IntegrationID)
     /// No invite like it works: it was used, taken back, or ran out, or there never was one.
     case inviteDoesNotWork
     /// It's archived: it's read, and nothing new happens in it.
@@ -195,8 +195,8 @@ public enum SpaceRefusal: Error, Equatable, Codable, Sendable, CustomStringConve
         case .noSuchBot: "This space has no such bot."
         case .botExists: "This space has that bot already."
         case .mainBotStays: "The main bot stays: choose another as main first."
-        case .noSuchConnection: "This space has no such connection."
-        case .connectionExists: "This space has that connection already."
+        case .noSuchIntegration: "This space has no such integration."
+        case .integrationExists: "This space has that integration already."
         case .inviteDoesNotWork: "This invite doesn't work: it's been used, taken back, or has run out."
         case .archived: "This space is archived: what's in it can be read, and nothing new happens in it."
         }
@@ -266,7 +266,7 @@ extension SpaceState {
         /// Its bots: never none, one of them its main.
         public fileprivate(set) var bots: Bots
         /// Its ways in from platforms, by id.
-        public fileprivate(set) var connections: [ConnectionID: Connection]
+        public fileprivate(set) var integrations: [IntegrationID: Integration]
         /// The invites made that aren't spent, by id.
         public fileprivate(set) var invites: [SpaceInviteID: SpaceInvite]
         /// What each exact request it decided allows; the rest are its deciders' alone.
@@ -285,7 +285,7 @@ extension SpaceState {
             self.members = [:]
             self.groups = groups
             self.bots = Bots(main: main)
-            self.connections = [:]
+            self.integrations = [:]
             self.invites = [:]
             self.access = [:]
         }
@@ -548,17 +548,17 @@ public enum SpaceDecider {
             try space.check(person) { $0.bots == .configure }
             guard space.bots[id] != nil else { throw .noSuchBot(id) }
             return id == space.bots.main.id ? [] : [.mainChosen(id)]
-        case .addConnection(let connection, let person):
-            try space.check(person) { $0.connections }
-            guard space.connections[connection.id] == nil else { throw .connectionExists(connection.id) }
-            return [.connectionAdded(connection)]
-        case .changeConnection(let connection, let person):
-            try space.check(person) { $0.connections }
-            guard let current = space.connections[connection.id] else { throw .noSuchConnection(connection.id) }
-            return current == connection ? [] : [.connectionChanged(connection)]
-        case .removeConnection(let id, let person):
-            try space.check(person) { $0.connections }
-            return space.connections[id] == nil ? [] : [.connectionRemoved(id)]
+        case .addIntegration(let integration, let person):
+            try space.check(person) { $0.integrations }
+            guard space.integrations[integration.id] == nil else { throw .integrationExists(integration.id) }
+            return [.integrationAdded(integration)]
+        case .changeIntegration(let integration, let person):
+            try space.check(person) { $0.integrations }
+            guard let current = space.integrations[integration.id] else { throw .noSuchIntegration(integration.id) }
+            return current == integration ? [] : [.integrationChanged(integration)]
+        case .removeIntegration(let id, let person):
+            try space.check(person) { $0.integrations }
+            return space.integrations[id] == nil ? [] : [.integrationRemoved(id)]
         case .invite(let invite):
             try space.check(invite.by) { $0.people == .manage }
             guard !archived else { throw .archived }
@@ -655,10 +655,10 @@ public enum SpaceDecider {
             next.bots.others[id] = nil
             next.bots.others[space.bots.main.id] = space.bots.main
             next.bots.main = chosen
-        case .connectionAdded(let connection), .connectionChanged(let connection):
-            next.connections[connection.id] = connection
-        case .connectionRemoved(let id):
-            next.connections[id] = nil
+        case .integrationAdded(let integration), .integrationChanged(let integration):
+            next.integrations[integration.id] = integration
+        case .integrationRemoved(let id):
+            next.integrations[id] = nil
         case .groupMade(let group, let permissions), .permissionsSet(let group, let permissions):
             next.groups[group] = permissions
         case .groupRemoved(let group):
