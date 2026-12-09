@@ -342,6 +342,10 @@ let package = Package(
         ),
         .target(name: "TurgaiMemory"),
         .target(
+            name: "TurgaiIntegrations",
+            dependencies: ["TurgaiCalls"]
+        ),
+        .target(
             name: "TurgaiTelegram",
             dependencies: [
                 "TurgaiEssentials",
