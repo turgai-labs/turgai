@@ -4,7 +4,6 @@ import Testing
 import TurgaiCalls
 
 @testable import TurgaiBots
-@testable import TurgaiConversations
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials
@@ -40,9 +39,6 @@ struct AgentAnswerTests {
 
     @Test
     func emptyResponsesCannotCrossTheHailBoundary() {
-        #expect(throws: HailAdapterError.emptyResponse) {
-            try HailResponse(AgentReply(text: "   "), of: AgentTurnID(rawValue: "agent-turn"))
-        }
         #expect(
             ConversationBot.failureWords(for: HailAdapterError.emptyResponse)
                 == "I couldn’t produce a reply to that message. Please try again."
@@ -79,22 +75,5 @@ struct AgentAnswerTests {
             return
         }
         #expect(text == "hel")
-    }
-
-    @Test
-    func stableAgentIdentityUsesConversationAddress() {
-        let conversationID = ConversationID(
-            channel: ChannelID("telegram"),
-            externalAddress: ExternalConversationAddress("chat-42")
-        )
-
-        let space = SpaceAddress.new()
-        let bot = Role.bot()
-        let agentID = ConversationBot.agentID(of: bot, in: conversationID, of: space)
-
-        #expect(agentID.role == bot)
-        #expect(agentID.contextID.rawValue == "\(space.name)/telegram:chat-42")
-        #expect(ConversationBot.place(ofAgent: agentID)?.space == space)
-        #expect(ConversationBot.place(ofAgent: agentID)?.conversation == conversationID)
     }
 }

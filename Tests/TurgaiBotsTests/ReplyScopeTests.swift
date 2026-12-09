@@ -1,7 +1,6 @@
 import Testing
 
 @testable import TurgaiBots
-@testable import TurgaiConversations
 
 struct ReplyScopeTests {
     @Test
@@ -19,19 +18,16 @@ struct ReplyScopeTests {
     @Test
     func failedOperationFinishesTheReplyWithTheDomainFailure() async {
         let scope = ScopeRecorder { _ in
-            throw ConversationFailure(
-                kind: .model,
-                message: "model unavailable"
-            )
+            throw Failure.Reason.model("model unavailable")
         }
 
         do {
             _ = try await withScope(scope)
             Issue.record("Expected the reply operation to fail")
-        } catch let actual as ConversationFailure {
-            #expect(actual.message == "model unavailable")
+        } catch let actual as Failure.Reason {
+            #expect(actual == .model("model unavailable"))
         } catch {
-            Issue.record("Expected ConversationFailure, got \(error)")
+            Issue.record("Expected the reason, got \(error)")
         }
 
         #expect(await scope.events == ["started", "failed:model unavailable"])
@@ -115,7 +111,10 @@ private actor ScopeRecorder: ScopeLifecycle {
         case .completed(let text):
             events.append("finished:\(text)")
         case .failed(let failure):
-            events.append("failed:\(failure.message)")
+            switch failure {
+            case .stopped: events.append("failed:stopped")
+            case .model(let words), .unknown(let words): events.append("failed:\(words)")
+            }
         case .cancelled:
             events.append("cancelled")
         }

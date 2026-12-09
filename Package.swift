@@ -207,7 +207,6 @@ let package = Package(
             dependencies: [
                 "TurgaiEssentials",
                 "TurgaiCalls",
-                "TurgaiConversations",
                 .product(name: "AttributedCalls", package: "cluster-attributed-calls"),
                 .product(name: "RunningActors", package: "cluster-running-actors"),
                 .product(name: "AnyLanguageModel", package: "AnyLanguageModel"),
@@ -463,7 +462,7 @@ let package = Package(
         .testTarget(
             name: "TurgaiBotsTests",
             dependencies: [
-                "TurgaiCalls", "TurgaiConversations", "TurgaiBots", .product(name: "Hail", package: "hail"),
+                "TurgaiCalls", "TurgaiBots", .product(name: "Hail", package: "hail"),
                 .product(name: "AnyLanguageModel", package: "AnyLanguageModel"),
             ]
         ),

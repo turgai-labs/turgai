@@ -1,12 +1,12 @@
 import AttributedCalls
-import Distributed
-import DistributedCluster
-import Hail
-import RunningActors
-import TurgaiCalls
-import TurgaiConversations
+public import Distributed
+public import DistributedCluster
+public import EventSourcing
+public import Hail
+public import RunningActors
+public import TurgaiCalls
 import TurgaiEssentials
-import VirtualActors
+public import VirtualActors
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials
@@ -14,48 +14,46 @@ import VirtualActors
     import Foundation
 #endif
 
-/// A space, as its bots know it: what each asks it and tells it as it answers. Each reaches it by
-/// the reference it's started with, wherever and whenever it runs.
-@Resolvable
-public protocol BotSpace: DistributedActor where ActorSystem == ClusterSystem {
-    /// The scope of work that starts for `person`, one of a conversation's people, as it starts.
-    distributed func opening(scopeFor person: Person) async throws -> CallScope
-
-    /// The scope of work that starts for `asker`, who asked for what an admin has answered.
-    distributed func opening(scopeOf asker: Party) async throws -> CallScope
-
-    /// Whoever the current chain is on behalf of needing exactly `request`, which their scope didn't
-    /// allow: the request it opens, when it opens one.
-    distributed func needed(_ request: ExactRequest) async throws -> AccessRequest?
-
-    /// `message`, which its bot `bot` answered with `response` in one of its conversations: read
-    /// into its person's memory, by that bot's model, once they've been quiet.
-    distributed func heard(_ message: InboundMessage, answered response: String, by bot: Role) async throws
-}
-
-/// One of a space's bots, in one of its conversations: a participant of its own there, as a person
-/// is. It keeps nothing. Each round its conversation tells it goes straight to its agent, a virtual
-/// actor its space owns, and what the agent does comes straight back: what's said while the agent
-/// answers joins its answer, and one reply then answers all of it.
+/// A bot, in a room: it's given rounds to answer there, and says its replies there. Each round goes
+/// straight to its agent, under the round's id, and what the agent does comes straight back: what's
+/// said while the agent answers joins its answer, and one reply then answers all of it.
 ///
-/// What lasts is at its two ends. Its conversation keeps the rounds that have no answer, and tells
-/// them again to a bot that joins; its agent keeps what it was given, under the round's id, and
-/// doesn't answer the same round twice.
+/// It keeps where it is, and what it was given and hasn't answered. Brought back, it goes on with
+/// what it owes: its agent doesn't answer the same round twice, and gives the reply it has.
+///
+/// It knows nothing of what's around it but what it needs: its room, who decides what its work may
+/// do, and who keeps what it heard. Whoever starts it says which those are.
+@EventSourced
 @VirtualActor
 public distributed actor ConversationBot {
+    public typealias Event = BotFact
     public typealias ActorSystem = ClusterSystem
+    public typealias State = BotState
     public typealias Dependency = Config
 
-    /// Which bot, in which conversation, and what reaches the space both are its.
+    /// What it's started with: who it is, its agent, and what reaches those it needs.
     public struct Config: Codable, Sendable {
-        public let spaceReference: StoredReference
-        public let conversationID: ConversationID
-        public let bot: Role
+        /// Its own id, wherever and whenever it runs: what it keeps is kept under it.
+        public let id: VirtualActorID
+        public let name: Role
+        /// Its agent: what Hail calls it, and where it runs.
+        public let agent: AgentID
+        public let agentActor: VirtualActorID
+        /// Who decides what its work may do.
+        public let access: StoredReference
+        /// Who keeps what it heard.
+        public let memory: StoredReference
 
-        public init(spaceReference: StoredReference, conversationID: ConversationID, bot: Role) {
-            self.spaceReference = spaceReference
-            self.conversationID = conversationID
-            self.bot = bot
+        public init(
+            id: VirtualActorID, name: Role, agent: AgentID, agentActor: VirtualActorID, access: StoredReference,
+            memory: StoredReference
+        ) {
+            self.id = id
+            self.name = name
+            self.agent = agent
+            self.agentActor = agentActor
+            self.access = access
+            self.memory = memory
         }
     }
 
@@ -69,54 +67,48 @@ public distributed actor ConversationBot {
         var answering: Answering
     }
 
-    let config: Config
-    /// The space it's a bot of, read from what reaches it.
-    let home: SpaceAddress
+    /// How what it's answering is stopped.
+    public enum Stopping: Codable, Sendable {
+        /// Someone stopped it: the rounds end with no reply, and its room hears so.
+        case stopped
+        /// Its room was emptied: it owes nothing, and says nothing.
+        case emptied
+        /// It's out of its room.
+        case left
+    }
+
+    public var state = BotState()
+
+    public let snapshotting: Snapshotting<BotFact, BotState> = .every(numberOfEvents: 50, retention: .keepLast(2))
+
+    public let config: Config
     var running: Running?
     /// Rounds for someone other than whom it's answering now: answered once that's over, each on
     /// behalf of whoever it's for.
     var waiting: [Round] = []
-    /// The request naming its conversation, while one runs.
+    /// The request naming its room, while one runs.
     var namingPass: Task<Void, Never>?
 
     public init(actorSystem: ClusterSystem, dependency: Config) async throws {
         self.actorSystem = actorSystem
         self.config = dependency
-        self.home = try dependency.spaceReference.space(on: actorSystem)
+        try await actorSystem.journal.register(actor: self, with: "\(dependency.id.rawValue)/answering")
     }
 
-    /// Who it is in its conversation.
-    var bot: BotID { BotID(rawValue: config.bot.rawValue) }
-
-    /// Its id: its conversation's, then its own there.
-    static func actorID(of bot: Role, in conversation: ConversationID, of space: SpaceAddress) -> VirtualActorID {
-        VirtualActorID("answering", bot.rawValue, in: conversation.address(in: space).id)
-    }
-
-    /// `bot` in the conversation `conversation`, wherever and whenever it runs, as its space, which
-    /// `spaceReference` reaches, has it.
-    public static func of(
-        _ bot: Role, in conversation: ConversationID, reachedBy spaceReference: StoredReference,
-        on system: ClusterSystem
-    ) async throws -> ConversationBot {
-        try await system.virtualActors.getActor(
-            identifiedBy: actorID(of: bot, in: conversation, of: try spaceReference.space(on: system)),
-            dependency: Config(spaceReference: spaceReference, conversationID: conversation, bot: bot))
-    }
-
-    /// How a bot that was answering is brought back as a node starts: it joins its conversation
-    /// again, which tells it what has no answer yet.
+    /// How a bot that was answering is brought back as a node starts: it goes on with what it owes.
     public static let recovery = RunningActors.Recovery.of(
         ConversationBot.self, dependency: Config.self, keptFor: Config.self
     ) { bot, config, _ in
-        let space = try config.spaceReference.space(on: bot.actorSystem)
-        try await Call.asWork(of: actorID(of: config.bot, in: config.conversationID, of: space)) {
-            try await bot.join()
-        }
+        try await Call.asWork(of: config.id) { try await bot.recovered() }
+    }
+
+    /// Brought back after a restart: it goes on.
+    public distributed func recovered() async throws {
+        try await answerOwed()
     }
 
     /// What it runs ends with it: as its node shuts down, nothing goes on answering for a bot no one
-    /// holds.
+    /// holds. What it owes is kept, so the next node it starts on goes on with it.
     deinit {
         running?.task.cancel()
         namingPass?.cancel()
@@ -127,45 +119,94 @@ public distributed actor ConversationBot {
         running == nil && waiting.isEmpty
     }
 
-    /// Its space, through what reaches it, wherever and whenever it runs.
-    private func itsSpace() throws -> some BotSpace {
-        try $BotSpace.resolve(id: try config.spaceReference.id(on: actorSystem), using: actorSystem)
+    public func handleEvent(_ event: BotFact) {
+        state.apply(event)
     }
 
-    /// Its conversation, wherever and whenever it runs.
-    func room() async throws -> Conversation {
-        try await Conversation.identified(by: config.conversationID, reachedBy: config.spaceReference, on: actorSystem)
+    // MARK: What it needs
+
+    /// The room it's in: refused when it's in none.
+    private func room() throws -> (some BotRoom, ConversationAddress) {
+        guard let room = state.room else { throw BotRefusal.inNoRoom }
+        return (try $BotRoom.resolve(id: try room.reference.id(on: actorSystem), using: actorSystem), room.place)
     }
 
-    /// It, as whoever reaches it, wherever and whenever it runs: as its conversation keeps it.
+    private func access() throws -> some BotAccess {
+        try $BotAccess.resolve(id: try config.access.id(on: actorSystem), using: actorSystem)
+    }
+
+    private func memory() throws -> some BotMemory {
+        try $BotMemory.resolve(id: try config.memory.id(on: actorSystem), using: actorSystem)
+    }
+
+    /// Its agent, with its room's history.
+    func agent() async throws -> Agent {
+        try await actorSystem.virtualActors.getActor(identifiedBy: config.agentActor, dependency: config.agent)
+    }
+
+    /// It, as whoever reaches it, wherever and whenever it runs: as its room keeps it.
     private func itself() async throws -> ConversationBot {
-        try await Self.of(config.bot, in: config.conversationID, reachedBy: config.spaceReference, on: actorSystem)
+        try await actorSystem.virtualActors.getActor(identifiedBy: config.id, dependency: config)
     }
 
-    /// It follows its conversation from now on, as the bot it is there: its conversation tells it
-    /// what was said to it and has no answer yet.
-    public distributed func join() async throws {
-        try await room().receive(ConversationMessage.join, from: try await itself())
+    /// `event` told to its room.
+    func tell(_ event: BotEvent) async throws {
+        try await room().0.hear(event, from: try await itself())
     }
 
-    /// `message` told to its conversation.
-    func tell(_ message: BotMessage) async throws {
-        try await room().receive(message, from: try await itself())
+    // MARK: Told by whoever brings it in
+
+    /// It's in `room`, at `place`, from now on: it follows it, and is given the rounds opened for it
+    /// there.
+    public distributed func join(_ room: some BotRoom, at place: ConversationAddress) async throws {
+        let joined = Room(reference: try StoredReference(room.id, on: actorSystem), place: place)
+        try await emit { state in (state.joining(joined), ()) }
+        try await room.join(try await itself())
+    }
+
+    /// `round`, opened for it in its room: kept as owed, then answered.
+    public distributed func take(_ round: Round) async throws {
+        _ = try room()
+        try await emit { state in (state.given(round), ()) }
+        try await answerOwed()
+    }
+
+    /// What it's answering stopped, as `how` says.
+    public distributed func stop(_ how: Stopping) async throws {
+        let stopped = running
+        running = nil
+        stopped?.task.cancel()
+        stopped?.rounds.finish()
+        switch how {
+        case .stopped:
+            if let ended = stopped?.answering.ending(with: .stopped, at: Date()) {
+                try await tell(.failed(ended))
+                try await emit { state in (state.answering(ended.rounds), ()) }
+            }
+            try await answerOwed()
+        case .emptied:
+            waiting = []
+            try await emit { _ in ([.emptied], ()) }
+        case .left:
+            waiting = []
+            try await emit { _ in ([.left], ()) }
+        }
     }
 
     // MARK: Rounds
 
-    /// `round`, which its conversation told it: given to its agent with what it's answering, when
-    /// that's for the same person, and answered after it otherwise. One it has already changes
-    /// nothing.
-    private func take(_ round: Round) async throws {
-        switch Answering.place(round, in: running?.answering, waiting: waiting) {
-        case .known: return
-        case .waits: waiting.append(round)
-        case .joins:
-            running?.answering.join(round)
-            running?.rounds.yield(round.input)
-        case .starts: try await answer(round)
+    /// Every round it owes goes where it belongs: to its agent with what it's answering, when
+    /// that's for the same party; after it otherwise. One that's there already stays.
+    private func answerOwed() async throws {
+        for round in state.owed {
+            switch Answering.place(round, in: running?.answering, waiting: waiting) {
+            case .known: continue
+            case .waits: waiting.append(round)
+            case .joins:
+                running?.answering.join(round)
+                running?.rounds.yield(round.input)
+            case .starts: try await answer(round)
+            }
         }
     }
 
@@ -173,23 +214,21 @@ public distributed actor ConversationBot {
     /// `round` is for, and what the agent does comes back here until all of them have ended.
     private func answer(_ round: Round) async throws {
         let (rounds, giving) = AsyncStream.makeStream(of: RoundInput.self)
-        let (behalf, config) = (round.behalf, self.config)
-        let place = config.conversationID.address(in: home)
-        // Known before the task that carries it starts.
+        let (behalf, config, place) = (round.behalf, self.config, try room().1)
         let token = UUID()
-        // Kept running: a restart brings the bot back, and it joins its conversation again.
+        // Kept running: a restart brings the bot back, and it goes on with what it owes.
         let task = actorSystem.runningActors.keep(
-            ConversationBot.self, id: Self.actorID(of: config.bot, in: config.conversationID, of: home),
-            dependency: config, for: config
+            ConversationBot.self, id: config.id, dependency: config, for: config
         ) { [weak self] in
             let scope = AnsweringScope(
                 read: { [weak self] in
-                    // Its scope, as its space settles it now that the work starts, and its agent.
-                    guard let scope = try await self?.whenLocal({ try await $0.opening(scopeFor: behalf) }),
+                    // Its scope, as it's settled now that the work starts, and its agent.
+                    guard
+                        let scope = try await self?.whenLocal({ try await $0.access().opening(scopeOf: behalf) }),
                         let agent = try await self?.whenLocal({ try await $0.agent() })
                     else { throw CancellationError() }
                     // The agent's turns start a chain of their own, on behalf of whoever they
-                    // answer, in the conversation they answer in: what they call comes from it.
+                    // answer, in the room they answer in: what they call comes from it.
                     try await CallChain.$current.withValue(.start(scope, in: place)) {
                         for try await update in agent.streamResponse(to: rounds, generating: AgentReply.self) {
                             _ = try await self?.whenLocal { try await $0.saw(update, in: token) }
@@ -199,30 +238,19 @@ public distributed actor ConversationBot {
                     try Task.checkCancellation()
                 },
                 beat: { [weak self] in _ = try await self?.whenLocal { try await $0.beat(in: token) } },
-                ended: { [weak self] failure in await self?.whenLocal { await $0.ended(token, with: failure) } })
+                ended: { [weak self] reason in await self?.whenLocal { await $0.ended(token, with: reason) } })
             do {
-                try await withScope(scope) { Self.modelFailure(for: $0) }
+                try await withScope(scope) { .model(Self.failureWords(for: $0)) }
             } catch is CancellationError {
                 // Stopped: the scope said so as it finished.
             } catch {
                 self?.actorSystem.log.error(
-                    "Answering failed",
-                    metadata: ["conversation": "\(config.conversationID.stableKey)", "error": "\(error)"])
+                    "Answering failed", metadata: ["bot": "\(config.id.rawValue)", "error": "\(error)"])
             }
         }
-        running = Running(
-            token: token, rounds: giving, task: task,
-            answering: Answering(round, by: bot, in: config.conversationID))
+        running = Running(token: token, rounds: giving, task: task, answering: Answering(round))
         giving.yield(round.input)
-        try await tell(.show(.reply(.started(conversationID: config.conversationID, turnID: round.id))))
-    }
-
-    /// The scope of work that starts for whoever a round is answered for, as its space settles it.
-    private func opening(scopeFor behalf: Round.Behalf) async throws -> CallScope {
-        switch behalf {
-        case .person(let person): try await itsSpace().opening(scopeFor: person)
-        case .asker(let asker): try await itsSpace().opening(scopeOf: asker)
-        }
+        try await tell(.started(round.id))
     }
 
     /// One thing its agent did, in the answering `token`: it does what answering decides of it.
@@ -230,15 +258,17 @@ public distributed actor ConversationBot {
         guard running?.token == token, let effects = try running?.answering.saw(update) else { return }
         for effect in effects {
             switch effect {
-            case .tell(let message): try await tell(message)
-            case .remember(let message, let response):
-                try await itsSpace().heard(message, answered: response, by: config.bot)
+            case .tell(let event): try await tell(event)
+            case .answered(let rounds): try await emit { state in (state.answering(rounds), ()) }
+            case .remember(let message, let party, let response):
+                try await memory().heard(
+                    message, by: party, at: try room().1, answered: response, from: config.name)
             case .name(let message, let response): nameIfUntitled(after: message, answered: response)
             case .ask(let request):
-                // The turn's scope didn't allow it: it asks its space, in the turn's own chain, and
-                // its conversation shows what's asked. The answer opens a round, which it goes on in.
-                guard let opened = try await itsSpace().needed(request) else { continue }
-                try await tell(.show(.asked(conversationID: config.conversationID, opened)))
+                // The turn's scope didn't allow it: it asks, in the turn's own chain, and its room
+                // shows what's asked. The answer opens a round, which it goes on in.
+                guard let opened = try await access().needed(request) else { continue }
+                try await tell(.asked(opened))
             case .finish:
                 if running?.token == token { running?.rounds.finish() }
             }
@@ -248,59 +278,39 @@ public distributed actor ConversationBot {
     /// Shows it's still answering, in the answering `token`.
     private func beat(in token: UUID) async throws {
         guard let current = running, current.token == token, let beat = current.answering.beat else { return }
-        try await tell(.show(.reply(beat)))
+        try await tell(beat)
     }
 
-    /// The answering `token` is over. Rounds it left open ended with `failure`, and its conversation
-    /// is told; then what waited is answered.
-    private func ended(_ token: UUID, with failure: ConversationFailure?) async {
+    /// The answering `token` is over. Rounds it left open ended for `reason`, and its room is told;
+    /// then what it still owes is answered.
+    private func ended(_ token: UUID, with reason: Failure.Reason?) async {
         guard let over = running, over.token == token else { return }
         running = nil
         do {
-            if let ending = over.answering.ending(with: failure, at: Date()) { try await tell(ending) }
-            try await answerWaiting()
+            if let ended = over.answering.ending(with: reason, at: Date()) {
+                try await tell(.failed(ended))
+                try await emit { state in (state.answering(ended.rounds), ()) }
+            }
+            waiting = []
+            try await answerOwed()
         } catch {
             actorSystem.log.error(
-                "Its conversation wasn't told how answering ended",
-                metadata: ["conversation": "\(config.conversationID.stableKey)", "error": "\(error)"])
+                "Its room wasn't told how answering ended",
+                metadata: ["bot": "\(config.id.rawValue)", "error": "\(error)"])
         }
-    }
-
-    /// What waited while it answered someone else, answered now.
-    private func answerWaiting() async throws {
-        let rounds = waiting
-        waiting = []
-        for round in rounds { try await take(round) }
-    }
-
-    /// What it's answering stopped. `told`, its conversation hears the rounds ended with no reply,
-    /// as when one of its people stops it, and what waited is answered; otherwise nothing is said
-    /// and nothing waits, as when the conversation was emptied or the bot is out of it.
-    private func stop(told: Bool) async throws {
-        let stopped = running
-        running = nil
-        stopped?.task.cancel()
-        stopped?.rounds.finish()
-        guard told else {
-            waiting = []
-            return
-        }
-        if let ending = stopped?.answering.ending(with: Answering.stopped, at: Date()) { try await tell(ending) }
-        try await answerWaiting()
     }
 
     // MARK: After a reply
 
-    /// Names its conversation from `message` and its answer, when it has no title yet: one request
-    /// to its model, as its node's agent runtime gives it, while it goes on. One that fails leaves
-    /// it for the next reply.
-    private func nameIfUntitled(after message: InboundMessage, answered response: String) {
+    /// Names its room from `message` and its answer, when it has no title yet: one request to its
+    /// model, as its node's agent runtime gives it, while it goes on. One that fails leaves it for
+    /// the next reply.
+    private func nameIfUntitled(after message: Round.Message, answered response: String) {
         guard namingPass == nil else { return }
-        let actorSystem = self.actorSystem
-        let agentID = Self.agentID(of: config.bot, in: config.conversationID, of: home)
+        let (actorSystem, agentID) = (self.actorSystem, config.agent)
         namingPass = Task { [weak self] in
             do {
-                guard let room = try await self?.whenLocal({ try await $0.room() }), try await room.untitled() else {
+                guard let room = try await self?.whenLocal({ try $0.room().0 }), try await room.needsTitle() else {
                     await self?.whenLocal { $0.namingPass = nil }
                     return
                 }
@@ -309,32 +319,27 @@ public distributed actor ConversationBot {
                 let endpoint = try await runtime.endpoint(for: model.identifier, agentID: agentID)
                 let name = try await ConversationNamingService.name(
                     endpoint: endpoint, said: message.text, answered: response)
-                if let title = ConversationTitle(name.title) { try await room.name(title) }
+                try await room.suggest(title: name.title)
             } catch {
                 actorSystem.log.warning(
-                    "Could not name the conversation", metadata: ["error": .string(String(describing: error))])
+                    "Could not name the room", metadata: ["error": .string(String(describing: error))])
             }
             await self?.whenLocal { $0.namingPass = nil }
         }
     }
 
-    // MARK: Asked by its space
+    // MARK: Asked by whoever it works for
 
-    /// What its agent knows of its conversation, shown there for `person`, who its space checked is
-    /// one of its people, without opening a model turn. The snapshot is read from Hail's agent in
-    /// one operation, so token usage and lifecycle data describe one coherent state.
-    public distributed func showContext(for person: Person) async throws {
-        let scope = try await itsSpace().opening(scopeFor: person)
+    /// What its agent knows, shown in its room for `party`, without opening a model turn. The
+    /// snapshot is read from Hail's agent in one operation, so token usage and lifecycle data
+    /// describe one coherent state.
+    public distributed func showContext(for party: Party) async throws {
+        let scope = try await access().opening(scopeOf: party)
         let agent = try await agent()
-        let snapshot = try await CallChain.$current.withValue(
-            .start(scope, in: config.conversationID.address(in: home))
-        ) {
+        let snapshot = try await CallChain.$current.withValue(.start(scope, in: try room().1)) {
             try await agent.contextSnapshot
         }
-        try await tell(
-            .show(
-                .notice(
-                    conversationID: config.conversationID, turnID: nil, text: ContextPresentation.text(for: snapshot))))
+        try await tell(.notice(ContextPresentation.text(for: snapshot)))
     }
 
     /// The diagnostics task given to the agent. Deliberately generic: it
@@ -347,96 +352,18 @@ public distributed actor ConversationBot {
         """
 
     /// Its agent exercising its tools and reporting what passed or failed, in a round of its own for
-    /// `person`, who its space checked is one of its conversation's people. The model reads the
-    /// live tool schemas and produces each call itself, and its reply is the report.
-    public distributed func diagnose(for person: Person) async throws {
+    /// `party`. The model reads the live tool schemas and produces each call itself, and its reply
+    /// is the report.
+    public distributed func diagnose(for party: Party) async throws {
         try await tell(
-            .show(
-                .notice(
-                    conversationID: config.conversationID, turnID: nil,
-                    text: "Running tool diagnostics — the agent will exercise its tools now. This takes a few minutes."
-                )))
-        try await take(
-            Round(
-                id: RoundID(),
-                opening: .said(
-                    InboundMessage(
-                        conversationID: config.conversationID,
-                        participantID: ParticipantID(channel: config.conversationID.channel, rawValue: person.id),
-                        person: person, text: Self.diagnosticsRequest, receivedAt: Date()))))
-    }
-}
-
-extension ConversationBot: ConversationParticipant {
-    /// Who it is in its conversation.
-    public distributed var participant: Participant { .bot(bot) }
-
-    /// `event`, in its conversation, read: a round opened for it, by what's said to it or to no one
-    /// in particular, or by an admin's answer to what it asked, goes to its agent; what's reset or
-    /// stopped stops what it's answering. It shows nothing to anyone, so nothing it reads counts as
-    /// taken. Once it's no longer in its conversation, or that's deleted, it stops and no longer
-    /// follows it.
-    public distributed func told(_ event: OutboundEvent, in conversation: ConversationAddress) async throws -> Told {
-        switch event {
-        case .said(let message, let round?)
-        where message.to.isEmpty || message.to.contains(.bot(bot)):
-            try await take(Round(id: round, opening: .said(message)))
-        case .answered(_, let request, let answer, let admin, let round?):
-            try await take(Round(id: round, opening: .answered(request, answer, by: admin)))
-        case .reset:
-            try await stop(told: false)
-        case .stopped:
-            try await stop(told: true)
-        case .left(_, .bot(bot)), .deleted:
-            try await stop(told: false)
-            return .unfollowed
-        case .said, .answered, .reply, .asked, .notice, .noticeWithActions, .noted, .unnoted, .left, .posted:
-            break
-        }
-        return .read
-    }
-}
-
-// MARK: Its agent
-
-extension ConversationBot {
-    /// What Hail calls `bot`'s agent in the conversation `conversation` of `space`: the bot's role,
-    /// with the conversation as its context.
-    public static func agentID(of bot: Role, in conversation: ConversationID, of space: SpaceAddress) -> AgentID {
-        AgentID(role: bot, contextID: AgentContextID(conversation.address(in: space).description))
+            .notice("Running tool diagnostics — the agent will exercise its tools now. This takes a few minutes."))
+        try await take(Round(opening: .said(Round.Message(text: Self.diagnosticsRequest, at: Date())), behalf: party))
     }
 
-    /// The conversation `agentID` answers in, and its space: none for an agent that's no
-    /// conversation's bot.
-    public static func place(ofAgent agentID: AgentID) -> (space: SpaceAddress, conversation: ConversationID)? {
-        let context = agentID.contextID.rawValue
-        guard let slash = context.firstIndex(of: "/"), slash != context.startIndex,
-            let conversation = ConversationID(stableKey: String(context[context.index(after: slash)...]))
-        else { return nil }
-        return (SpaceAddress(String(context[..<slash])), conversation)
-    }
-
-    /// Its agent: one of its space's own, `/space/S/conversation/C/bot/B`, with its conversation's
-    /// history.
-    func agent() async throws -> Agent {
-        try await Self.agent(of: config.bot, in: config.conversationID, of: home, on: actorSystem)
-    }
-
-    /// `bot`'s agent in the conversation `conversation` of `space`, wherever and whenever it runs.
-    public static func agent(
-        of bot: Role, in conversation: ConversationID, of space: SpaceAddress, on system: ClusterSystem
-    ) async throws -> Agent {
-        try await system.virtualActors.getActor(
-            identifiedBy: VirtualActorID("bot", bot.rawValue, in: conversation.address(in: space).id),
-            dependency: agentID(of: bot, in: conversation, of: space))
-    }
-
-    static func modelFailure(for error: any Error) -> ConversationFailure {
-        ConversationFailure(kind: .model, message: failureWords(for: error))
-    }
+    // MARK: Why a round has no answer
 
     /// Why a round has no answer, in words for whoever it was answering.
-    static func failureWords(for error: any Error) -> String {
+    public static func failureWords(for error: any Error) -> String {
         if case let runtimeError as AgentRuntimeError = error {
             switch runtimeError {
             case .modelUnavailable:
@@ -461,6 +388,12 @@ extension ConversationBot {
     }
 }
 
+/// Why a bot refuses what it's asked.
+public enum BotRefusal: Error, Codable, Sendable, Equatable {
+    /// It's in no room: nothing can be opened for it, or said by it.
+    case inNoRoom
+}
+
 /// The lifecycle of answering a stream of rounds, as the scope runs it: reading what the agent does
 /// until every round has ended, a heartbeat meanwhile, and how it ended told once.
 private struct AnsweringScope: ScopeLifecycle {
@@ -470,7 +403,7 @@ private struct AnsweringScope: ScopeLifecycle {
     let read: @Sendable () async throws -> Void
     let beat: @Sendable () async throws -> Void
     /// How it ended: with nothing left open, or why what's open has no reply.
-    let ended: @Sendable (ConversationFailure?) async -> Void
+    let ended: @Sendable (Failure.Reason?) async -> Void
 
     func start() async {}
 
@@ -487,8 +420,8 @@ private struct AnsweringScope: ScopeLifecycle {
     func finish(_ outcome: ScopeOutcome<Void>) async {
         switch outcome {
         case .completed: await ended(nil)
-        case .failed(let failure): await ended(failure)
-        case .cancelled: await ended(ConversationFailure(kind: .cancelled, message: "Stopped."))
+        case .failed(let reason): await ended(reason)
+        case .cancelled: await ended(.stopped)
         }
     }
 }

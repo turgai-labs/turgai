@@ -3,7 +3,6 @@ import Hail
 import Testing
 
 @testable import TurgaiBots
-@testable import TurgaiConversations
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials
@@ -11,9 +10,9 @@ import Testing
     import Foundation
 #endif
 
-/// What the agent did in a conversation's turns, read from the agent's journal.
-struct ConversationTurnsTests {
-    private func input(_ text: String, in round: RoundID? = nil, at seconds: TimeInterval) -> AgentHistory.Input {
+/// What the agent did in the rounds it was given, read from the agent's journal.
+struct RoundRecordsTests {
+    private func input(_ text: String, in round: Round.ID? = nil, at seconds: TimeInterval) -> AgentHistory.Input {
         AgentHistory.Input(
             id: round.map { InputID(rawValue: $0.rawValue.uuidString) }, content: GeneratedContent(text),
             at: Date(timeIntervalSince1970: seconds))
@@ -26,13 +25,13 @@ struct ConversationTurnsTests {
 
     /// Each turn a round opened comes back under the round's id, as the agent was given it, with
     /// its steps, even one a compaction folded away; a round answered again after a restart has its
-    /// last answer, and a turn no round opened isn't one of the conversation's.
+    /// last answer, and a turn no round opened isn't one of its bot's.
     @Test
     func turnsComeBackUnderTheirRoundsIds() throws {
         let call = ToolCall(id: "call-1", name: "weather", arguments: GeneratedContent(properties: [:]))
         let result = ToolResult(toolCallID: "call-1", name: "weather", output: .text("fog"))
-        let first = RoundID()
-        let second = RoundID()
+        let first = Round.ID()
+        let second = Round.ID()
         let events: [AgentEvent] = [
             .history(.received(input("weather?", in: first, at: 1), turn: Hail.TurnID("a1"))),
             .history(.called(call, at: Date(timeIntervalSince1970: 2))),
@@ -51,7 +50,7 @@ struct ConversationTurnsTests {
                     kept: .all)),
         ]
 
-        let turns = ConversationTurns.turns(from: try AgentHistory(journal: events))
+        let turns = RoundRecords.records(from: try AgentHistory(journal: events))
 
         #expect(turns.map(\.id) == [first, second])
         #expect(turns.first?.message == "weather?")

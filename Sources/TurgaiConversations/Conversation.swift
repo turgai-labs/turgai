@@ -258,8 +258,8 @@ public distributed actor Conversation {
     }
 
     /// The answer to `answered`, one of its space's requests, as its space counted it: it opens a
-    /// round for its bot, which goes on from it, kept until the bot answers; and those following it
-    /// are told, so each stops asking.
+    /// round for its bot, which goes on from it; and those following it are told, so each stops
+    /// asking.
     public distributed func answered(_ answered: AccessRequest, _ answer: AccessAnswer, by person: Person) async throws {
         let round = try await changing { state -> ([ConversationEvent], RoundID?) in
             let events = state.answering(answered, answer, by: person)
@@ -301,19 +301,6 @@ public distributed actor Conversation {
         switch message {
         case .join:
             try await receive(Following.join, from: participant)
-            // One of its bots is told again what was said to it and has no answer yet, in the order
-            // it was said: a bot keeps nothing, so one that started over learns it here.
-            guard case .bot(let bot) = try await participant.participant, state.bots.contains(bot) else { return }
-            let address = conversationID.address(in: home)
-            for round in state.unanswered {
-                let opened: OutboundEvent =
-                    switch round.opening {
-                    case .said(let message): .said(message, answeredIn: round.id)
-                    case .answered(let request, let answer, let person):
-                        .answered(conversationID: conversationID, request, answer, by: person, answeredIn: round.id)
-                    }
-                _ = try await participant.told(opened, in: address)
-            }
         case .disconnect:
             try await receive(Following.disconnect, from: participant)
         case .message(let said):

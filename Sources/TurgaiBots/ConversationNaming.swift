@@ -1,6 +1,5 @@
 import AnyLanguageModel
 import Hail
-import TurgaiConversations
 
 /// A conversation's name, as its agent's model gives it.
 @Generable(description: "A name for a conversation.")

@@ -31,6 +31,11 @@ extension Space {
             Role(bot.role), in: id, reachedBy: try await state.id.reference(on: actorSystem), on: actorSystem)
     }
 
+    /// Its bot `bot` in its conversation `id` from now on: the bot follows it, as its room.
+    func bring(_ bot: TurgaiAgents.BotID, into id: ConversationID) async throws {
+        try await self.bot(bot, in: id).join(try await conversation(id), at: id.address(in: try made().id.address))
+    }
+
     /// What `person` may do in it: refused when they're not in it.
     private func permissions(of person: TurgaiPeople.UserID) throws -> Permissions {
         guard let permissions = try made().permissions(of: person) else { throw SpaceRefusal.notInIt }
@@ -53,7 +58,7 @@ extension Space {
         let answering = bot ?? space.bots.main.id
         guard space.bots[answering] != nil else { throw SpaceRefusal.noSuchBot(answering) }
         try await conversation(id).start(with: TurgaiConversations.BotID(answering), by: Person(person))
-        try await self.bot(answering, in: id).join()
+        try await bring(answering, into: id)
     }
 
     /// `participant` in its conversation `id`, as `adder`, one of its people, adds them: one of its
@@ -75,7 +80,7 @@ extension Space {
         }
         try await conversation(id).add(participant, by: Person(adder))
         if case .bot(let added) = participant, let bot = space.bots[inConversations: added] {
-            try await self.bot(bot.id, in: id).join()
+            try await bring(bot.id, into: id)
         }
     }
 
@@ -90,7 +95,7 @@ extension Space {
         let conversation = try await conversation(id)
         let main = try made().bots.main.id
         if try await conversation.follow(by: Person(person), startingWith: TurgaiConversations.BotID(main)) {
-            try await bot(main, in: id).join()
+            try await bring(main, into: id)
         }
         return conversation
     }
@@ -219,7 +224,8 @@ extension Space {
         else { return [] }
         let agent = try await ConversationBot.agent(
             of: Role(bot.id.role), in: id, of: try made().id.address, on: actorSystem)
-        return ConversationTurns.turns(from: try await agent.history()).sorted { $0.startedAt < $1.startedAt }
+        return RoundRecords.records(from: try await agent.history()).map(ConversationRound.init)
+            .sorted { $0.startedAt < $1.startedAt }
     }
 
     /// The bot that answers in its conversation `id`, as it has it now: none until it has started,
@@ -235,14 +241,14 @@ extension Space {
     /// people.
     public distributed func showContext(in id: ConversationID, for person: TurgaiPeople.UserID) async throws {
         try inUse()
-        try await answering(in: id, for: person).showContext(for: Person(person))
+        try await answering(in: id, for: person).showContext(for: .person(person.actor))
     }
 
     /// The bot of its conversation `id` trying each of its tools, as `person`, one of its people,
     /// asks.
     public distributed func showDiagnostics(in id: ConversationID, for person: TurgaiPeople.UserID) async throws {
         try inUse()
-        try await answering(in: id, for: person).diagnose(for: Person(person))
+        try await answering(in: id, for: person).diagnose(for: .person(person.actor))
     }
 
     /// The bot answering in its conversation `id`, for `person`, one of its people there: refused
