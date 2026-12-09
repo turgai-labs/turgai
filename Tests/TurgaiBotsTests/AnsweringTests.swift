@@ -4,7 +4,6 @@ import Testing
 import TurgaiCalls
 
 @testable import TurgaiBots
-@testable import TurgaiConversations
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials
@@ -15,18 +14,10 @@ import TurgaiCalls
 /// What a bot decides from what its agent does, with no actor and no model: the rounds a reply
 /// answers, what's shown meanwhile, and when it's finished.
 struct AnsweringTests {
-    private let conversation = ConversationID(
-        channel: ChannelID("test"), externalAddress: ExternalConversationAddress("chat"))
-    private let bot = BotID(rawValue: "helper")
     private let at = Date(timeIntervalSince1970: 10)
 
-    private func said(_ text: String, by person: Person = .ann) -> Round {
-        Round(
-            id: RoundID(),
-            opening: .said(
-                InboundMessage(
-                    conversationID: conversation, participantID: ParticipantID(person.id), person: person,
-                    text: text, receivedAt: Date(timeIntervalSince1970: 1))))
+    private func said(_ text: String, by party: Party = .ann) -> Round {
+        Round(opening: .said(Round.Message(text: text, at: Date(timeIntervalSince1970: 1))), behalf: party)
     }
 
     private func update(_ event: AgentRunEvent<AgentReply>, of turn: String) -> AgentRunUpdate<AgentReply> {
@@ -41,16 +32,16 @@ struct AnsweringTests {
             of: turn)
     }
 
-    private func message(of round: Round) -> InboundMessage? {
+    private func message(of round: Round) -> Round.Message? {
         if case .said(let message) = round.opening { message } else { nil }
     }
 
-    /// A round goes with what's being answered when it's for the same person, after it when it's
-    /// for someone else, and nowhere when the bot has it already.
+    /// A round goes with what's being answered when it's for the same party, after it when it's
+    /// for someone else, and nowhere when it's there already.
     @Test
-    func aRoundJoinsWhatsAnsweredForTheSamePerson() {
+    func aRoundJoinsWhatsAnsweredForTheSameParty() {
         let first = said("plan dinner")
-        var answering = Answering(first, by: bot, in: conversation)
+        var answering = Answering(first)
         #expect(Answering.place(first, in: nil, waiting: []) == .starts)
         #expect(Answering.place(first, in: answering, waiting: []) == .known)
 
@@ -64,28 +55,43 @@ struct AnsweringTests {
         #expect(Answering.place(bobs, in: answering, waiting: [bobs]) == .known)
     }
 
-    /// What's said while the agent answers joins its turn, and the one reply answers all of it: it's
-    /// kept under the first round, names the other, and each message is its author's to remember.
-    /// Idle after it with nothing open, the bot is finished.
+    /// An admin's answer never joins what's being answered, even for the same party: what it allows
+    /// is in the scope of work that starts after it, so it waits and starts its own.
+    @Test
+    func anAdminsAnswerStartsWorkOfItsOwn() {
+        let request = AccessRequest(
+            id: AccessRequestID(UUID()),
+            request: .http(method: "GET", url: "https://example.com/forecast", body: Data()), by: .ann, place: nil,
+            standing: .waiting)
+        let allowed = Round(opening: .answered(request, .once), behalf: .ann)
+        #expect(Answering.place(allowed, in: Answering(said("forecast?")), waiting: []) == .waits)
+        #expect(Answering.place(allowed, in: nil, waiting: []) == .starts)
+    }
+
+    /// What's said while the agent answers joins its turn, and the one reply answers all of it: it
+    /// names every round, they're kept as answered once its room is told, and each message is its
+    /// author's to remember. Idle after it with nothing open, the bot is finished.
     @Test
     func oneReplyAnswersEveryRoundOfItsTurn() throws {
         let first = said("plan dinner")
         let more = said("and wine")
-        var answering = Answering(first, by: bot, in: conversation)
+        var answering = Answering(first)
         answering.join(more)
 
         // Started was shown as the first was taken; what joins the turn shows nothing of its own.
         #expect(try answering.saw(received(first, in: "t1")).isEmpty)
         #expect(try answering.saw(received(more, in: "t1")).isEmpty)
 
-        let effects = try answering.saw(update(.responseRecorded(content: AgentReply(text: "Pasta, and a red."), at: at), of: "t1"))
-        let reply = BotReply(
-            turnID: first.id, bot: bot, reply: ConversationReply("Pasta, and a red.")!, at: at, also: [more.id])
+        let effects = try answering.saw(
+            update(.responseRecorded(content: AgentReply(text: "Pasta, and a red."), at: at), of: "t1"))
+        let rounds = Rounds(first.id, [more.id])
         let (dinner, wine) = (try #require(message(of: first)), try #require(message(of: more)))
         #expect(
             effects == [
-                .tell(.reply(reply)), .remember(dinner, answered: "Pasta, and a red."),
-                .remember(wine, answered: "Pasta, and a red."), .name(after: dinner, answered: "Pasta, and a red."),
+                .tell(.replied(Reply(text: "Pasta, and a red.", rounds: rounds, at: at))), .answered(rounds),
+                .remember(dinner, by: .ann, answered: "Pasta, and a red."),
+                .remember(wine, by: .ann, answered: "Pasta, and a red."),
+                .name(after: dinner, answered: "Pasta, and a red."),
             ])
         #expect(answering.open.isEmpty)
         #expect(try answering.saw(update(.runCompleted(at: at), of: "t1")).isEmpty)
@@ -97,41 +103,52 @@ struct AnsweringTests {
     @Test
     func whatComesAfterAnAnswerIsTheNextTurn() throws {
         let first = said("plan dinner")
-        var answering = Answering(first, by: bot, in: conversation)
+        var answering = Answering(first)
         _ = try answering.saw(received(first, in: "t1"))
         _ = try answering.saw(update(.responseRecorded(content: AgentReply(text: "Pasta."), at: at), of: "t1"))
 
         let next = said("thanks, and dessert?")
         answering.join(next)
         #expect(try answering.saw(update(.idle(at: at), of: "t1")).isEmpty)
-        #expect(
-            try answering.saw(received(next, in: "t2"))
-                == [.tell(.show(.reply(.started(conversationID: conversation, turnID: next.id))))])
-        #expect(answering.beat == .keepAlive(conversationID: conversation, turnID: next.id, phase: .thinking))
+        #expect(try answering.saw(received(next, in: "t2")) == [.tell(.started(next.id))])
+        #expect(answering.beat == .progress(next.id, .stillAnswering(.thinking)))
     }
 
-    /// A turn that fails ends its rounds with no reply, in words for whoever asked; one that was
-    /// stopped says so. Rounds the agent never took end with how the answering ended.
+    /// A turn that fails ends its rounds with no reply; one that was stopped says so. Rounds the
+    /// agent never took end with how the answering ended.
     @Test
     func aFailedTurnEndsItsRoundsWithNoReply() throws {
         let first = said("plan dinner")
         let more = said("and wine")
-        var answering = Answering(first, by: bot, in: conversation)
+        var answering = Answering(first)
         answering.join(more)
         _ = try answering.saw(received(first, in: "t1"))
 
         let effects = try answering.saw(update(.runFailed(error: .cancelled, at: at), of: "t1"))
-        #expect(
-            effects == [.tell(.failure(BotFailure(turnID: first.id, bot: bot, failure: Answering.stopped, at: at)))])
+        let ended = Rounds(first.id)
+        #expect(effects == [.tell(.failed(Failure(reason: .stopped, rounds: ended, at: at))), .answered(ended)])
         // The same end told again changes nothing.
         #expect(try answering.saw(update(.runFailed(error: .cancelled, at: at), of: "t1")).isEmpty)
 
         // What it never took is still open, and ends with the answering.
         #expect(answering.open == [more])
-        let unavailable = ConversationBot.modelFailure(for: AgentRuntimeError.modelUnavailable)
         #expect(
-            answering.ending(with: unavailable, at: at)
-                == .failure(BotFailure(turnID: more.id, bot: bot, failure: unavailable, at: at)))
+            answering.ending(with: .model("no model"), at: at)
+                == Failure(reason: .model("no model"), rounds: Rounds(more.id), at: at))
+    }
+
+    /// A reply that says nothing isn't one: its rounds end with no reply.
+    @Test
+    func anEmptyReplyIsNoReply() throws {
+        let first = said("plan dinner")
+        var answering = Answering(first)
+        _ = try answering.saw(received(first, in: "t1"))
+        let effects = try answering.saw(update(.responseRecorded(content: AgentReply(text: "  "), at: at), of: "t1"))
+        guard case .tell(.failed(let failed))? = effects.first, case .model = failed.reason else {
+            Issue.record("expected the rounds to fail, got \(effects)")
+            return
+        }
+        #expect(effects.last == .answered(Rounds(first.id)))
     }
 
     /// What the agent does on the way is shown under its turn's first round: a tool it calls, and
@@ -139,17 +156,51 @@ struct AnsweringTests {
     @Test
     func whatTheAgentDoesIsShownUnderItsFirstRound() throws {
         let first = said("weather?")
-        var answering = Answering(first, by: bot, in: conversation)
+        var answering = Answering(first)
         let call = ToolCall(id: "c1", name: "weather", arguments: GeneratedContent(properties: [:]))
         #expect(try answering.saw(update(.toolRequested(toolCall: call, at: at), of: "t1")).isEmpty)
 
         _ = try answering.saw(received(first, in: "t1"))
         let shown = try answering.saw(update(.toolRequested(toolCall: call, at: at), of: "t1"))
         #expect(shown.count == 2)
-        #expect(
-            shown.first
-                == .tell(.show(.reply(.status(conversationID: conversation, turnID: first.id, message: "Using weather…")))))
+        #expect(shown.first == .tell(.progress(first.id, .status("Using weather…"))))
         // Thinking is what it starts as: saying so again shows nothing.
         #expect(try answering.saw(update(.reasoning(GeneratedContent("hm"), at: at), of: "t1")).isEmpty)
+    }
+}
+
+/// What a bot keeps: where it is, and what it owes.
+struct BotFactsTests {
+    private func said(_ text: String) -> Round {
+        Round(opening: .said(Round.Message(text: text, at: Date(timeIntervalSince1970: 1))), behalf: .ann)
+    }
+
+    /// A round it's given is owed until it's answered, in the order given; given again, or
+    /// answered again, nothing new is kept. Brought back, what it owes is what it goes on with.
+    @Test
+    func aRoundIsOwedUntilItsAnswered() {
+        var state = BotState()
+        let (dinner, wine) = (said("plan dinner"), said("and wine"))
+        for fact in state.given(dinner) + state.given(wine) { state.apply(fact) }
+        #expect(state.owed == [dinner, wine])
+        #expect(state.given(dinner).isEmpty)
+
+        let answered = state.answering(Rounds(dinner.id))
+        #expect(answered == [.answered(Rounds(dinner.id))])
+        state = state.applying(answered)
+        #expect(state.owed == [wine])
+        #expect(state.answering(Rounds(dinner.id)).isEmpty)
+
+        // One reply for several rounds ends them all.
+        state = state.applying(state.given(dinner))
+        #expect(state.applying([.answered(Rounds(wine.id, [dinner.id]))]).owed.isEmpty)
+    }
+
+    /// Its room emptied, or left, it owes nothing.
+    @Test
+    func anEmptiedRoomLeavesNothingOwed() {
+        let state = BotState().applying([.given(said("plan dinner"))])
+        #expect(state.applying([.emptied]).owed.isEmpty)
+        #expect(state.applying([.left]).owed.isEmpty)
     }
 }

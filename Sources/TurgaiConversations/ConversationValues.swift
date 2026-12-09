@@ -535,9 +535,6 @@ public struct ConversationState: Hashable, Codable, Sendable {
     public internal(set) var title: ConversationTitle?
     /// Its bots' replies none of those following it has taken yet.
     public internal(set) var pendingReplies: [BotReply] = []
-    /// What was said to its bots and has no answer yet, in the order it was said: told again to a
-    /// bot that joins it, as one that started over does.
-    public internal(set) var unanswered: [UnansweredRound] = []
     public internal(set) var history: [ConversationHistoryEntry] = []
     /// Why its bots' last turn ended with no reply, until one replies again.
     public internal(set) var lastFailure: ConversationFailure?
@@ -562,25 +559,18 @@ public struct ConversationState: Hashable, Codable, Sendable {
 
         case .left(let participant):
             participants.remove(participant)
-            // With no bot in it, nothing said to one is answered.
-            if bots.isEmpty { unanswered.removeAll() }
 
         case .titled(let title):
             self.title = title
 
-        case .said(let message, let round):
+        case .said(let message, _):
             appendUserMessage(message)
-            if let round, !unanswered.contains(where: { $0.id == round }) {
-                unanswered.append(UnansweredRound(id: round, opening: .said(message)))
-            }
 
-        case .answered(let request, let answer, let person, let round):
-            if !unanswered.contains(where: { $0.id == round }) {
-                unanswered.append(UnansweredRound(id: round, opening: .answered(request, answer, by: person)))
-            }
+        case .answered:
+            // Kept as what happened: its bot goes on from it, in the round it names.
+            break
 
         case .replied(let reply):
-            unanswered.removeAll { $0.id == reply.turnID || reply.also.contains($0.id) }
             if !pendingReplies.contains(where: { $0.turnID == reply.turnID }) { pendingReplies.append(reply) }
             lastFailure = nil
             appendHistory(
@@ -589,7 +579,6 @@ public struct ConversationState: Hashable, Codable, Sendable {
                     author: .bot(reply.bot), at: reply.at))
 
         case .unanswered(let failed):
-            unanswered.removeAll { $0.id == failed.turnID || failed.also.contains($0.id) }
             lastFailure = failed.failure
             appendHistory(
                 ConversationHistoryEntry(
@@ -606,14 +595,12 @@ public struct ConversationState: Hashable, Codable, Sendable {
                     at: post.at))
 
         case .reset:
-            unanswered.removeAll()
             pendingReplies.removeAll(keepingCapacity: true)
             history.removeAll(keepingCapacity: true)
             lastFailure = nil
 
         case .deleted:
             life = .deleted
-            unanswered.removeAll()
             pendingReplies.removeAll(keepingCapacity: true)
 
         case .noted(let message):
@@ -683,12 +670,11 @@ public struct ConversationState: Hashable, Codable, Sendable {
     }
 
     /// The round `answer`, an admin's to `request`, opens for its bots, under the request's own id:
-    /// none when it has opened already, or it has no bot to go on from it.
+    /// none when it has no bot to go on from it, or the round has its reply already.
     public func answering(_ request: AccessRequest, _ answer: AccessAnswer, by person: Person) -> [ConversationEvent] {
         let round = RoundID(rawValue: request.id.rawValue)
         let key = round.rawValue.uuidString
-        guard !bots.isEmpty, !unanswered.contains(where: { $0.id == round }),
-            !history.contains(where: { $0.id == "reply:\(key)" || $0.id == "failure:\(key)" })
+        guard !bots.isEmpty, !history.contains(where: { $0.id == "reply:\(key)" || $0.id == "failure:\(key)" })
         else { return [] }
         return [.answered(request, answer, by: person, answeredIn: round)]
     }
@@ -906,35 +892,18 @@ extension ConversationState {
 }
 
 /// A reply one of its bots said in a conversation, in a turn of its own.
-/// A round of a conversation its bots haven't answered yet: its id, and what opened it.
-public struct UnansweredRound: Hashable, Codable, Sendable {
-    /// What opens a round: something one of its people said to its bots; or an admin's answer to
-    /// what a bot asked its space in an earlier round, which the bot goes on from.
-    public enum Opening: Hashable, Codable, Sendable {
-        case said(InboundMessage)
-        case answered(AccessRequest, AccessAnswer, by: Person)
-    }
-
-    public let id: RoundID
-    public let opening: Opening
-}
-
 public struct BotReply: Hashable, Codable, Sendable {
-    /// The round it's kept under: the first it answers.
     public let turnID: RoundID
     public let bot: BotID
     public let reply: ConversationReply
     /// When it was said.
     public let at: Date
-    /// The other rounds it answers too: what was said while the bot was answering the first.
-    public let also: [RoundID]
 
-    public init(turnID: RoundID, bot: BotID, reply: ConversationReply, at: Date, also: [RoundID] = []) {
+    public init(turnID: RoundID, bot: BotID, reply: ConversationReply, at: Date) {
         self.turnID = turnID
         self.bot = bot
         self.reply = reply
         self.at = at
-        self.also = also
     }
 
     public var text: String { reply.text }
@@ -942,21 +911,17 @@ public struct BotReply: Hashable, Codable, Sendable {
 
 /// One of a conversation's bots' turns that ended with no reply, and why.
 public struct BotFailure: Hashable, Codable, Sendable {
-    /// The round it's kept under: the first that ended with no reply.
     public let turnID: RoundID
     public let bot: BotID
     public let failure: ConversationFailure
     /// When it ended.
     public let at: Date
-    /// The other rounds that ended with it.
-    public let also: [RoundID]
 
-    public init(turnID: RoundID, bot: BotID, failure: ConversationFailure, at: Date, also: [RoundID] = []) {
+    public init(turnID: RoundID, bot: BotID, failure: ConversationFailure, at: Date) {
         self.turnID = turnID
         self.bot = bot
         self.failure = failure
         self.at = at
-        self.also = also
     }
 }
 

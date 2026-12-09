@@ -2,7 +2,6 @@ import Hail
 import Testing
 
 @testable import TurgaiBots
-@testable import TurgaiConversations
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials

@@ -1,10 +1,9 @@
 import AsyncAlgorithms
-import TurgaiConversations
 
 /// The terminal outcome of one scoped operation.
 enum ScopeOutcome<Result: Sendable>: Sendable {
     case completed(Result)
-    case failed(ConversationFailure)
+    case failed(Failure.Reason)
     case cancelled
 }
 
@@ -46,11 +45,8 @@ protocol ScopeLifecycle: Sendable {
 /// the terminal outcome.
 func withScope<L: ScopeLifecycle>(
     _ scope: L,
-    mapError: @escaping @Sendable (any Error) -> ConversationFailure = { _ in
-        ConversationFailure(
-            kind: .unknown,
-            message: "The operation could not be completed."
-        )
+    mapError: @escaping @Sendable (any Error) -> Failure.Reason = { _ in
+        .unknown("The operation could not be completed.")
     }
 ) async throws -> L.Result {
     await scope.start()
@@ -88,7 +84,7 @@ func withScope<L: ScopeLifecycle>(
     } catch is CancellationError {
         await scope.finish(.cancelled)
         throw CancellationError()
-    } catch let failure as ConversationFailure {
+    } catch let failure as Failure.Reason {
         await scope.finish(.failed(failure))
         throw failure
     } catch {

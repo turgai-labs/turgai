@@ -1,21 +1,16 @@
 import Foundation
 import Hail
 import TurgaiCalls
-import TurgaiConversations
 
 @testable import TurgaiBots
 
-/// The people the tests are about, each as a conversation knows them.
-extension Person {
-    static let ann = Person("telegram-1", isGuest: false)
-    static let bob = Person("telegram-2", isGuest: false)
-    static let cat = Person("telegram-6", isGuest: false)
-
-    /// A guest, whom no one signed in as.
-    static func guest() -> Person { Person("guest-\(UUID().uuidString)", isGuest: true) }
+/// Whom the tests' rounds are answered for, each as calls know them.
+extension Party {
+    static let ann = Party.person(UserAddress("telegram-1"))
+    static let bob = Party.person(UserAddress("telegram-2"))
 }
 
-/// A bot, as a conversation knows it: the role its agents have, one of its own.
+/// A bot, by the role its agents have: one of its own.
 extension Role {
     static func bot() -> Role { Role(UUID().uuidString.filter { $0 != "-" }) }
 }

@@ -2,7 +2,7 @@ import AnyLanguageModel
 import DistributedCluster
 import Hail
 import TurgaiCalls
-import TurgaiConversations
+import TurgaiEssentials
 import VirtualActors
 
 #if canImport(FoundationEssentials)
@@ -29,30 +29,6 @@ public struct AgentReply: Codable, Sendable {
 
 extension AgentReply.PartiallyGenerated: Codable {}
 
-public struct HailResponse: Hashable, Sendable {
-    public let reply: ConversationReply
-    /// The agent's turn that made it.
-    public let agentTurn: AgentTurnID
-
-    public var content: String {
-        reply.text
-    }
-
-    /// The agent's reply, from its turn `agentTurn`, which says something: an empty one is an error.
-    public init(_ reply: AgentReply, of agentTurn: AgentTurnID) throws(HailAdapterError) {
-        guard let reply = ConversationReply(reply.text) else {
-            throw .emptyResponse
-        }
-        self.reply = reply
-        self.agentTurn = agentTurn
-    }
-
-    public init(reply: ConversationReply, agentTurn: AgentTurnID) {
-        self.reply = reply
-        self.agentTurn = agentTurn
-    }
-}
-
 extension AgentTurnID {
     /// The agent's turn `turn`, as Turgai keeps it.
     public init(_ turn: Hail.TurnID) {
@@ -66,9 +42,10 @@ extension AgentTurnID {
 struct HailConversationInput: ConvertibleToGeneratedContent, Codable, Sendable {
     let content: String
 
-    init(message: InboundMessage) {
+    init(message: Round.Message) {
+        let text = message.text.trimmed()
         let attachmentLines = message.attachments.map { attachment in
-            var details = "- kind: \(attachment.kind.rawValue)\n  attachment_id: \(attachment.id.rawValue)"
+            var details = "- kind: \(attachment.kind.rawValue)\n  attachment_id: \(attachment.id)"
             if let filename = attachment.filename {
                 details += "\n  filename: \(filename)"
             }
@@ -78,16 +55,13 @@ struct HailConversationInput: ConvertibleToGeneratedContent, Codable, Sendable {
             return details
         }
 
-        switch (attachmentLines.isEmpty, message.text.isEmpty) {
+        switch (attachmentLines.isEmpty, text.isEmpty) {
         case (true, _):
-            self.content = message.text
+            self.content = text
         case (false, true):
             self.content = "Attachments:\n" + attachmentLines.joined(separator: "\n")
         case (false, false):
-            self.content =
-                message.text
-                + "\n\nAttachments:\n"
-                + attachmentLines.joined(separator: "\n")
+            self.content = text + "\n\nAttachments:\n" + attachmentLines.joined(separator: "\n")
         }
     }
 
