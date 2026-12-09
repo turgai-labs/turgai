@@ -259,7 +259,8 @@ public struct MessageContext: Codable, Equatable, Sendable {
         public static let spoken = Fact(
             kind: .call,
             description: "Spoken in a voice call, and your reply is read aloud:"
-                + " answer in short plain sentences, with no formatting, lists or links.")
+                + " answer simply and naturally, the way you'd say it in conversation,"
+                + " in short plain sentences, with no formatting, lists or links.")
     }
 
     public var facts: [Fact]
