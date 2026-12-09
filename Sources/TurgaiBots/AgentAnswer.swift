@@ -11,6 +11,15 @@ import VirtualActors
     import Foundation
 #endif
 
+/// One of the agent's turns, by the id its own history keeps it under.
+public struct AgentTurnID: Hashable, Codable, Sendable {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+}
+
 /// What a conversation's agent replies with.
 @Generable
 public struct AgentReply: Codable, Sendable {
@@ -153,7 +162,8 @@ public enum HailRunMapper {
             ] + (try needed(by: result))
         // A reply set aside for more that was said needs nothing told: the next reply so far takes
         // its place.
-        case .received, .modelOutputGenerated, .modelOutputDiscarded, .responseRecorded:
+        // What it was given, its reply and that it's idle again, its bot reads as they are.
+        case .received, .modelOutputGenerated, .modelOutputDiscarded, .responseRecorded, .idle:
             []
         }
     }
@@ -161,31 +171,4 @@ public enum HailRunMapper {
 
 public enum HailAdapterError: Error, Hashable, Sendable {
     case emptyResponse
-}
-
-extension Agent {
-    /// Its answer to `request`: what it does meanwhile reaches `events`, as it does it.
-    public nonisolated func answer(
-        _ request: ConversationTurnRequest, events: @escaping @Sendable (HailModelEvent) async -> Void
-    ) async throws -> HailResponse {
-        // Attachments stay ids, got when the model asks for one. What the agent does comes back
-        // through the turn's own call, the reply so far among it.
-        let stream = streamResponse(
-            to: HailConversationInput(message: request.message), generating: AgentReply.self)
-        for try await update in stream {
-            do {
-                for event in try HailRunMapper.map(update) { await events(event) }
-            } catch {
-                // The turn goes on; what it needed can't be asked for.
-                actorSystem.log.error("A turn's refused request couldn't be read", metadata: ["error": "\(error)"])
-            }
-        }
-        let response: Agent.Response<AgentReply>
-        do {
-            response = try await stream.collect()
-        } catch AgentRuntimeError.modelMisbehavior {
-            throw HailAdapterError.emptyResponse
-        }
-        return try HailResponse(response.content, of: AgentTurnID(response.turn))
-    }
 }

@@ -6,26 +6,21 @@ import TurgaiConversations
 /// What an agent did in a conversation's turns, as its history has them: every turn, a compaction
 /// or not, under the conversation's own ids.
 public enum ConversationTurns {
-    /// The turns `history` tells that `links` names, each as the conversation's turn it was. One
-    /// with no link, as a rerun after a restart leaves, wasn't one of the conversation's turns.
-    public static func turns(
-        from history: AgentHistory, links: [AgentTurnID: AnswerID]
-    ) -> [ConversationRound] {
-        let closed = history.closed.compactMap { turn in
-            links[AgentTurnID(turn.id)].map { id in
-                ConversationRound(
-                    id: RoundID(id), message: text(turn.input.content), startedAt: turn.input.at, steps: turn.steps.map(step),
-                    outcome: outcome(turn.outcome))
-            }
+    /// The rounds `history` tells: each of the agent's turns that a round opened, under the round's
+    /// id, as the agent was given it. A turn no round opened wasn't one of the conversation's, and
+    /// of a round answered again, as after a restart, the last answer is the one it has.
+    public static func turns(from history: AgentHistory) -> [ConversationRound] {
+        var rounds: [RoundID: ConversationRound] = [:]
+        var order: [RoundID] = []
+        func keep(_ id: Hail.TurnID, _ input: AgentHistory.Input, _ steps: [AgentHistory.Step], _ outcome: ConversationRound.Outcome) {
+            guard let round = input.id.flatMap(RoundID.init) else { return }
+            if rounds[round] == nil { order.append(round) }
+            rounds[round] = ConversationRound(
+                id: round, message: text(input.content), startedAt: input.at, steps: steps.map(step), outcome: outcome)
         }
-        let open = history.open.flatMap { turn in
-            links[AgentTurnID(turn.id)].map { id in
-                ConversationRound(
-                    id: RoundID(id), message: text(turn.input.content), startedAt: turn.input.at, steps: turn.steps.map(step),
-                    outcome: .running)
-            }
-        }
-        return closed + (open.map { [$0] } ?? [])
+        for turn in history.closed { keep(turn.id, turn.input, turn.steps, outcome(turn.outcome)) }
+        if let turn = history.open { keep(turn.id, turn.input, turn.steps, .running) }
+        return order.compactMap { rounds[$0] }
     }
 
     private static func step(_ step: AgentHistory.Step) -> ReplyStep {

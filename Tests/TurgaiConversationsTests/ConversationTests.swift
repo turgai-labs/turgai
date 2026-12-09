@@ -70,6 +70,9 @@ struct ConversationTests {
                 == [UnansweredRound(id: first, opening: .said(dinner)), UnansweredRound(id: second, opening: .said(wine))])
 
         let reply = BotReply(turnID: first, bot: bot, reply: ConversationReply("pasta")!, at: Date(timeIntervalSince1970: 2))
+        // One reply answers all it names: what was said while the bot answered joins its answer.
+        let both = BotReply(turnID: first, bot: bot, reply: reply.reply, at: reply.at, also: [second])
+        #expect(record.applying(record.replying(both)).unanswered.isEmpty)
         for event in record.replying(reply) { record.apply(event) }
         #expect(record.unanswered.map(\.id) == [second])
         // The same reply again changes nothing.

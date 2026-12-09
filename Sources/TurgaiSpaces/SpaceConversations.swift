@@ -217,11 +217,9 @@ extension Space {
         guard let answering = try await conversation.answeringBot(),
             let bot = try made().bots[inConversations: answering]
         else { return [] }
-        let links = try await self.bot(bot.id, in: id).turns().links
         let agent = try await ConversationBot.agent(
             of: Role(bot.id.role), in: id, of: try made().id.address, on: actorSystem)
-        return ConversationTurns.turns(from: try await agent.history(), links: links)
-            .sorted { $0.startedAt < $1.startedAt }
+        return ConversationTurns.turns(from: try await agent.history()).sorted { $0.startedAt < $1.startedAt }
     }
 
     /// The bot that answers in its conversation `id`, as it has it now: none until it has started,
