@@ -1,4 +1,5 @@
 import Testing
+import TurgaiCalls
 
 @testable import TurgaiConversations
 
@@ -64,7 +65,9 @@ struct ConversationTests {
         let dinner = say("plan dinner", in: first)
         let wine = say("and wine", in: second)
         _ = say("thanks, Bob", in: nil)
-        #expect(record.unanswered == [UnansweredRound(id: first, message: dinner), UnansweredRound(id: second, message: wine)])
+        #expect(
+            record.unanswered
+                == [UnansweredRound(id: first, opening: .said(dinner)), UnansweredRound(id: second, opening: .said(wine))])
 
         let reply = BotReply(turnID: first, bot: bot, reply: ConversationReply("pasta")!, at: Date(timeIntervalSince1970: 2))
         for event in record.replying(reply) { record.apply(event) }
@@ -84,6 +87,34 @@ struct ConversationTests {
         _ = say("dessert, then", in: RoundID())
         record.apply(.left(.bot(bot)))
         #expect(record.unanswered.isEmpty)
+    }
+
+    /// An admin's answer to what its bot asked its space opens a round of its own, under the
+    /// request's id, kept as it was answered until the bot replies: once, however often it's told.
+    /// With no bot in it, none opens.
+    @Test
+    func anAdminsAnswerOpensARoundForItsBot() throws {
+        var record = ConversationState(conversationID: conversationID)
+        let bot = BotID.bot()
+        let request = AccessRequest(
+            id: AccessRequestID(UUID()),
+            request: .http(method: "GET", url: "https://example.com/forecast", body: Data()),
+            by: .person(UserAddress(Person.ann.id)), place: nil, standing: .waiting)
+        #expect(record.answering(request, .once, by: .bob).isEmpty)
+
+        for event in try record.starting(with: bot, by: .ann) { record.apply(event) }
+        let round = RoundID(rawValue: request.id.rawValue)
+        let opened = record.answering(request, .once, by: .bob)
+        #expect(opened == [.answered(request, .once, by: .bob, answeredIn: round)])
+        for event in opened { record.apply(event) }
+        #expect(record.unanswered == [UnansweredRound(id: round, opening: .answered(request, .once, by: .bob))])
+        #expect(record.answering(request, .once, by: .bob).isEmpty)
+
+        let reply = BotReply(turnID: round, bot: bot, reply: ConversationReply("Sunny")!, at: Date(timeIntervalSince1970: 2))
+        for event in record.replying(reply) { record.apply(event) }
+        #expect(record.unanswered.isEmpty)
+        // Answered already: told of the answer again, it opens nothing.
+        #expect(record.answering(request, .once, by: .bob).isEmpty)
     }
 
     /// What's said is kept with who said it: the person who wrote it, and the bot that replied.

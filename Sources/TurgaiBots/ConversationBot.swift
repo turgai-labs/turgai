@@ -315,8 +315,10 @@ extension ConversationBot: ConversationParticipant {
             try await dispatch(.reset)
         case .stopped:
             try await dispatch(.stop)
-        case .answered(_, let request, let answer, _):
-            try await dispatch(.answered(request, answer, turnID: AnswerID(), at: Date()))
+        case .answered(_, let request, let answer, _, let round):
+            // It goes on in the round its conversation opened for the answer.
+            guard let round else { break }
+            try await dispatch(.answered(request, answer, turnID: AnswerID(round), at: Date()))
         case .left(_, .bot(bot)), .deleted:
             try await dispatch(.reset)
             return .unfollowed

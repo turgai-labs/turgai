@@ -33,7 +33,7 @@ public enum ConversationChange: Hashable, Codable, Sendable {
             case .deleted: changes.append((.deleted, people))
             case .titled: retitled = true
             case .said, .replied, .posted: said = true
-            case .started, .joined(.bot), .left(.bot), .unanswered, .replyDelivered, .reset, .noted, .unnoted,
+            case .started, .joined(.bot), .left(.bot), .answered, .unanswered, .replyDelivered, .reset, .noted, .unnoted,
                 .followed, .unfollowed:
                 break
             }
@@ -257,10 +257,16 @@ public distributed actor Conversation {
         tellFollowers(.asked(conversationID: conversationID, request))
     }
 
-    /// The answer to `answered`, one of its space's requests, as its space counted it: those
-    /// following it are told, so each stops asking, and the bot whose turn waited for it goes on.
-    public distributed func answered(_ answered: AccessRequest, _ answer: AccessAnswer, by person: Person) {
-        tellFollowers(.answered(conversationID: conversationID, answered, answer, by: person))
+    /// The answer to `answered`, one of its space's requests, as its space counted it: it opens a
+    /// round for its bot, which goes on from it, kept until the bot answers; and those following it
+    /// are told, so each stops asking.
+    public distributed func answered(_ answered: AccessRequest, _ answer: AccessAnswer, by person: Person) async throws {
+        let round = try await changing { state -> ([ConversationEvent], RoundID?) in
+            let events = state.answering(answered, answer, by: person)
+            if case .answered(_, _, _, let round)? = events.first { return (events, round) }
+            return (events, nil)
+        }
+        tellFollowers(.answered(conversationID: conversationID, answered, answer, by: person, answeredIn: round))
     }
 
     /// `following`, from `follower`, as swift-chat's room receives its participant's: it follows it
@@ -300,7 +306,13 @@ public distributed actor Conversation {
             guard case .bot(let bot) = try await participant.participant, state.bots.contains(bot) else { return }
             let address = conversationID.address(in: home)
             for round in state.unanswered {
-                _ = try await participant.told(.said(round.message, answeredIn: round.id), in: address)
+                let opened: OutboundEvent =
+                    switch round.opening {
+                    case .said(let message): .said(message, answeredIn: round.id)
+                    case .answered(let request, let answer, let person):
+                        .answered(conversationID: conversationID, request, answer, by: person, answeredIn: round.id)
+                    }
+                _ = try await participant.told(opened, in: address)
             }
         case .disconnect:
             try await receive(Following.disconnect, from: participant)

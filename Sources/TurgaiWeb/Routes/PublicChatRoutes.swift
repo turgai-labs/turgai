@@ -2617,7 +2617,7 @@ private actor HTMLChatSocketWriter {
             return ChatLiveFragment.cleared()
         case .asked(_, let request):
             return ChatLiveFragment.accessRequested(.init(request))
-        case .answered(_, let request, let answer, _):
+        case .answered(_, let request, let answer, _, _):
             return ChatLiveFragment.accessAnswered(request.id.rawValue, answer: answer.public)
         case .noted, .unnoted, .stopped, .left, .deleted:
             return nil
