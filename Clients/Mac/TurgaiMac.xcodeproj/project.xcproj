@@ -77,6 +77,8 @@
         "GENERATE_INFOPLIST_FILE": "YES",
         "INFOPLIST_KEY_LSUIElement": "YES",
         "INFOPLIST_KEY_NSHumanReadableCopyright": "",
+        "INFOPLIST_KEY_NSMicrophoneUsageDescription": "Turgai listens while you talk with a bot. What you say is turned into text on this device.",
+        "INFOPLIST_KEY_NSSpeechRecognitionUsageDescription": "Turgai turns what you say to a bot into text, on this device.",
         "LD_RUNPATH_SEARCH_PATHS": [
           "$(inherited)",
           "@executable_path/../Frameworks",

@@ -28,6 +28,25 @@ package struct ChatFeature {
         case stop
     }
 
+    /// A spoken conversation in the open one: not held, starting, held, or why it isn't.
+    package enum Call: Equatable, Sendable {
+        case off
+        /// Asking for the microphone, and getting what hears ready.
+        case starting
+        /// Held: what's being said now, so far, or nothing while no one speaks.
+        case on(hearing: String)
+        /// It couldn't be held, or ended by itself, and why.
+        case failed(String)
+
+        /// Whether one is held, or being started.
+        package var isHeld: Bool {
+            switch self {
+            case .starting, .on: true
+            case .off, .failed: false
+            }
+        }
+    }
+
     /// What the bot is doing in the current turn.
     package struct Turn: Equatable, Sendable {
         package var phase: ConversationPhase?
@@ -95,6 +114,8 @@ package struct ChatFeature {
         package var open: OpenConversation?
         /// What the agent did for one of its replies, shown beside it: none while none is.
         @Presents package var turnDetails: TurnDetails.State?
+        /// The spoken conversation in it, while one is held.
+        package var call = Call.off
         /// What's typed to say in it.
         package var draft = ""
         /// Whether the message field has the keyboard: it does as a conversation is brought up, ready
@@ -262,10 +283,15 @@ package struct ChatFeature {
             }
         }
 
-        /// Something's typed, there's a connection to send it on, and a conversation that's open.
-        package var canSend: Bool {
+        /// There's a connection to say something on, and a conversation that's open.
+        package var canSay: Bool {
             guard case .connected = connection, open?.history.loaded != nil else { return false }
-            return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return true
+        }
+
+        /// Something's typed, and it can be said.
+        package var canSend: Bool {
+            canSay && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
 
         /// The suggestion Return or Tab picks: the one marked, while it's still suggested, or else
@@ -331,6 +357,12 @@ package struct ChatFeature {
         case received(LiveEvent)
         case closed(why: String)
         case sendFailed(SendMessageRequest)
+        /// The call started: it hears.
+        case callStarted
+        /// Something happened in the call.
+        case callEvent(CallEvent)
+        /// The call is over: by itself, with why, when it failed.
+        case callEnded(why: String?)
         /// Stopping wasn't done, and why.
         case stopFailed(Failure)
         case view(View)
@@ -358,15 +390,21 @@ package struct ChatFeature {
             /// ↑ or ↓ while `@` suggests someone: the mark moves `step` suggestions, round the list.
             case markMoved(by: Int)
             case sendTapped
+            /// The call's button: it starts one, or ends the one held.
+            case callTapped
             /// Stop the reply being worked on; what's been said stays.
             case stopTapped
         }
     }
 
-    private enum CancelID { case socket }
+    private enum CancelID {
+        case socket
+        case call
+    }
 
     @Dependency(\.chat) package var chat
     @Dependency(\.server) package var server
+    @Dependency(\.voice) package var voice
     @Dependency(\.continuousClock) package var clock
     @Dependency(\.date.now) package var now
     @Dependency(\.uuid) package var uuid
@@ -414,6 +452,24 @@ package struct ChatFeature {
 
         case .sendTapped:
             return send(&state)
+
+        case .callTapped:
+            guard !state.call.isHeld else { return endCall(&state) }
+            guard state.canSay, let conversation = state.open?.id else { return .none }
+            state.call = .starting
+            return .run { send in
+                do {
+                    let events = try await voice.start(conversation)
+                    await send(.callStarted)
+                    for try await event in events { await send(.callEvent(event)) }
+                    await send(.callEnded(why: nil))
+                } catch is CancellationError {
+                    // Ended by whoever held it.
+                } catch {
+                    await send(.callEnded(why: String(describing: error)))
+                }
+            }
+            .cancellable(id: CancelID.call, cancelInFlight: true)
 
         case .stopTapped:
             guard state.composerButton == .stop, let id = state.open?.id, let space = state.space?.id else {
@@ -467,10 +523,12 @@ package struct ChatFeature {
             .cancellable(id: CancelID.socket, cancelInFlight: true)
 
         case .disconnect:
+            let call = endingCall(in: state)
             state = State()
             return .merge(
                 .cancel(id: CancelID.socket),
-                .run { _ in await chat.disconnect() }
+                .run { _ in await chat.disconnect() },
+                call
             )
 
         case .broughtUp:
@@ -488,10 +546,13 @@ package struct ChatFeature {
 
         case .open(let id, let space):
             guard id != state.open?.id else { return .none }
+            // A call is held in one conversation: it ends as another is opened.
+            let call = endingCall(in: state)
             state = State(
                 connection: state.connection, space: space, open: OpenConversation(id: id),
                 composerFocused: state.composerFocused)
             return .merge(
+                call,
                 .run { _ in
                     // Sent as the connection opens, while it's opening; with none yet, the connection
                     // made next shows it.
@@ -506,8 +567,9 @@ package struct ChatFeature {
             )
 
         case .close(let space):
+            let call = endingCall(in: state)
             state = State(connection: state.connection, space: space)
-            return .none
+            return call
 
         case .spaceChanged(let space):
             guard state.space?.id == space.id else { return .none }
@@ -558,6 +620,22 @@ package struct ChatFeature {
             state.open?.error = Self.notDone("It wasn't stopped", failure)
             return .none
 
+        case .callStarted:
+            if case .starting = state.call { state.call = .on(hearing: "") }
+            return .none
+
+        case .callEvent(let event):
+            guard state.call.isHeld else { return .none }
+            switch event {
+            case .hearing(let text):
+                state.call = .on(hearing: text)
+                return .none
+            }
+
+        case .callEnded(let why):
+            state.call = why.map(Call.failed) ?? .off
+            return .merge(.cancel(id: CancelID.call), .run { _ in await voice.end() })
+
         case .sendFailed(let request):
             guard state.open?.pending.contains(where: { $0.id == request.id }) == true else { return .none }
             state.open?.pending.removeAll { $0.id == request.id }
@@ -596,11 +674,29 @@ package struct ChatFeature {
         let text = state.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let to = state.to.filter { text.contains("@\($0.name)") }
             .map { ParticipantRef(kind: $0.kind, id: $0.id) }
-        // The client-generated ID lets the conversation reject a duplicated delivery.
-        let request = SendMessageRequest(id: MessageID(rawValue: uuid()), text: text, to: to)
         state.draft = ""
         state.draftSelection = nil
         state.to = []
+        return say(text, to: to, &state)
+    }
+
+    /// The call held, ended as whoever holds it asks.
+    private func endCall(_ state: inout State) -> Effect<Action> {
+        state.call = .off
+        return .merge(.cancel(id: CancelID.call), .run { _ in await voice.end() })
+    }
+
+    /// The call held in `state`, ended as its conversation is left: nothing when none is.
+    private func endingCall(in state: State) -> Effect<Action> {
+        guard state.call.isHeld else { return .none }
+        return .merge(.cancel(id: CancelID.call), .run { _ in await voice.end() })
+    }
+
+    /// `text` said in the open conversation, to `to`, while it can be said in.
+    private func say(_ text: String, to: [ParticipantRef], _ state: inout State) -> Effect<Action> {
+        guard state.canSay else { return .none }
+        // The client-generated ID lets the conversation reject a duplicated delivery.
+        let request = SendMessageRequest(id: MessageID(rawValue: uuid()), text: text, to: to)
         state.open?.error = nil
         state.open?.pending.append(request)
         return .run { send in
