@@ -8,6 +8,47 @@ import TurgaiModels
     import LocalSpeech
 #endif
 
+/// A language a call can be held in, on this device.
+package struct CallLanguage: Equatable, Hashable, Sendable, Identifiable {
+    /// Its tag, such as `ru-RU`.
+    package let id: String
+    /// What it's called, in the device's own language.
+    package let name: String
+
+    package init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
+/// Whether this device can hold a call in a language now.
+package enum LanguageReadiness: Equatable, Sendable {
+    case ready
+    /// What hears it has to be downloaded first.
+    case needsDownload
+    case downloading
+    /// This device can't hear it.
+    case unsupported
+}
+
+/// How a call is held: what speaking over the bot does, and the language it's held in.
+package struct CallSettings: Equatable, Sendable {
+    package var speakingOver: SpeakingOver
+    /// The language's tag: none for the device's own.
+    package var language: String?
+
+    package init(speakingOver: SpeakingOver = .interrupts, language: String? = nil) {
+        self.speakingOver = speakingOver
+        self.language = language
+    }
+}
+
+extension SharedKey where Self == AppStorageKey<String?> {
+    /// The main language they talk with bots in, on this device: its tag, or none for the device's
+    /// own. It's this device's, since what hears a language is downloaded to each.
+    package static var mainLanguage: Self { .appStorage("mainLanguage") }
+}
+
 /// What a call does with something the person said, whole: says it to the bot now, or holds it until
 /// the bot has answered and been heard out. It decides; the call does it.
 struct SpokenTurns: Equatable, Sendable {
@@ -73,10 +114,16 @@ package enum CallEvent: Equatable, Sendable {
 /// call itself.
 @DependencyClient
 package struct Voice: Sendable {
-    /// Starts a call in `conversation`, which the app's connection has open, in which speaking over
-    /// the bot does what `speakingOver` says: what to show of it, until it's ended or it fails.
+    /// The languages a call can be held in on this device, by name.
+    package var languages: @Sendable () async -> [CallLanguage] = { [] }
+    /// Whether a call can be held in `language` now: none is the device's own.
+    package var readiness: @Sendable (_ language: String?) async -> LanguageReadiness = { _ in .unsupported }
+    /// Downloads what hearing `language` needs, onto this device.
+    package var download: @Sendable (_ language: String?) async throws -> Void
+    /// Starts a call in `conversation`, which the app's connection has open, held as `settings`
+    /// say: what to show of it, until it's ended or it fails.
     package var start:
-        @Sendable (_ conversation: ConversationID, _ speakingOver: SpeakingOver) async throws
+        @Sendable (_ conversation: ConversationID, _ settings: CallSettings) async throws
             -> AsyncThrowingStream<CallEvent, any Error>
     /// Ends the call: nothing more is heard or spoken.
     package var end: @Sendable () async -> Void
@@ -87,7 +134,9 @@ extension Voice: DependencyKey {
         #if canImport(AVFAudio)
             return .onDevice()
         #else
-            return Voice(start: { _, _ in throw NoVoice() }, end: {})
+            return Voice(
+                languages: { [] }, readiness: { _ in .unsupported }, download: { _ in throw NoVoice() },
+                start: { _, _ in throw NoVoice() }, end: {})
         #endif
     }()
 }
@@ -131,25 +180,51 @@ struct ReplyPieces: Equatable, Sendable {
     private let log = Logger(subsystem: "Turgai", category: "voice")
 
     extension Voice {
-        /// A call held on the device: Apple's recognizer hears, in the device's language, and
-        /// Apple's voice speaks, so nothing leaves it as audio. What's heard is said in the
-        /// conversation over the app's connection, as if typed, and the reply that comes back over
-        /// it is spoken as it's written.
-        package static func onDevice(locale: Locale = .current) -> Voice {
-            let call = DeviceCall(locale: locale)
+        /// A call held on the device: Apple's recognizer hears, in the language asked for or the
+        /// device's own, and Apple's voice speaks, so nothing leaves it as audio. What's heard is
+        /// said in the conversation over the app's connection, as if typed, and the reply that
+        /// comes back over it is spoken as it's written.
+        package static func onDevice() -> Voice {
+            let call = DeviceCall()
             return Voice(
-                start: { conversation, speakingOver in
+                languages: {
+                    guard case .listed(let languages) = await SystemSpeechTranscriptionModel().languages() else {
+                        return []
+                    }
+                    return languages.map { language in
+                        CallLanguage(
+                            id: language.tag,
+                            name: Locale.current.localizedString(forIdentifier: language.tag) ?? language.tag)
+                    }
+                    .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+                },
+                readiness: { language in
+                    switch await SystemSpeechTranscriptionModel(locale: locale(of: language)).availability() {
+                    case .ready: .ready
+                    case .preparing: .downloading
+                    case .missingAssets, .notPrepared: .needsDownload
+                    case .unsupportedLanguage, .unsupportedDevice: .unsupported
+                    }
+                },
+                download: { language in
+                    try await SystemSpeechTranscriptionModel(locale: locale(of: language)).prepare()
+                },
+                start: { conversation, settings in
                     @Dependency(\.chat) var chat
-                    return try await call.start(in: conversation, over: chat, speakingOver: speakingOver)
+                    return try await call.start(in: conversation, over: chat, as: settings)
                 },
                 end: { await call.end() })
+        }
+
+        /// The locale a call in `language` is heard in: the device's own for none.
+        fileprivate static func locale(of language: String?) -> Locale {
+            language.map(Locale.init(identifier:)) ?? .current
         }
     }
 
     /// A call on the device, in one conversation: what it hears it says there, and the reply it
     /// hears of there it speaks, what's new of it as it comes.
     private actor DeviceCall {
-        private let locale: Locale
         private var call: VoiceCall?
         /// Hears the conversation's replies, while the call is held.
         private var replies: Task<Void, Never>?
@@ -161,20 +236,25 @@ struct ReplyPieces: Equatable, Sendable {
         /// The app's connection, while the call is held: what's said goes out on it.
         private var chat: LiveClient?
 
-        init(locale: Locale) {
-            self.locale = locale
-        }
-
-        func start(in conversation: ConversationID, over chat: LiveClient, speakingOver: SpeakingOver) async throws
+        func start(in conversation: ConversationID, over chat: LiveClient, as settings: CallSettings) async throws
             -> AsyncThrowingStream<CallEvent, any Error>
         {
             await end()
+            // It speaks the language it hears: one whose tag doesn't read is the device's own.
+            let spoken: Language?
+            do {
+                spoken = try settings.language.map(Language.init(tag:))
+            } catch {
+                log.error("The call's language doesn't read: \(error, privacy: .public)")
+                spoken = nil
+            }
             let call = VoiceCall(
-                hearing: SystemSpeechTranscriptionModel(locale: locale), voice: SystemSpeechSynthesisModel(),
-                whenHeard: speakingOver == .interrupts ? .stopsSpeaking : .keepsSpeaking)
+                hearing: SystemSpeechTranscriptionModel(locale: Voice.locale(of: settings.language)),
+                voice: SystemSpeechSynthesisModel(), language: spoken,
+                whenHeard: settings.speakingOver == .interrupts ? .stopsSpeaking : .keepsSpeaking)
             self.call = call
             self.chat = chat
-            turns = SpokenTurns(speakingOver)
+            turns = SpokenTurns(settings.speakingOver)
             let heard = try await call.start()
             replies = Task { [weak self] in
                 for await event in await chat.events() where event.conversationID == conversation {

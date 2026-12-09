@@ -41,6 +41,12 @@ package struct ProfileView: View {
             // Talking with a bot: what speaking over it does.
             SectionTitle("Talking")
             SpeakingOverRow(speakingOver: $store.speakingOver.sending(\.view.speakingOverPicked))
+            MainLanguageRow(
+                language: $store.mainLanguage.sending(\.view.mainLanguagePicked), languages: store.languages,
+                readiness: store.languageReadiness, problem: store.languageProblem,
+                download: { send(.downloadLanguageTapped) }
+            )
+            .task { send(.talkingShown) }
             // Signing out, apart at the end.
             SectionTitle("Account")
             Inline(.items) { Button("Sign Out") { send(.signOutTapped) }.buttonStyle(.glass) }
@@ -73,6 +79,40 @@ private struct SpeakingOverRow: View {
             }
             .labelsHidden()
         }
+    }
+}
+
+/// The main language they talk with bots in, on this device, to choose, with whether the device can
+/// hear it now, and its download when it can't yet.
+private struct MainLanguageRow: View {
+    @Binding var language: String?
+    let languages: [CallLanguage]
+    let readiness: LanguageReadiness?
+    let problem: String?
+    let download: () -> Void
+
+    private var detail: String {
+        switch readiness {
+        case nil: "Kept on this device. Checking whether it can hear it…"
+        case .ready?: "Kept on this device, which can hear it."
+        case .needsDownload?: "Kept on this device, which has to download what hears it first."
+        case .downloading?: "Downloading what hears it…"
+        case .unsupported?: "This device can't hear it."
+        }
+    }
+
+    var body: some View {
+        Row("Main language", detail: detail) {
+            Picker("Main language", selection: $language) {
+                Text("This device's").tag(String?.none)
+                ForEach(languages) { language in Text(language.name).tag(String?.some(language.id)) }
+            }
+            .labelsHidden()
+        }
+        if readiness == .needsDownload {
+            Inline(.items) { Button("Download", action: download).buttonStyle(.glass) }
+        }
+        if let problem { ProblemText("It wasn't downloaded: \(problem)") }
     }
 }
 

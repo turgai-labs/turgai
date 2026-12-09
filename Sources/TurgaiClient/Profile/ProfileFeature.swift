@@ -52,6 +52,15 @@ package struct ProfileFeature {
 
         /// What speaking over a bot does: cutting in, until they choose otherwise.
         package var speakingOver: SpeakingOver { preferences.speakingOver ?? .interrupts }
+
+        /// The main language they talk with bots in, on this device: none for the device's own.
+        @Shared(.mainLanguage) package var mainLanguage
+        /// The languages this device can hold a call in, once it says.
+        package var languages: [CallLanguage] = []
+        /// Whether this device can hold a call in their main language now: none until it says.
+        package var languageReadiness: LanguageReadiness?
+        /// Why what hears their main language wasn't downloaded, when it wasn't.
+        package var languageProblem: String?
         /// Why the last change to what's remembered didn't work, when it didn't: it's as it was.
         package var problem: String?
         /// Asking whether to forget everything, while it asks.
@@ -112,6 +121,12 @@ package struct ProfileFeature {
         case forgetFailed(Failure)
         /// Turning it on or off didn't work: it's as it was.
         case rememberingFailed(MemorySummary.Remembering, Failure)
+        /// The languages this device can hold a call in.
+        case languagesListed([CallLanguage])
+        /// Whether it can hold one in their main language now.
+        case languageReadinessRead(LanguageReadiness)
+        /// What hears their main language wasn't downloaded, and why.
+        case languageDownloadFailed(String)
 
         package enum Alert: Equatable {
             case forgetConfirmed
@@ -133,6 +148,12 @@ package struct ProfileFeature {
             case rememberingToggled(Bool)
             /// What speaking over the bot does in a call, as they pick it.
             case speakingOverPicked(SpeakingOver)
+            /// How they talk with bots is shown: what this device can hear is read.
+            case talkingShown
+            /// Their main language on this device, as they pick it: none for the device's own.
+            case mainLanguagePicked(String?)
+            /// Download: what hears their main language is fetched onto this device.
+            case downloadLanguageTapped
             /// Sign Out: they ask the app to sign them out.
             case signOutTapped
         }
@@ -140,7 +161,13 @@ package struct ProfileFeature {
 
     private enum CancelID { case memory }
 
+    /// Whether this device can hold a call in `language` now, read.
+    private func readReadiness(of language: String?) -> Effect<Action> {
+        .run { send in await send(.languageReadinessRead(await voice.readiness(language))) }
+    }
+
     @Dependency(\.chat) package var chat
+    @Dependency(\.voice) package var voice
 
     package var body: some ReducerOf<Self> {
         Reduce { state, action in
@@ -212,6 +239,42 @@ package struct ProfileFeature {
 
             case .view(.speakingOverPicked(let picked)):
                 state.$preferences.withLock { $0.speakingOver = picked }
+                return .none
+
+            case .view(.talkingShown):
+                return .merge(
+                    .run { send in await send(.languagesListed(await voice.languages())) },
+                    readReadiness(of: state.mainLanguage))
+
+            case .view(.mainLanguagePicked(let picked)):
+                state.$mainLanguage.withLock { $0 = picked }
+                state.languageReadiness = nil
+                state.languageProblem = nil
+                return readReadiness(of: picked)
+
+            case .view(.downloadLanguageTapped):
+                state.languageReadiness = .downloading
+                state.languageProblem = nil
+                return .run { [language = state.mainLanguage] send in
+                    do {
+                        try await voice.download(language)
+                        await send(.languageReadinessRead(await voice.readiness(language)))
+                    } catch {
+                        await send(.languageDownloadFailed(String(describing: error)))
+                    }
+                }
+
+            case .languagesListed(let languages):
+                state.languages = languages
+                return .none
+
+            case .languageReadinessRead(let readiness):
+                state.languageReadiness = readiness
+                return .none
+
+            case .languageDownloadFailed(let why):
+                state.languageReadiness = .needsDownload
+                state.languageProblem = why
                 return .none
 
             case .view(.signOutTapped):
