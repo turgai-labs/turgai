@@ -72,6 +72,19 @@ struct ConversationTests {
         #expect(record.answering(request, .once, by: .bob).isEmpty)
     }
 
+    /// A round is made from the message that opens it: the same message always opens the same
+    /// round, and each gives the other; but a round's id is never its message's, since its reply is
+    /// known by the round's and must be told from the message.
+    @Test
+    func aRoundIsMadeFromItsMessageAndIsntItsId() {
+        let message = MessageID()
+        let round = RoundID(openedBy: message)
+        #expect(round == RoundID(openedBy: message))
+        #expect(round.rawValue != message.rawValue)
+        #expect(MessageID(opening: round) == message)
+        #expect(RoundID(openedBy: MessageID()) != round)
+    }
+
     /// What's said is kept with who said it: the person who wrote it, and the bot that replied.
     @Test
     func historyKeepsWhoSaidIt() throws {

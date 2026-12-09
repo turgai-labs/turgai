@@ -444,7 +444,7 @@ public distributed actor Conversation {
             throw ConversationActorError.emptyMessage
         }
         // A round is named after what opened it: said again, a message opens the same round.
-        let turnID = try state.answers(message) ? RoundID(rawValue: message.id.rawValue) : nil
+        let turnID = try state.answers(message) ? RoundID(openedBy: message.id) : nil
         if turnID != nil {
             // A mark a restart left is taken off with the next message to its bots.
             await unnote()

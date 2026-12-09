@@ -198,8 +198,9 @@ actor SpaceChats<Provider: IntegrationProvider> {
             try await User.identified(by: writer, on: actorSystem).send(
                 .message(
                     Said(
-                        // Named after its answer, as its platform names it: said again, it's the same.
-                        id: MessageID(rawValue: message.answer.rawValue),
+                        // The message whose round is its answer, as its platform names that: said
+                        // again, it's the same, and what's shown of the answer finds it.
+                        id: MessageID(opening: RoundID(rawValue: message.answer.rawValue)),
                         channelMessageID: ChannelMessageID(rawValue: message.id.rawValue),
                         author: MessageAuthor(displayName: message.by.displayName, handle: message.by.handle),
                         text: message.text,
