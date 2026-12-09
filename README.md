@@ -29,7 +29,7 @@ Small bird, big possibilities.
 
 ### Spaces
 
-A space is a world of its own inside Turgai: its own objects, agents, connections and rules,
+A space is a world of its own inside Turgai: its own objects, agents, integrations and rules,
 running beside other spaces on the same server, with nothing reaching from one into another. It's
 what you extend, and extending by asking is only safe with permissions, so a space decides what
 happens in it. Each space has:
@@ -39,7 +39,7 @@ happens in it. Each space has:
   allow the group something. People join by invites;
 - **bots**, one of them the main, each with its own instructions and model;
 - **conversations** between its people and its bots, each as private as the people in it;
-- **connections**, ways in from elsewhere. A Telegram bot is one: its chats become conversations
+- **integrations**, ways in from elsewhere. A Telegram bot is one: its chats become conversations
   in the space;
 - **objects** and **websites** its bots make.
 
@@ -68,10 +68,10 @@ twice.
 
 ## Ways in
 
-- **Web.** `http://<server>:3333`: your spaces, each with its bots, connections and chat.
+- **Web.** `http://<server>:3333`: your spaces, each with its bots, integrations and chat.
 - **Mac.** `Clients/Mac` runs all of Turgai inside the app, with a window for conversations and
   the objects beside them.
-- **Telegram.** Add a Telegram bot as one of a space's connections.
+- **Telegram.** Add a Telegram bot as one of a space's integrations.
 - **API.** HTTP routes under `/api/v1`, and one WebSocket per app for what changes live. See the
   [documentation](https://turgai-labs.github.io/turgai/documentation/turgaimodels/).
 
@@ -86,7 +86,7 @@ TURGAI_SECRET_KEY=$(openssl rand -base64 32) swift run Turgai serve
 Then open <http://127.0.0.1:3333> to set it up: your account, where memory is kept, and your first
 space with its first bot.
 
-- **The key.** Every secret Turgai keeps (API keys, connection tokens, sessions) is sealed with
+- **The key.** Every secret Turgai keeps (API keys, integration tokens, sessions) is sealed with
   it. Keep it: another key doesn't open them. `turgai forget-secrets` clears them all, to start
   over with a new key.
 - **Data.** In `~/.turgai`, or `--directory`. Memory can be kept there, in SQLite, or in
@@ -109,7 +109,7 @@ Turgai is a set of Swift modules, with dependencies one way, from the domain up 
 | `TurgaiPeople` | People, linking the ways in that are one human, and what's told when their memory changes |
 | `TurgaiConversations` | Conversations, their people, and their bots' Hail agents |
 | `TurgaiAgents` | Bots, where their models run, and their keys |
-| `TurgaiSpaces` | Spaces: their people, groups, bots and the tools they offer them, requests, and connections, Telegram's among them |
+| `TurgaiSpaces` | Spaces: their people, groups, bots and the tools they offer them, requests, and integrations, Telegram's among them |
 | `TurgaiMemory` | What's remembered about each person |
 | `TurgaiObjects` | Objects: checking their code, and running it as live actors |
 | `TurgaiTelegram` | Telegram's API, knowing nothing of Turgai |

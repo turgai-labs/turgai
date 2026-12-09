@@ -225,7 +225,7 @@ struct LiveTests {
         let family = SpaceSummary(
             id: SpaceID(rawValue: "family"), name: "Family",
             permissions: SpacePermissions(
-                people: .see, bots: .use, requests: nil, tasks: nil, connections: false, deleteConversations: false,
+                people: .see, bots: .use, requests: nil, tasks: nil, integrations: false, deleteConversations: false,
                 configureSpace: false),
             status: .active)
         let dinner = Conversation(

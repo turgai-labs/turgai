@@ -467,7 +467,7 @@ struct ChatFeatureTests {
         let family = SpaceSummary(
             id: SpaceID(rawValue: "family"), name: "Family",
             permissions: SpacePermissions(
-                people: .see, bots: .use, requests: nil, tasks: nil, connections: false, deleteConversations: false,
+                people: .see, bots: .use, requests: nil, tasks: nil, integrations: false, deleteConversations: false,
                 configureSpace: false),
             status: .active)
         let forecast = AccessRequest(
@@ -627,7 +627,7 @@ struct ShownMessageTests {
         let space = SpaceSummary(
             id: SpaceID(rawValue: "family"), name: "Family",
             permissions: SpacePermissions(
-                people: .see, bots: .use, requests: nil, tasks: nil, connections: false, deleteConversations: false,
+                people: .see, bots: .use, requests: nil, tasks: nil, integrations: false, deleteConversations: false,
                 configureSpace: false),
             status: .active)
         let conversation = ConversationID(rawValue: "dinner")
@@ -739,7 +739,7 @@ struct ShownMessageTests {
         let family = SpaceSummary(
             id: SpaceID(rawValue: "family"), name: "Family",
             permissions: SpacePermissions(
-                people: .see, bots: .use, requests: nil, tasks: nil, connections: false,
+                people: .see, bots: .use, requests: nil, tasks: nil, integrations: false,
                 deleteConversations: false, configureSpace: false),
             status: .active)
         let mac = ObjectRow(

@@ -167,7 +167,7 @@ public distributed actor Conversation {
         try await changing { state in (try state.starting(with: bot, by: person), ()) }
     }
 
-    /// `person` in it, as someone writing in its chat is, through one of its space's connections:
+    /// `person` in it, as someone writing in its chat is, through one of its space's integrations:
     /// the first time, it starts, answered by `bot`, the space's main one. Whether it started now.
     public distributed func follow(by person: Person, startingWith bot: BotID) async throws -> Bool {
         try await changing { state in

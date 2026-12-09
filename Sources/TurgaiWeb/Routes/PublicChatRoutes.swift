@@ -512,7 +512,7 @@ extension TurgaiMainWebApp {
 
     /// The signed-in person's spaces: their list, making one, renaming it, leaving it, inviting
     /// someone, the invites that work, taking one back, and joining with one.
-    /// Everything under `/spaces`: the spaces themselves, their bots, people and connections here,
+    /// Everything under `/spaces`: the spaces themselves, their bots, people and integrations here,
     /// and their conversations, messages and objects in parts of their own.
     private func registerSpaces(
         on spaces: RouterGroup<BasicWebSocketRequestContext>, dependencies: TurgaiRouteDependencies
@@ -746,31 +746,31 @@ extension TurgaiMainWebApp {
 
         let channelSecrets = dependencies.channelSecrets
 
-        /// The connection `context` names, of the space it names, as `person`, who may configure
+        /// The integration `context` names, of the space it names, as `person`, who may configure
         /// them, sees it.
-        @Sendable func connection(in context: BasicWebSocketRequestContext, for person: TurgaiPeople.UserID)
-            async throws -> (TurgaiSpaces.SpaceID, Connection)?
+        @Sendable func integration(in context: BasicWebSocketRequestContext, for person: TurgaiPeople.UserID)
+            async throws -> (TurgaiSpaces.SpaceID, Integration)?
         {
             guard let id = spaceID(in: context),
-                let connection = context.parameters.get("connection").flatMap(ConnectionID.init)
+                let integration = context.parameters.get("integration").flatMap(IntegrationID.init)
             else { return nil }
             let space = try await Space.identified(by: id, on: system)
-            guard let found = try await space.connections(for: person).first(where: { $0.id == connection }) else {
+            guard let found = try await space.integrations(for: person).first(where: { $0.id == integration }) else {
                 return nil
             }
             return (id, found)
         }
 
-        /// `connection` with `token` typed now, checked with its platform first: `save` saves it,
+        /// `integration` with `token` typed now, checked with its platform first: `save` saves it,
         /// and when that fails, the token saved before is put back.
         @Sendable func saving(
-            _ connection: Connection, token typed: String?, _ save: () async throws -> Void
+            _ integration: Integration, token typed: String?, _ save: () async throws -> Void
         ) async throws -> Response? {
-            let id = connection.id.rawValue
+            let id = integration.id.rawValue
             let token = typed?.trimmed().isEmpty == false ? typed?.trimmed() : nil
             if let token {
                 do {
-                    switch connection.platform {
+                    switch integration.platform {
                     case .telegram: try await TelegramAPIClient.live(token: token).validateToken()
                     }
                 } catch {
@@ -785,11 +785,11 @@ extension TurgaiMainWebApp {
             } catch {
                 if token != nil {
                     if let previous {
-                        await TurgaiWebSupport.cleaningUp("a connection's token", logging: dependencies.system.log) {
+                        await TurgaiWebSupport.cleaningUp("an integration's token", logging: dependencies.system.log) {
                             try await channelSecrets.setToken(for: id, token: previous)
                         }
                     } else {
-                        await TurgaiWebSupport.cleaningUp("a connection's token", logging: dependencies.system.log) {
+                        await TurgaiWebSupport.cleaningUp("an integration's token", logging: dependencies.system.log) {
                             try await channelSecrets.remove(for: id)
                         }
                     }
@@ -800,46 +800,46 @@ extension TurgaiMainWebApp {
         }
 
         /// What `settings` set up, over `saved` when it changes one: none when its label isn't one.
-        @Sendable func connection(_ settings: ConnectionSettings, over saved: Connection?) -> Connection? {
-            guard let label = ConnectionLabel(settings.label) else { return nil }
-            let platform: TurgaiSpaces.ConnectionPlatform =
+        @Sendable func integration(_ settings: IntegrationSettings, over saved: Integration?) -> Integration? {
+            guard let label = IntegrationLabel(settings.label) else { return nil }
+            let platform: TurgaiSpaces.IntegrationPlatform =
                 switch settings.platform {
                 case .telegram(let chatIDs): .telegram(TelegramAccess(chatIDs: chatIDs))
                 }
-            return Connection(
-                id: saved?.id ?? ConnectionID(), label: label, enabled: settings.enabled, platform: platform)
+            return Integration(
+                id: saved?.id ?? IntegrationID(), label: label, enabled: settings.enabled, platform: platform)
         }
 
-        // Its connections, as the person, who may configure them, sees them.
-        spaces.get(":space/connections") { request, context in
+        // Its integrations, as the person, who may configure them, sees them.
+        spaces.get(":space/integrations") { request, context in
             try await answering(request) { person in
                 guard let id = spaceID(in: context) else { return noSuchSpace() }
-                var listed: [SpaceConnection] = []
+                var listed: [SpaceIntegration] = []
                 let space = try await Space.identified(by: id, on: system)
                 let scope = try await space.scope(of: person)
-                for connection in try await space.connections(for: person) {
+                for integration in try await space.integrations(for: person) {
                     let status = try await CallChain.$current.withValue(.start(scope, in: nil)) {
-                        try await ConnectionRun.of(connection.id, in: id, on: system).status
+                        try await IntegrationRun.of(integration.id, in: id, on: system).status
                     }
                     listed.append(
-                        SpaceConnection(
-                            connection, status: status,
-                            hasToken: try await channelSecrets.hasToken(for: connection.id.rawValue)))
+                        SpaceIntegration(
+                            integration, status: status,
+                            hasToken: try await channelSecrets.hasToken(for: integration.id.rawValue)))
                 }
                 return try publicAPIResponse(listed)
             }
         }
 
-        // A connection added: it runs once it's enabled, with its token.
-        spaces.post(":space/connections") { request, context in
+        // An integration added: it runs once it's enabled, with its token.
+        spaces.post(":space/integrations") { request, context in
             try await answering(request) { person in
                 guard let id = spaceID(in: context) else { return noSuchSpace() }
-                let input = try await body(ConnectionSettings.self, of: request, context: context)
-                guard let added = connection(input, over: nil) else { return invalidLabel() }
+                let input = try await body(IntegrationSettings.self, of: request, context: context)
+                guard let added = integration(input, over: nil) else { return invalidLabel() }
                 if let refused = try await saving(
                     added, token: input.token,
                     {
-                        try await Space.identified(by: id, on: system).addConnection(added, by: person)
+                        try await Space.identified(by: id, on: system).addIntegration(added, by: person)
                     })
                 {
                     return refused
@@ -848,19 +848,19 @@ extension TurgaiMainWebApp {
             }
         }
 
-        // A connection as the settings say from now on, its saved token kept when none is typed: it
+        // An integration as the settings say from now on, its saved token kept when none is typed: it
         // runs again as it is now.
-        spaces.patch(":space/connections/:connection") { request, context in
+        spaces.patch(":space/integrations/:integration") { request, context in
             try await answering(request) { person in
-                guard let (space, saved) = try await connection(in: context, for: person) else {
-                    return noSuchConnection()
+                guard let (space, saved) = try await integration(in: context, for: person) else {
+                    return noSuchIntegration()
                 }
-                let input = try await body(ConnectionSettings.self, of: request, context: context)
-                guard let changed = connection(input, over: saved) else { return invalidLabel() }
+                let input = try await body(IntegrationSettings.self, of: request, context: context)
+                guard let changed = integration(input, over: saved) else { return invalidLabel() }
                 if let refused = try await saving(
                     changed, token: input.token,
                     {
-                        try await Space.identified(by: space, on: system).changeConnection(changed, by: person)
+                        try await Space.identified(by: space, on: system).changeIntegration(changed, by: person)
                     })
                 {
                     return refused
@@ -869,14 +869,14 @@ extension TurgaiMainWebApp {
             }
         }
 
-        // A connection removed: it stops, and its token is let go.
-        spaces.delete(":space/connections/:connection") { request, context in
+        // An integration removed: it stops, and its token is let go.
+        spaces.delete(":space/integrations/:integration") { request, context in
             try await answering(request) { person in
-                guard let (space, saved) = try await connection(in: context, for: person) else {
-                    return noSuchConnection()
+                guard let (space, saved) = try await integration(in: context, for: person) else {
+                    return noSuchIntegration()
                 }
-                try await Space.identified(by: space, on: system).removeConnection(saved.id, by: person)
-                await TurgaiWebSupport.cleaningUp("a connection's token", logging: dependencies.system.log) {
+                try await Space.identified(by: space, on: system).removeIntegration(saved.id, by: person)
+                await TurgaiWebSupport.cleaningUp("an integration's token", logging: dependencies.system.log) {
                     try await channelSecrets.remove(for: saved.id.rawValue)
                 }
                 return Response(status: .noContent)
@@ -1933,15 +1933,15 @@ private func conversationRefused(_ refusal: ConversationRefusal) -> Response {
 }
 
 /// The answer for a participant the API can't name.
-private func noSuchConnection() -> Response {
+private func noSuchIntegration() -> Response {
     publicAPIErrorResponse(
-        status: .notFound, code: "connection_not_found", message: "The space has no such connection.")
+        status: .notFound, code: "integration_not_found", message: "The space has no such integration.")
 }
 
 private func invalidLabel() -> Response {
     publicAPIErrorResponse(
         status: .badRequest, code: "invalid_label",
-        message: "A connection's label is some words, at most \(ConnectionLabel.maximumLength) letters.")
+        message: "A connection's label is some words, at most \(IntegrationLabel.maximumLength) letters.")
 }
 
 private func noSuchBot() -> Response {
@@ -2101,8 +2101,8 @@ private func spaceRefused(_ refusal: SpaceRefusal) -> Response {
         case .noSuchBot: (.notFound, "bot_not_found")
         case .botExists: (.conflict, "bot_exists")
         case .mainBotStays: (.conflict, "main_bot_stays")
-        case .noSuchConnection: (.notFound, "connection_not_found")
-        case .connectionExists: (.conflict, "connection_exists")
+        case .noSuchIntegration: (.notFound, "integration_not_found")
+        case .integrationExists: (.conflict, "connection_exists")
         case .archived: (.conflict, "archived")
         }
     return publicAPIErrorResponse(status: status, code: code, message: refusal.description)
@@ -2129,16 +2129,16 @@ extension SpaceSummary {
     }
 }
 
-extension SpaceConnection {
-    /// `connection` with its run's `status`, as the API gives it: its token only as whether it has
+extension SpaceIntegration {
+    /// `integration` with its run's `status`, as the API gives it: its token only as whether it has
     /// one.
-    fileprivate init(_ connection: Connection, status: ConnectionStatus, hasToken: Bool) {
-        let platform: TurgaiModels.ConnectionPlatform =
-            switch connection.platform {
+    fileprivate init(_ integration: Integration, status: IntegrationStatus, hasToken: Bool) {
+        let platform: TurgaiModels.IntegrationPlatform =
+            switch integration.platform {
             case .telegram(let access): .telegram(chatIDs: access.chatIDs)
             }
         self.init(
-            id: connection.id.description, label: connection.label.rawValue, enabled: connection.enabled,
+            id: integration.id.description, label: integration.label.rawValue, enabled: integration.enabled,
             platform: platform, hasToken: hasToken, running: status.running, stopped: status.stopped?.description)
     }
 }
@@ -2180,7 +2180,7 @@ extension SpacePermissions {
             bots: permissions.bots.map { $0 == .configure ? .configure : .use },
             requests: permissions.requests.map { $0 == .runAny ? .runAny : .answer },
             tasks: permissions.tasks.map { $0 == .manage ? .manage : .see },
-            connections: permissions.connections, deleteConversations: permissions.deleteConversations,
+            integrations: permissions.integrations, deleteConversations: permissions.deleteConversations,
             configureSpace: permissions.configureSpace)
     }
 }

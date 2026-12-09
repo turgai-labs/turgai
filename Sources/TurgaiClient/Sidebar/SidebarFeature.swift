@@ -99,7 +99,7 @@ package struct SidebarFeature {
         case settings
         case invite
         case bots
-        case connections
+        case integrations
         case rename
         case archive
         case unarchive
@@ -273,10 +273,10 @@ package struct SidebarFeature {
         package func menu(of space: SpaceSummary) -> [SpaceMenuItem] {
             let invites: [SpaceMenuItem] = space.permissions.people == .manage ? [.invite] : []
             let bots: [SpaceMenuItem] = space.permissions.bots == .configure ? [.bots] : []
-            let connections: [SpaceMenuItem] = space.permissions.connections ? [.connections] : []
+            let integrations: [SpaceMenuItem] = space.permissions.integrations ? [.integrations] : []
             let configures = space.permissions.configureSpace
             switch space.status {
-            case .active: return invites + bots + connections + (configures ? [.rename, .archive] : [])
+            case .active: return invites + bots + integrations + (configures ? [.rename, .archive] : [])
             case .archived: return configures ? [.unarchive] : []
             }
         }
@@ -300,9 +300,9 @@ package struct SidebarFeature {
         case openLatest
         /// What their spaces and conversations are, as their joins answer.
         case loaded([SpaceSummary], [Conversation])
-        /// What their spaces are now, as the connection, made again, tells.
+        /// What their spaces are now, as the integration, made again, tells.
         case spacesRead([SpaceSummary])
-        /// What their conversations are now, as the connection, made again, tells.
+        /// What their conversations are now, as the integration, made again, tells.
         case conversationsRead([Conversation])
         /// Something asked of it wasn't done, and why.
         case failed(String)
@@ -411,7 +411,7 @@ package struct SidebarFeature {
         .onChange(of: \.spaces) { _, state in .send(.delegate(.spacesChanged(state.spaces))) }
     }
 
-    /// What the connection says of their conversations and spaces, as it changes the sidebar.
+    /// What the integration says of their conversations and spaces, as it changes the sidebar.
     private func heard(_ action: Action, _ state: inout State) -> Effect<Action> {
         switch action {
         case .conversationJoined(let conversation):
@@ -502,14 +502,14 @@ package struct SidebarFeature {
             return start(in: space.id)
 
         case .spacesRead(let spaces):
-            // Joined again as the connection came back, before they were read: its conversations
+            // Joined again as the integration came back, before they were read: its conversations
             // come next.
             if case .loading = state.lists { state.lists = .loaded(Lists(spaces: [], conversations: [])) }
             state.list(spaces)
             return .none
 
         case .conversationsRead(let conversations):
-            // Joined again as the connection came back, before they were read: its spaces come too.
+            // Joined again as the integration came back, before they were read: its spaces come too.
             if case .loading = state.lists { state.lists = .loaded(Lists(spaces: [], conversations: [])) }
             return read(conversations, &state)
 
@@ -522,7 +522,7 @@ package struct SidebarFeature {
             return .none
 
         case .listsFailed(.disconnected):
-            // Joined again as the connection is back, which tells what they are then.
+            // Joined again as the integration is back, which tells what they are then.
             return .none
 
         case .peopleCounted(let space, let count):
@@ -543,7 +543,7 @@ package struct SidebarFeature {
             guard let latest = state.entries.first else { return startInShownSpace(&state) }
             return .merge(select(latest.id, &state), .send(.delegate(.chosen)))
 
-        // What the connection says of their conversations and spaces.
+        // What the integration says of their conversations and spaces.
         case .conversationJoined, .conversationSaid, .conversationTitled, .conversationLeft, .spaceJoined, .spaceListed,
             .spaceLeft, .spaceStatusChanged:
             return heard(action, &state)
@@ -688,7 +688,7 @@ package struct SidebarFeature {
     }
 
     /// Their spaces and conversations joined, what they are as their joins answer, then what the
-    /// connection says of them heard, until it's cancelled: then they're left.
+    /// integration says of them heard, until it's cancelled: then they're left.
     private func hear() -> Effect<Action> {
         .run { send in
             // Listened to before they're joined, so nothing said in between goes unheard.
@@ -796,9 +796,9 @@ package struct SidebarFeature {
             state.destination = .bots(SpaceBots.State(space: space))
             return .send(.destination(.presented(.bots(.shown))))
 
-        case .connections:
-            state.destination = .connections(SpaceConnections.State(space: space))
-            return .send(.destination(.presented(.connections(.shown))))
+        case .integrations:
+            state.destination = .integrations(SpaceIntegrations.State(space: space))
+            return .send(.destination(.presented(.integrations(.shown))))
 
         case .rename:
             state.destination = .renaming(Renaming.State(subject: .space(space.id), name: space.name))
@@ -859,7 +859,7 @@ package struct SidebarFeature {
         }
     }
 
-    /// `ask` pushed on the connection, then `done`; what it was refused for, or `otherwise`, when it
+    /// `ask` pushed on the integration, then `done`; what it was refused for, or `otherwise`, when it
     /// wasn't done.
     private func perform(_ ask: LiveAsk, then done: Action, otherwise: String) -> Effect<Action> {
         .run { send in

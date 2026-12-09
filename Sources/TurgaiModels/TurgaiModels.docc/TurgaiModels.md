@@ -9,7 +9,7 @@ response holds, and what the live connection says. The Mac app is a client of ex
 values; any other client can use them too, or speak the same JSON.
 
 Everything a person does happens in a space: its bots, its conversations, its people, its
-connections and its objects. So most of the API is under `/api/v1/spaces/<space>/…`. See
+integrations and its objects. So most of the API is under `/api/v1/spaces/<space>/…`. See
 <doc:TheAPI> for the routes, and <doc:LiveConnection> for what the live connection pushes.
 
 ## Topics
@@ -26,7 +26,7 @@ connections and its objects. So most of the API is under `/api/v1/spaces/<space>
 - ``SpacePermissions``
 - ``SpacePerson``
 - ``SpaceBot``
-- ``SpaceConnection``
+- ``SpaceIntegration``
 - ``MakeSpaceRequest``
 - ``RenameSpaceRequest``
 - ``SpaceInviteOffer``

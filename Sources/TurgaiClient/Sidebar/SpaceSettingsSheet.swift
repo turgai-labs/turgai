@@ -25,7 +25,7 @@ package struct SpaceSettingsView<Closing: ToolbarContent>: View {
             case .rename(let renaming): NamePage(store: renaming) { send(.nameSaved) }
             case .invite(let invite): InvitePage(store: invite)
             case .bots(let bots): SpaceBotsPage(store: bots)
-            case .connections(let connections): SpaceConnectionsPage(store: connections)
+            case .integrations(let integrations): SpaceIntegrationsPage(store: integrations)
             }
         }
         .presentationSizing(.form)
@@ -33,7 +33,7 @@ package struct SpaceSettingsView<Closing: ToolbarContent>: View {
 }
 
 /// What a space's settings offer, as rows: its name; its people; its agent, its bots and its
-/// connections; archiving it, apart at the end.
+/// integrations; archiving it, apart at the end.
 private struct SpaceSettingsForm: View {
     let settings: SidebarFeature.SpaceSettings.State
     let pick: (SidebarFeature.SpaceMenuItem) -> Void
@@ -55,8 +55,8 @@ private struct SpaceSettingsForm: View {
                 if settings.offersBots {
                     SettingsRow("Bots", systemImage: "sparkles", tint: .signalBlue) { pick(.bots) }
                 }
-                if settings.offersConnections {
-                    SettingsRow("Connections", systemImage: "link", tint: .signalYellow) { pick(.connections) }
+                if settings.offersIntegrations {
+                    SettingsRow("Integrations", systemImage: "link", tint: .signalYellow) { pick(.integrations) }
                 }
             }
             if settings.offersArchive {

@@ -69,7 +69,7 @@ struct SpacesScreenTests {
             SpaceSummary(
                 id: space, name: "Family",
                 permissions: SpacePermissions(
-                    people: .see, bots: .use, requests: nil, tasks: nil, connections: false,
+                    people: .see, bots: .use, requests: nil, tasks: nil, integrations: false,
                     deleteConversations: false, configureSpace: false),
                 status: .active)
         ]
@@ -101,7 +101,7 @@ struct SpaceSectionsTests {
         SpaceSummary(
             id: SpaceID(rawValue: name), name: name,
             permissions: SpacePermissions(
-                people: .see, bots: .use, requests: nil, tasks: nil, connections: false, deleteConversations: false,
+                people: .see, bots: .use, requests: nil, tasks: nil, integrations: false, deleteConversations: false,
                 configureSpace: false),
             status: status)
     }

@@ -17,7 +17,7 @@ public struct ChannelID: RawRepresentable, Hashable, Codable, Sendable {
         self.init(rawValue: rawValue)
     }
 
-    /// Identifies one configured connection of a provider. This keeps two
+    /// Identifies one configured integration of a provider. This keeps two
     /// Telegram bots serving the same external chat in separate conversations.
     public init(provider: String, instanceID: String) {
         self.rawValue = "\(provider)/\(instanceID)"

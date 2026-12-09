@@ -402,7 +402,7 @@ public distributed actor Space {
             case .named, .archived, .unarchived, .placed, .adminMade, .adminSteppedDown, .permissionsSet, .groupRemoved:
                 let people = state.space.map { Set($0.admins.elements).union($0.members.keys) } ?? []
                 told = people.map { ($0, nil) }
-            case .connectionAdded, .connectionChanged, .connectionRemoved, .groupMade, .botAdded, .botChanged,
+            case .integrationAdded, .integrationChanged, .integrationRemoved, .groupMade, .botAdded, .botChanged,
                 .botRemoved, .mainChosen, .shared, .invited, .inviteUsed, .inviteTakenBack, .objectJoined, .objectLeft:
                 told = []
             }

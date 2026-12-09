@@ -39,7 +39,7 @@ Bodies and answers are JSON. A refusal answers an error with a `code` and a `mes
 | `POST /api/v1/spaces/:space/join` | Joining it with an invite. |
 | `POST /api/v1/spaces/:space/guests` | Coming in as a guest: in its guests group, allowed what its admins allow guests. |
 
-### Bots and connections
+### Bots and integrations
 
 | Route | |
 | --- | --- |
@@ -47,8 +47,8 @@ Bodies and answers are JSON. A refusal answers an error with a `code` and a `mes
 | `PATCH`, `DELETE /api/v1/spaces/:space/bots/:bot` | Changing one; removing one. |
 | `PUT /api/v1/spaces/:space/bots/:bot/main` | Making one its main bot. |
 | `POST /api/v1/models` | A provider's models, for choosing a bot's: ``ModelsRequest``. |
-| `GET`, `POST /api/v1/spaces/:space/connections` | Its connections, such as a Telegram bot; adding one. |
-| `PATCH`, `DELETE /api/v1/spaces/:space/connections/:connection` | Changing one; removing one. |
+| `GET`, `POST /api/v1/spaces/:space/integrations` | Its integrations, such as a Telegram bot; adding one. |
+| `PATCH`, `DELETE /api/v1/spaces/:space/integrations/:integration` | Changing one; removing one. |
 
 ### Conversations
 

@@ -21,8 +21,8 @@ public enum TurgaiChannelRuntimeError: Error, Sendable {
     case unavailable
 }
 
-/// The stores a connection's run reads on this node: its secrets, and who's linked to whom.
-/// Nothing of a connection runs here: its space starts its run, which runs its own platform.
+/// The stores an integration's run reads on this node: its secrets, and who's linked to whom.
+/// Nothing of an integration runs here: its space starts its run, which runs its own platform.
 public actor TurgaiChannelRuntimePlugin: Plugin {
     public static let pluginKey: Key = "$turgaiChannelRuntime"
 

@@ -4,7 +4,7 @@ import TurgaiModels
 
 extension SidebarFeature {
     /// A space's settings, as Settings has them: what can be done with it, each that has a page of its
-    /// own pushed over them (its name, its invite, its bots, its connections); the new name saved,
+    /// own pushed over them (its name, its invite, its bots, its integrations); the new name saved,
     /// and archiving it, by the sidebar.
     @Reducer
     package struct SpaceSettings {
@@ -16,7 +16,7 @@ extension SidebarFeature {
             case rename(Renaming)
             case invite(Inviting)
             case bots(SpaceBots)
-            case connections(SpaceConnections)
+            case integrations(SpaceIntegrations)
         }
 
         @ObservableState
@@ -42,9 +42,9 @@ extension SidebarFeature {
             package var offersRename: Bool { items.contains(.rename) }
             package var offersInvite: Bool { items.contains(.invite) }
             package var offersBots: Bool { items.contains(.bots) }
-            package var offersConnections: Bool { items.contains(.connections) }
-            /// Its agent: its bots or its connections, as there's any to configure.
-            package var offersAgent: Bool { offersBots || offersConnections }
+            package var offersIntegrations: Bool { items.contains(.integrations) }
+            /// Its agent: its bots or its integrations, as there's any to configure.
+            package var offersAgent: Bool { offersBots || offersIntegrations }
             package var offersArchive: Bool { items.contains(.archive) }
             package var offersUnarchive: Bool { items.contains(.unarchive) }
             package var id: SpaceID { space.id }
@@ -92,10 +92,10 @@ extension SidebarFeature {
                 case .view(.picked(.bots)):
                     state.path.append(.bots(SpaceBots.State(space: state.space)))
                     return shown(state, .bots(.shown))
-                case .view(.picked(.connections)):
+                case .view(.picked(.integrations)):
                     state.path.append(
-                        .connections(SpaceConnections.State(space: state.space)))
-                    return shown(state, .connections(.shown))
+                        .integrations(SpaceIntegrations.State(space: state.space)))
+                    return shown(state, .integrations(.shown))
                 case .view(.picked(let item)):
                     return .send(.delegate(.picked(item)))
                 case .path, .delegate:

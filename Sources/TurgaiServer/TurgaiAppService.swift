@@ -203,7 +203,7 @@ struct TurgaiAppService: Service, Sendable {
                 secrets: channelSecrets,
                 linking: linking
             )
-            // How each platform's connections run, when a space runs one.
+            // How each platform's integrations run, when a space runs one.
             // Nodes find each other through the cluster daemon, as in swift-chat.
             let system = await ClusterSystem("turgai") { settings in
                 settings.bindHost = "127.0.0.1"
@@ -227,11 +227,11 @@ struct TurgaiAppService: Service, Sendable {
                 settings.plugins.install(plugin: runtimePlugin)
                 settings.plugins.install(plugin: workflowsPlugin)
                 // What runs by itself, kept going by its node, and how each kind comes back after a
-                // restart: a connection's run is told by its space how to run now; an object comes
+                // restart: an integration's run is told by its space how to run now; an object comes
                 // back as its own work, which may what its space says then.
                 settings.plugins.install(
                     plugin: RunningActors(recovering: [
-                        DynamicObject.recovery, ConnectionRun.recovery, ConversationBot.recovery,
+                        DynamicObject.recovery, IntegrationRun.recovery, ConversationBot.recovery,
                         SpaceRequests.recovery,
                     ]))
                 settings.plugins.install(plugin: channelRuntimePlugin)

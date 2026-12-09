@@ -20,8 +20,8 @@ extension SidebarFeature {
         case choosingSpace(ChoosingSpace)
         /// The shown space's bots, to configure.
         case bots(SpaceBots)
-        /// The shown space's connections, to configure.
-        case connections(SpaceConnections)
+        /// The shown space's integrations, to configure.
+        case integrations(SpaceIntegrations)
         /// The shown space's settings, its pages pushed over them.
         case settings(SpaceSettings)
 
@@ -33,7 +33,7 @@ extension SidebarFeature {
             case inviting(Inviting.Action)
             case choosingSpace(ChoosingSpace.Action)
             case bots(SpaceBots.Action)
-            case connections(SpaceConnections.Action)
+            case integrations(SpaceIntegrations.Action)
             case settings(SpaceSettings.Action)
         }
 

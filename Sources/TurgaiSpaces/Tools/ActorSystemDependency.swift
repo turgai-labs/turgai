@@ -72,7 +72,7 @@ public struct ActorSystemDependency<Effect: ScopedEffect>: Sendable {
 /// only the actors Turgai's tools actually address are exposed.
 public struct VirtualActorActions: Sendable {
     public var resolveUser: @Sendable (TurgaiPeople.UserID) async throws -> User
-    /// Says text in a conversation of a space, as its connections deliver what it says.
+    /// Says text in a conversation of a space, as its integrations deliver what it says.
     public var notify: @Sendable (SpaceID, ConversationID, String) async throws -> Void
     /// Posts text in a conversation of a space, as one of its objects: kept there.
     public var post: @Sendable (SpaceID, ConversationID, String, ObjectPoster) async throws -> Void

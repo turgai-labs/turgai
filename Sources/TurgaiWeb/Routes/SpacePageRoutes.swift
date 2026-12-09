@@ -14,7 +14,7 @@ import TurgaiSpaces
 #endif
 
 extension TurgaiMainWebApp {
-    /// The web pages of spaces: making one, and each one's bots and chat. Its connections' pages
+    /// The web pages of spaces: making one, and each one's bots and chat. Its integrations' pages
     /// are their own.
     func registerSpacePageRoutes(
         on router: Router<BasicWebSocketRequestContext>, dependencies: TurgaiRouteDependencies

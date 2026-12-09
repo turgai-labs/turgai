@@ -11,11 +11,11 @@ private let familySpace = SpaceID(rawValue: "family")
 private let workSpace = SpaceID(rawValue: "work")
 /// What a member may in a space: see its people and use its bots.
 private let memberMay = SpacePermissions(
-    people: .see, bots: .use, requests: nil, tasks: nil, connections: false, deleteConversations: false,
+    people: .see, bots: .use, requests: nil, tasks: nil, integrations: false, deleteConversations: false,
     configureSpace: false)
 /// What an admin may in a space: everything.
 private let adminMay = SpacePermissions(
-    people: .manage, bots: .configure, requests: .runAny, tasks: .manage, connections: true,
+    people: .manage, bots: .configure, requests: .runAny, tasks: .manage, integrations: true,
     deleteConversations: true, configureSpace: true)
 
 /// The connection answering the joins of their spaces and conversations with `spaces` and
@@ -521,26 +521,26 @@ struct SidebarFeatureTests {
             ])
     }
 
-    /// Connections… lists the shown space's connections; one added with the chats written, or
+    /// Integrations… lists the shown space's integrations; one added with the chats written, or
     /// changed, is saved and they're read again; chats that aren't ids can't be saved.
     @Test
-    func aSpacesConnectionsAreConfigured() async {
+    func aSpacesIntegrationsAreConfigured() async {
         let family = SpaceSummary(id: familySpace, name: "Family", permissions: adminMay, status: .active)
-        let kids = SpaceConnection(
+        let kids = SpaceIntegration(
             id: "kids", label: "Kids", enabled: true, platform: .telegram(chatIDs: [42]), hasToken: true,
             running: true, stopped: nil)
-        let saved = LockIsolated<[ConnectionSettings]>([])
-        let store = TestStore(initialState: SidebarFeature.SpaceConnections.State(space: family)) {
-            SidebarFeature.SpaceConnections()
+        let saved = LockIsolated<[IntegrationSettings]>([])
+        let store = TestStore(initialState: SidebarFeature.SpaceIntegrations.State(space: family)) {
+            SidebarFeature.SpaceIntegrations()
         } withDependencies: {
-            $0.server.connections = { _ in saved.value.isEmpty ? [] : [kids] }
-            $0.server.addConnection = { _, settings in saved.withValue { $0.append(settings) } }
-            $0.server.changeConnection = { _, _, settings in saved.withValue { $0.append(settings) } }
+            $0.server.integrations = { _ in saved.value.isEmpty ? [] : [kids] }
+            $0.server.addIntegration = { _, settings in saved.withValue { $0.append(settings) } }
+            $0.server.changeIntegration = { _, _, settings in saved.withValue { $0.append(settings) } }
         }
 
         await store.send(.shown)
         await store.receive(\.read)
-        await store.send(.view(.addTapped)) { $0.editing = SidebarFeature.ConnectionForm.State() }
+        await store.send(.view(.addTapped)) { $0.editing = SidebarFeature.IntegrationForm.State() }
         await store.send(.editing(.presented(.binding(.set(\.label, "Kids"))))) { $0.editing?.label = "Kids" }
         await store.send(.editing(.presented(.binding(.set(\.enabled, true))))) { $0.editing?.enabled = true }
         await store.send(.editing(.presented(.binding(.set(\.chatIDs, "42, x"))))) { $0.editing?.chatIDs = "42, x" }
@@ -552,10 +552,10 @@ struct SidebarFeatureTests {
             $0.editing = nil
             $0.saving = false
         }
-        await store.receive(\.read) { $0.connections = [kids] }
+        await store.receive(\.read) { $0.integrations = [kids] }
 
         await store.send(.view(.changeTapped(kids))) {
-            $0.editing = SidebarFeature.ConnectionForm.State(changing: kids)
+            $0.editing = SidebarFeature.IntegrationForm.State(changing: kids)
         }
         await store.send(.view(.saveTapped)) { $0.saving = true }
         await store.receive(\.saved) {
@@ -565,8 +565,8 @@ struct SidebarFeatureTests {
         await store.receive(\.read)
         #expect(
             saved.value == [
-                ConnectionSettings(label: "Kids", enabled: true, platform: .telegram(chatIDs: [42]), token: "123:abc"),
-                ConnectionSettings(label: "Kids", enabled: true, platform: .telegram(chatIDs: [42]), token: nil),
+                IntegrationSettings(label: "Kids", enabled: true, platform: .telegram(chatIDs: [42]), token: "123:abc"),
+                IntegrationSettings(label: "Kids", enabled: true, platform: .telegram(chatIDs: [42]), token: nil),
             ])
     }
 
@@ -660,7 +660,7 @@ struct SidebarFeatureTests {
         #expect(state.spaceChoices.map(\.unread) == [false, true, false])
         #expect(state.spaceChoices.map(\.isShown) == [true, false, false])
         #expect(state.spaceChoices.map(\.fill) == [.filled, .outlined, .outlined])
-        #expect(state.shownSpaceMenu == [.invite, .bots, .connections, .rename, .archive])
+        #expect(state.shownSpaceMenu == [.invite, .bots, .integrations, .rename, .archive])
         #expect(state.canStartConversation)
         #expect(state.shownSpaceName == "Family")
         #expect(state.spaceChoices.map(\.hue) == [.yellow, .blue, .blue])
@@ -794,7 +794,7 @@ struct SidebarFeatureTests {
         var turgais = SidebarFeature.State()
         turgais.lists.spaces = [ours]
         turgais.shownSpaceID = ours.id
-        #expect(turgais.shownSpaceMenu == [.invite, .bots, .connections, .rename, .archive])
+        #expect(turgais.shownSpaceMenu == [.invite, .bots, .integrations, .rename, .archive])
     }
 
     /// Leaving or deleting the conversation open opens the next in its space; what's refused says
@@ -1016,9 +1016,9 @@ struct MentionTests {
         ]
         #expect(state.participantsLine == "You, Turgai, bob")
         state.open?.participants = [bob]
-        #expect(state.connectionNotice == nil)
+        #expect(state.integrationNotice == nil)
         state.connection = .disconnected(why: "gone")
-        #expect(state.connectionNotice == "Reconnecting…")
+        #expect(state.integrationNotice == "Reconnecting…")
         state.connection = .connected(botID: BotID(rawValue: "conversation"))
         state.draft = "@"
         #expect(state.suggestions == [bob, cat])

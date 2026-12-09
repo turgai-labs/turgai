@@ -20,7 +20,7 @@ struct SpacesPage: HTMLDocument, Sendable {
                     div {
                         p(.class("eyebrow")) { "Your Turgai" }
                         h1 { "Spaces" }
-                        p(.class("lede")) { "Each space has its people, its bots and its connections." }
+                        p(.class("lede")) { "Each space has its people, its bots and its integrations." }
                     }
                     a(.href("/spaces/new"), .class("button button-accent")) { "+ New space" }
                 }
@@ -38,7 +38,7 @@ struct SpacesPage: HTMLDocument, Sendable {
         }
     }
 
-    /// Follows the person's spaces on the app's connection, joining them as it opens: each change to
+    /// Follows the person's spaces on the app's integration, joining them as it opens: each change to
     /// them, the list shown again as the server lists it now. It asks nothing else, so one ref does.
     static let following = """
         (() => {

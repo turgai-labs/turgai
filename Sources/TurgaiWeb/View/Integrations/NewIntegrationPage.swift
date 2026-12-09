@@ -14,8 +14,8 @@ import TurgaiSpaces
     import Foundation
 #endif
 
-/// A new connection of a space.
-struct NewConnectionPage: HTMLDocument, Sendable {
+/// A new integration of a space.
+struct NewIntegrationPage: HTMLDocument, Sendable {
     let user: AuthenticatedUser
     /// The space it's a way into.
     let space: SpaceListing
@@ -27,7 +27,7 @@ struct NewConnectionPage: HTMLDocument, Sendable {
         self.error = error
     }
 
-    var title: String { "Turgai — New connection" }
+    var title: String { "Turgai — New integration" }
     var head: some HTML { TurgaiHead() }
     var body: some HTML {
         main(.class("app-page")) {
@@ -36,17 +36,17 @@ struct NewConnectionPage: HTMLDocument, Sendable {
                 header: PageHeader(user: user, navigation: .active(.spaces)),
                 footer: PageFooter { EmptyFooterContent() }
             ) {
-                SpaceTabs(space: space, active: .connections)
+                SpaceTabs(space: space, active: .integrations)
                 section(.class("page-intro detail-page-intro")) {
                     div {
-                        h1 { "Add connection" }
+                        h1 { "Add integration" }
                         p(.class("lede")) { "Its chats become conversations in this space, answered by its main bot." }
                     }
                 }
                 if let error { p(.class("error page-error")) { error } }
                 div(.class("detail-layout")) {
                     section(.class("detail-main")) {
-                        NewConnectionForm(action: "/spaces/\(space.id.rawValue.uuidString)/connections/create")
+                        NewIntegrationForm(action: "/spaces/\(space.id.rawValue.uuidString)/integrations/create")
                     }
                 }
             }
@@ -54,8 +54,8 @@ struct NewConnectionPage: HTMLDocument, Sendable {
     }
 }
 
-/// A new connection: its kind, Telegram for now, and a label.
-struct NewConnectionForm: HTML, Sendable {
+/// A new integration: its kind, Telegram for now, and a label.
+struct NewIntegrationForm: HTML, Sendable {
     let action: String
 
     var body: some HTML {
@@ -72,7 +72,7 @@ struct NewConnectionForm: HTML, Sendable {
                 input(.type(.text), .name("label"), .required)
                 p(.class("hint")) { "A name you will recognize, like “Team Telegram”." }
             }
-            button(.type(.submit), .class("button button-accent")) { "Create connection" }
+            button(.type(.submit), .class("button button-accent")) { "Create integration" }
         }
     }
 }

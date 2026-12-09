@@ -74,7 +74,7 @@ struct MainWindow: View {
         switch item {
         case .settings:
             if let space = store.sidebar.shownSpaceID { openWindow(id: WindowID.spaceSettings, value: space) }
-        case .invite, .bots, .connections, .rename, .archive, .unarchive:
+        case .invite, .bots, .integrations, .rename, .archive, .unarchive:
             sidebar.send(.view(.spaceMenuPicked(item)))
         }
     }

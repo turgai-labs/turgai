@@ -36,10 +36,10 @@ public enum ConversationTools {
                 LocationTool(),
                 NowTool(),
             ]
-        // A chat's attachments, got through the connection the chat is on, while that serves it.
+        // A chat's attachments, got through the integration the chat is on, while that serves it.
         if let (space, conversation) = place, let actorSystem,
-            let connection = UUID(uuidString: conversation.channel.instanceID).map(ConnectionID.init(rawValue:)),
-            let run = try? await ConnectionRun.of(connection, in: try SpaceID(space), on: actorSystem),
+            let integration = UUID(uuidString: conversation.channel.instanceID).map(IntegrationID.init(rawValue:)),
+            let run = try? await IntegrationRun.of(integration, in: try SpaceID(space), on: actorSystem),
             (try? await run.servesAttachments) == true
         {
             tools += Telegram(fetch: { try await run.attachment($0) }).tools

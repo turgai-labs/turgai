@@ -46,24 +46,24 @@ enum TurgaiWebSupport {
         }
     }
 
-    static func connectionErrorMessage(_ error: Error) -> String {
+    static func integrationErrorMessage(_ error: Error) -> String {
         switch error {
         case FormValidationError.invalidValue(let field):
             "Enter a valid \(field)."
-        case ConnectionFormError.invalidLabel:
-            "Give the connection a label and keep it under \(ConnectionLabel.maximumLength) characters."
+        case IntegrationFormError.invalidLabel:
+            "Give the integration a label and keep it under \(IntegrationLabel.maximumLength) characters."
         case ChannelSecretStore.Refusal.invalidToken:
             "Enter a bot token or leave the token field empty."
         case let refusal as SpaceRefusal:
             refusal.description
-        case ConnectionFormError.unsupportedChannel:
-            "Choose a supported kind of connection."
+        case IntegrationFormError.unsupportedChannel:
+            "Choose a supported kind of integration."
         case TelegramAPIError.httpStatus(401), TelegramAPIError.api(code: 401, message: _):
             "Telegram rejected this bot token. Check it with BotFather and try again."
         case TelegramAPIError.rateLimited:
             "Telegram is temporarily rate-limiting validation. Wait a moment and try again."
         default:
-            unexpected(error, "Could not save the connection")
+            unexpected(error, "Could not save the integration")
         }
     }
 

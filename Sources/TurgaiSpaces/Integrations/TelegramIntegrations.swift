@@ -15,9 +15,9 @@ import TurgaiTelegram
     import Foundation
 #endif
 
-/// A space's Telegram connection: its bot, polling from where it read last, each chat a
+/// A space's Telegram integration: its bot, polling from where it read last, each chat a
 /// conversation of the space.
-public enum TelegramConnections {
+public enum TelegramIntegrations {
     /// The commands a chat can give: Telegram hands each over by its name, and anything else as
     /// something said.
     static let commands: Set<String> = [
@@ -26,24 +26,24 @@ public enum TelegramConnections {
         "memory-off",
     ]
 
-    /// Runs `connection`, one of `space`'s, with `access`, until it's cancelled: why it stopped
+    /// Runs `integration`, one of `space`'s, with `access`, until it's cancelled: why it stopped
     /// when it stops by itself.
     public static func run(
-        _ connection: Connection, access: TelegramAccess, of space: SpaceID, on system: ClusterSystem,
-        following run: ConnectionRun, serving: @escaping @Sendable (ConnectionRun.Serving?) async -> Void
+        _ integration: Integration, access: TelegramAccess, of space: SpaceID, on system: ClusterSystem,
+        following run: IntegrationRun, serving: @escaping @Sendable (IntegrationRun.Serving?) async -> Void
     )
-        async -> ConnectionStopped
+        async -> IntegrationStopped
     {
         let logger = system.log
         do {
             guard let runtime = system.installedTurgaiChannelRuntime else {
-                return ConnectionStopped("This node runs no connections.")
+                return IntegrationStopped("This node runs no integrations.")
             }
             let dependencies = try await runtime.dependencies()
-            guard let token = try await dependencies.secrets.token(for: connection.id.rawValue) else {
-                return ConnectionStopped("It has no bot token.")
+            guard let token = try await dependencies.secrets.token(for: integration.id.rawValue) else {
+                return IntegrationStopped("It has no bot token.")
             }
-            let cursor = try await TelegramCursor.identified(by: connection.id, of: space, on: system)
+            let cursor = try await TelegramCursor.identified(by: integration.id, of: space, on: system)
             // Its chats that were talked in before, so what they do by themselves reaches them.
             let persisted = try await cursor.chats()
                 .filter { Int64($0.externalAddress.rawValue).map(access.lets) ?? false }
@@ -55,30 +55,30 @@ public enum TelegramConnections {
                 checkpoint: { try await cursor.advance(to: $0) },
                 logger: logger)
             let chats = SpaceChats(
-                of: provider, in: space, following: run, channel: connection.channel, on: system,
+                of: provider, in: space, following: run, channel: integration.channel, on: system,
                 linking: dependencies.linking, talkedIn: { try await cursor.talked(in: $0) }, logger: logger)
             try await chats.run(resuming: persisted, serving: serving)
-            return ConnectionStopped("Its bot stopped.")
+            return IntegrationStopped("Its bot stopped.")
         } catch is CancellationError {
-            return ConnectionStopped("It was stopped.")
+            return IntegrationStopped("It was stopped.")
         } catch {
-            logger.warning("A Telegram connection stopped", metadata: ["error": "\(error)"])
-            return ConnectionStopped(String(describing: error))
+            logger.warning("A Telegram integration stopped", metadata: ["error": "\(error)"])
+            return IntegrationStopped(String(describing: error))
         }
     }
 }
 
 /// A platform's chats, as a space's conversations: what's heard in a chat reaches its conversation
-/// through whoever did it, and what happens in the conversation, which the connection follows, is
+/// through whoever did it, and what happens in the conversation, which the integration follows, is
 /// shown in the chat. Each side's words are turned into the other's here.
 actor SpaceChats<Provider: IntegrationProvider> {
     private let provider: Provider
     private let actorSystem: ClusterSystem
     /// The space its chats' conversations are in.
     private let space: SpaceID
-    /// Its connection's run, wherever and whenever it runs: what follows its chats' conversations.
-    private let run: ConnectionRun
-    /// The channel its chats are in: its connection's.
+    /// Its integration's run, wherever and whenever it runs: what follows its chats' conversations.
+    private let run: IntegrationRun
+    /// The channel its chats are in: its integration's.
     private let channel: ChannelID
     /// Its chats' conversations it follows since it started.
     private var joined: Set<ConversationID> = []
@@ -91,7 +91,7 @@ actor SpaceChats<Provider: IntegrationProvider> {
     private let logger: Logger
 
     init(
-        of provider: Provider, in space: SpaceID, following run: ConnectionRun, channel: ChannelID,
+        of provider: Provider, in space: SpaceID, following run: IntegrationRun, channel: ChannelID,
         on actorSystem: ClusterSystem, linking: PersonLinking,
         talkedIn: @escaping @Sendable (ConversationID) async throws -> Void, logger: Logger
     ) {
@@ -108,11 +108,11 @@ actor SpaceChats<Provider: IntegrationProvider> {
     /// Serves its chats until it's stopped: `resuming`, those talked in before, show what happens
     /// in their conversations from the start.
     func run(
-        resuming: [ConversationID], serving: @escaping @Sendable (ConnectionRun.Serving?) async -> Void
+        resuming: [ConversationID], serving: @escaping @Sendable (IntegrationRun.Serving?) async -> Void
     ) async throws {
         let provider = provider
         await serving(
-            ConnectionRun.Serving(
+            IntegrationRun.Serving(
                 fetch: { attachment in
                     let file = try await provider.fetch(attachment.rawValue)
                     return ToolData(body: file.body, contentType: file.contentType)
@@ -164,7 +164,7 @@ actor SpaceChats<Provider: IntegrationProvider> {
             in: ChatID(rawValue: conversationID.externalAddress.rawValue))
     }
 
-    /// `conversation`, its chat `conversationID`'s, followed from now on by its connection: once
+    /// `conversation`, its chat `conversationID`'s, followed from now on by its integration: once
     /// since it started.
     private func join(_ conversation: Conversation, for conversationID: ConversationID) async throws {
         guard !joined.contains(conversationID) else { return }
@@ -328,7 +328,7 @@ actor SpaceChats<Provider: IntegrationProvider> {
         }
     }
 
-    /// The chat `conversationID` is one of its connection's from now on, which a restart shows
+    /// The chat `conversationID` is one of its integration's from now on, which a restart shows
     /// again: kept once since it started.
     private func keep(_ conversationID: ConversationID) async throws {
         guard !kept.contains(conversationID) else { return }
@@ -336,7 +336,7 @@ actor SpaceChats<Provider: IntegrationProvider> {
         kept.insert(conversationID)
     }
 
-    /// The conversation the chat `chat` is, in its connection's channel.
+    /// The conversation the chat `chat` is, in its integration's channel.
     private func conversation(of chat: ChatID) -> ConversationID {
         ConversationID(channel: channel, externalAddress: ExternalConversationAddress(chat.rawValue))
     }
