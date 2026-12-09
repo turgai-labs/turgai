@@ -45,6 +45,47 @@ struct ConversationTests {
         #expect(try record.adding(.person(.bob), by: .ann).isEmpty)
     }
 
+    /// What's said to its bots has no answer until one replies, or its round ends with none: it's
+    /// kept in the order it was said, for a bot that joins again. What's said to someone else never
+    /// waits, and a reset, or its bot leaving, leaves nothing waiting.
+    @Test
+    func whatsSaidToItsBotsWaitsUntilItsAnswered() throws {
+        var record = ConversationState(conversationID: conversationID)
+        let bot = BotID.bot()
+        for event in try record.starting(with: bot, by: .ann) { record.apply(event) }
+        func say(_ text: String, in round: RoundID?) -> InboundMessage {
+            let message = InboundMessage(
+                conversationID: conversationID, participantID: ParticipantID("ann"), person: .ann, text: text,
+                receivedAt: Date(timeIntervalSince1970: 1))
+            for event in record.saying(message, answeredIn: round) { record.apply(event) }
+            return message
+        }
+        let (first, second, third) = (RoundID(), RoundID(), RoundID())
+        let dinner = say("plan dinner", in: first)
+        let wine = say("and wine", in: second)
+        _ = say("thanks, Bob", in: nil)
+        #expect(record.unanswered == [UnansweredRound(id: first, message: dinner), UnansweredRound(id: second, message: wine)])
+
+        let reply = BotReply(turnID: first, bot: bot, reply: ConversationReply("pasta")!, at: Date(timeIntervalSince1970: 2))
+        for event in record.replying(reply) { record.apply(event) }
+        #expect(record.unanswered.map(\.id) == [second])
+        // The same reply again changes nothing.
+        #expect(record.replying(reply).isEmpty)
+
+        let failed = BotFailure(
+            turnID: second, bot: bot, failure: ConversationFailure(kind: .model, message: "no model"),
+            at: Date(timeIntervalSince1970: 3))
+        for event in record.failing(failed) { record.apply(event) }
+        #expect(record.unanswered.isEmpty)
+
+        _ = say("dessert?", in: third)
+        record.apply(.reset)
+        #expect(record.unanswered.isEmpty)
+        _ = say("dessert, then", in: RoundID())
+        record.apply(.left(.bot(bot)))
+        #expect(record.unanswered.isEmpty)
+    }
+
     /// What's said is kept with who said it: the person who wrote it, and the bot that replied.
     @Test
     func historyKeepsWhoSaidIt() throws {

@@ -533,6 +533,9 @@ public struct ConversationState: Hashable, Codable, Sendable {
     public internal(set) var title: ConversationTitle?
     /// Its bots' replies none of those following it has taken yet.
     public internal(set) var pendingReplies: [BotReply] = []
+    /// What was said to its bots and has no answer yet, in the order it was said: told again to a
+    /// bot that joins it, as one that started over does.
+    public internal(set) var unanswered: [UnansweredRound] = []
     public internal(set) var history: [ConversationHistoryEntry] = []
     /// Why its bots' last turn ended with no reply, until one replies again.
     public internal(set) var lastFailure: ConversationFailure?
@@ -557,14 +560,20 @@ public struct ConversationState: Hashable, Codable, Sendable {
 
         case .left(let participant):
             participants.remove(participant)
+            // With no bot in it, nothing said to one is answered.
+            if bots.isEmpty { unanswered.removeAll() }
 
         case .titled(let title):
             self.title = title
 
-        case .said(let message, _):
+        case .said(let message, let round):
             appendUserMessage(message)
+            if let round, !unanswered.contains(where: { $0.id == round }) {
+                unanswered.append(UnansweredRound(id: round, message: message))
+            }
 
         case .replied(let reply):
+            unanswered.removeAll { $0.id == reply.turnID }
             if !pendingReplies.contains(where: { $0.turnID == reply.turnID }) { pendingReplies.append(reply) }
             lastFailure = nil
             appendHistory(
@@ -573,6 +582,7 @@ public struct ConversationState: Hashable, Codable, Sendable {
                     author: .bot(reply.bot), at: reply.at))
 
         case .unanswered(let failed):
+            unanswered.removeAll { $0.id == failed.turnID }
             lastFailure = failed.failure
             appendHistory(
                 ConversationHistoryEntry(
@@ -589,12 +599,14 @@ public struct ConversationState: Hashable, Codable, Sendable {
                     at: post.at))
 
         case .reset:
+            unanswered.removeAll()
             pendingReplies.removeAll(keepingCapacity: true)
             history.removeAll(keepingCapacity: true)
             lastFailure = nil
 
         case .deleted:
             life = .deleted
+            unanswered.removeAll()
             pendingReplies.removeAll(keepingCapacity: true)
 
         case .noted(let message):
@@ -876,6 +888,12 @@ extension ConversationState {
 }
 
 /// A reply one of its bots said in a conversation, in a turn of its own.
+/// Something said to a conversation's bots, with the round it's answered in, while it has no answer.
+public struct UnansweredRound: Hashable, Codable, Sendable {
+    public let id: RoundID
+    public let message: InboundMessage
+}
+
 public struct BotReply: Hashable, Codable, Sendable {
     public let turnID: RoundID
     public let bot: BotID
