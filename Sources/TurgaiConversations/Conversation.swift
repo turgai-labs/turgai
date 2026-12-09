@@ -295,6 +295,13 @@ public distributed actor Conversation {
         switch message {
         case .join:
             try await receive(Following.join, from: participant)
+            // One of its bots is told again what was said to it and has no answer yet, in the order
+            // it was said: a bot keeps nothing, so one that started over learns it here.
+            guard case .bot(let bot) = try await participant.participant, state.bots.contains(bot) else { return }
+            let address = conversationID.address(in: home)
+            for round in state.unanswered {
+                _ = try await participant.told(.said(round.message, answeredIn: round.id), in: address)
+            }
         case .disconnect:
             try await receive(Following.disconnect, from: participant)
         case .message(let said):
