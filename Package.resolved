@@ -1,5 +1,5 @@
 {
-  "originHash" : "98a9a17995e7f672b907294f0538e37977bd333f3231163274479e70cb6a91db",
+  "originHash" : "4a92f0b707f643f00602d66e2a8edb5cd9b7746fce041fb553bf8086ebc13a94",
   "pins" : [
     {
       "identity" : "any-speech-model",
@@ -7,7 +7,7 @@
       "location" : "https://github.com/turgai-labs/any-speech-model.git",
       "state" : {
         "branch" : "main",
-        "revision" : "bbf41443730014e91c9184ba0af33536bb0ea8b9"
+        "revision" : "d0d899978f67c3b08e06628a476aa13fc23acdff"
       }
     },
     {
