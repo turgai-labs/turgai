@@ -413,6 +413,8 @@ public enum ConversationEvent: Codable, Sendable, Equatable {
     /// One of its people said something in it: answered by its bots in the turn `answeredIn` when
     /// it's said to them, or to no one in particular; by no one otherwise.
     case said(InboundMessage, answeredIn: RoundID?)
+    /// An admin answered what one of its bots asked its space: the bot goes on from it in a round.
+    case answered(AccessRequest, AccessAnswer, by: Person, answeredIn: RoundID)
     /// One of its bots replied, in a turn of its own: kept until one of those following it takes it.
     case replied(BotReply)
     /// One of its bots' turns ended with no reply, as it says why.
@@ -569,7 +571,12 @@ public struct ConversationState: Hashable, Codable, Sendable {
         case .said(let message, let round):
             appendUserMessage(message)
             if let round, !unanswered.contains(where: { $0.id == round }) {
-                unanswered.append(UnansweredRound(id: round, message: message))
+                unanswered.append(UnansweredRound(id: round, opening: .said(message)))
+            }
+
+        case .answered(let request, let answer, let person, let round):
+            if !unanswered.contains(where: { $0.id == round }) {
+                unanswered.append(UnansweredRound(id: round, opening: .answered(request, answer, by: person)))
             }
 
         case .replied(let reply):
@@ -673,6 +680,17 @@ public struct ConversationState: Hashable, Codable, Sendable {
     public func saying(_ message: InboundMessage, answeredIn turnID: RoundID?) -> [ConversationEvent] {
         history.contains { $0.id == "message:\(message.id.rawValue.uuidString)" }
             ? [] : [.said(message, answeredIn: turnID)]
+    }
+
+    /// The round `answer`, an admin's to `request`, opens for its bots, under the request's own id:
+    /// none when it has opened already, or it has no bot to go on from it.
+    public func answering(_ request: AccessRequest, _ answer: AccessAnswer, by person: Person) -> [ConversationEvent] {
+        let round = RoundID(rawValue: request.id.rawValue)
+        let key = round.rawValue.uuidString
+        guard !bots.isEmpty, !unanswered.contains(where: { $0.id == round }),
+            !history.contains(where: { $0.id == "reply:\(key)" || $0.id == "failure:\(key)" })
+        else { return [] }
+        return [.answered(request, answer, by: person, answeredIn: round)]
     }
 
     /// `reply`, one of its bots' in a turn of its own: none when it's been said already, or the bot
@@ -840,7 +858,7 @@ public enum OutboundEvent: Hashable, Codable, Sendable {
     /// Someone asked its space's admins for access: each link shows it to them.
     case asked(conversationID: ConversationID, AccessRequest)
     /// An admin answered it: every link hears the answer, so each stops asking.
-    case answered(conversationID: ConversationID, AccessRequest, AccessAnswer, by: Person)
+    case answered(conversationID: ConversationID, AccessRequest, AccessAnswer, by: Person, answeredIn: RoundID?)
     case notice(conversationID: ConversationID, turnID: RoundID?, text: String)
     /// One of its space's objects posted in it.
     case posted(conversationID: ConversationID, ObjectPost)
@@ -869,7 +887,7 @@ extension OutboundEvent {
         switch self {
         case .said(let message, _): message.conversationID
         case .reply(let reply): reply.conversationID
-        case .asked(let conversation, _), .answered(let conversation, _, _, _), .notice(let conversation, _, _),
+        case .asked(let conversation, _), .answered(let conversation, _, _, _, _), .notice(let conversation, _, _),
             .noticeWithActions(let conversation, _, _, _), .reset(let conversation), .noted(let conversation, _),
             .unnoted(let conversation, _), .stopped(let conversation, _), .left(let conversation, _),
             .deleted(let conversation), .posted(let conversation, _):
@@ -888,10 +906,17 @@ extension ConversationState {
 }
 
 /// A reply one of its bots said in a conversation, in a turn of its own.
-/// Something said to a conversation's bots, with the round it's answered in, while it has no answer.
+/// A round of a conversation its bots haven't answered yet: its id, and what opened it.
 public struct UnansweredRound: Hashable, Codable, Sendable {
+    /// What opens a round: something one of its people said to its bots; or an admin's answer to
+    /// what a bot asked its space in an earlier round, which the bot goes on from.
+    public enum Opening: Hashable, Codable, Sendable {
+        case said(InboundMessage)
+        case answered(AccessRequest, AccessAnswer, by: Person)
+    }
+
     public let id: RoundID
-    public let message: InboundMessage
+    public let opening: Opening
 }
 
 public struct BotReply: Hashable, Codable, Sendable {
