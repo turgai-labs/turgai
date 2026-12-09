@@ -30,6 +30,8 @@ let package = Package(
             traits: ["ClusterSystem"]),
         .package(url: "https://github.com/akbashev/cluster-durable-workflows.git", branch: "turgai-integration"),
         .package(url: "https://github.com/turgai-labs/cluster-running-actors.git", branch: "main"),
+        // Speech on the device, for the apps: what's said is heard, and what's answered is spoken, there.
+        .package(url: "https://github.com/turgai-labs/any-speech-model.git", branch: "main", traits: ["LocalSpeech"]),
         // Objects are Swift actors, checked as Swift checks them and run by Doppel.
         .package(url: "https://github.com/turgai-labs/doppel.git", branch: "main"),
         .package(url: "https://github.com/turgai-labs/mosaic.git", branch: "main"),
@@ -416,6 +418,8 @@ let package = Package(
             dependencies: [
                 "TurgaiDesign",
                 "TurgaiModels",
+                .product(name: "AnySpeechModel", package: "any-speech-model"),
+                .product(name: "LocalSpeech", package: "any-speech-model"),
                 .product(name: "ComposableArchitecture", package: "swift-composable-architecture"),
                 .product(name: "Mosaic", package: "mosaic"),
                 .product(name: "MosaicSwiftUI", package: "mosaic"),

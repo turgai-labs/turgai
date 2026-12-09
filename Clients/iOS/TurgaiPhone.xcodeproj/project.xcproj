@@ -70,6 +70,8 @@
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation": "YES",
         "INFOPLIST_KEY_UISupportedInterfaceOrientations": "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight",
         "INFOPLIST_KEY_NSLocalNetworkUsageDescription": "Turgai talks to your Turgai server on this network.",
+        "INFOPLIST_KEY_NSMicrophoneUsageDescription": "Turgai listens while you talk with a bot. What you say is turned into text on this device.",
+        "INFOPLIST_KEY_NSSpeechRecognitionUsageDescription": "Turgai turns what you say to a bot into text, on this device.",
         "INFOPLIST_KEY_CFBundleDisplayName": "Turgai",
         "LD_RUNPATH_SEARCH_PATHS": [
           "$(inherited)",

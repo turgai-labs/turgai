@@ -55,7 +55,7 @@ package struct ChatView: View {
                 presentation: .init(
                     writing: store.writing, error: store.error?.message, suggestions: store.shownSuggestions,
                     keysPickSuggestions: store.keysPickSuggestions, button: store.composerButton,
-                    canSend: store.canSend),
+                    canSend: store.canSend, call: store.call, canCall: store.canSay),
                 draft: $store.draft, selection: $store.draftSelection, focused: $composerFocused,
                 actions: composerActions)
         }
@@ -75,7 +75,7 @@ package struct ChatView: View {
         Composer.Actions(
             submit: { send(.submitted) }, newLine: { send(.newLineTyped) },
             moveMark: { send(.markMoved(by: $0)) }, send: { send(.sendTapped) },
-            stop: { send(.stopTapped) }, mention: { send(.mentioned($0)) })
+            stop: { send(.stopTapped) }, call: { send(.callTapped) }, mention: { send(.mentioned($0)) })
     }
 }
 
@@ -103,6 +103,9 @@ private struct ChatFoot: View {
         let keysPickSuggestions: Bool
         let button: ChatFeature.ComposerButton
         let canSend: Bool
+        /// The spoken conversation held in it, and whether one can be.
+        let call: ChatFeature.Call
+        let canCall: Bool
     }
 
     let presentation: Presentation
@@ -123,6 +126,12 @@ private struct ChatFoot: View {
         case .composer?:
             ScreenFoot {
                 if let error = presentation.error { FloatingProblem(error) }
+                switch presentation.call {
+                case .off: EmptyView()
+                case .starting: FloatingNote("Getting ready to listen…")
+                case .on(let hearing): FloatingNote(hearing.isEmpty ? "Listening…" : hearing)
+                case .failed(let why): FloatingProblem("The call ended: \(why)")
+                }
                 if !presentation.suggestions.isEmpty {
                     Suggestions(suggestions: presentation.suggestions, pick: actions.mention)
                 }
@@ -131,7 +140,10 @@ private struct ChatFoot: View {
                         draft: $draft, selection: $selection, focused: focused,
                         keysPickSuggestions: presentation.keysPickSuggestions, actions: actions)
                 } action: {
-                    SendOrStop(button: presentation.button, canSend: presentation.canSend, actions: actions)
+                    HStack {
+                        CallButton(call: presentation.call, canCall: presentation.canCall, action: actions.call)
+                        SendOrStop(button: presentation.button, canSend: presentation.canSend, actions: actions)
+                    }
                 }
             }
         }
@@ -149,6 +161,8 @@ private enum Composer {
         let moveMark: (Int) -> Void
         let send: () -> Void
         let stop: () -> Void
+        /// The call's button: starts a spoken conversation, or ends the one held.
+        let call: () -> Void
         /// Someone picked from `@`'s suggestions.
         let mention: (ParticipantSummary) -> Void
     }
@@ -185,6 +199,26 @@ private struct MessageField: View {
         guard keysPickSuggestions else { return .ignored }
         action()
         return .handled
+    }
+}
+
+/// The call's button: starts a spoken conversation in the open one, or ends the one held.
+private struct CallButton: View {
+    let call: ChatFeature.Call
+    let canCall: Bool
+    let action: () -> Void
+
+    var body: some View {
+        if call.isHeld {
+            Button(action: action) { Image(systemName: "phone.down.fill") }
+                .help("End the call")
+                .accessibilityLabel("End Call")
+        } else {
+            Button(action: action) { Image(systemName: "waveform") }
+                .disabled(!canCall)
+                .help("Talk with it")
+                .accessibilityLabel("Start Call")
+        }
     }
 }
 
