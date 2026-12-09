@@ -80,6 +80,37 @@ public struct RoundID: Hashable, Codable, Sendable {
     }
 }
 
+extension RoundID {
+    /// The round `message` opens: made from the message's id, so the same message always opens the
+    /// same round, but not that id itself, which the message is known by. A round's own id is what
+    /// its reply is known by.
+    public init(openedBy message: MessageID) {
+        self.init(rawValue: message.rawValue.counterpart)
+    }
+}
+
+extension MessageID {
+    /// The message that opens the round `round`: the other way round from ``RoundID/init(openedBy:)``.
+    public init(opening round: RoundID) {
+        self.init(rawValue: round.rawValue.counterpart)
+    }
+}
+
+extension UUID {
+    /// The id paired with this one: each is the other's, and never itself. It tells a message from
+    /// the round it opens while either gives the other.
+    fileprivate var counterpart: UUID {
+        let mask: [UInt8] = Array("turgai-round-id!".utf8)
+        var bytes = withUnsafeBytes(of: uuid) { Array($0) }
+        for index in bytes.indices { bytes[index] ^= mask[index] }
+        return UUID(
+            uuid: (
+                bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7], bytes[8], bytes[9],
+                bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+            ))
+    }
+}
+
 /// Stable event-store identity for a conversation.
 ///
 /// The raw string is used only at the EventSourcing boundary. Keeping the
