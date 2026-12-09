@@ -238,6 +238,9 @@ extension Round.Message {
                     id: $0.id.rawValue, kind: $0.kind == .image ? .image : .file, filename: $0.filename,
                     mimeType: $0.mimeType)
             },
+            context: message.context.map {
+                Round.Fact(kind: $0.kind, description: $0.description, reference: $0.reference)
+            },
             at: message.receivedAt)
     }
 }

@@ -26,13 +26,13 @@ extension Round.ID {
 }
 
 extension Round {
-    /// What its bot's agent is given for it: what was said, with what's attached; or the admin's
-    /// answer, said with exactly what it answers.
+    /// What its bot's agent is given for it: what was said, with what's attached and what was so
+    /// when it was; or the admin's answer, said with exactly what it answers.
     var input: RoundInput {
         switch opening {
-        case .said(let message): RoundInput(id: InputID(id), content: HailConversationInput(message: message).content)
+        case .said(let message): RoundInput(id: InputID(id), content: RoundInput.Content(message).given)
         case .answered(let request, let answer):
-            RoundInput(id: InputID(id), content: answer.said(about: request.request))
+            RoundInput(id: InputID(id), content: GeneratedContent(answer.said(about: request.request)))
         }
     }
 }
@@ -40,7 +40,70 @@ extension Round {
 /// A round, as the agent is given it: under the round's id, so one given again isn't answered twice.
 struct RoundInput: ConvertibleToGeneratedContent, Codable, Sendable, Identifiable {
     let id: InputID
-    let content: String
+    /// What the agent reads: the words alone, for something said with nothing else to tell.
+    let content: GeneratedContent
 
-    var generatedContent: GeneratedContent { GeneratedContent(content) }
+    var generatedContent: GeneratedContent { content }
+}
+
+extension RoundInput {
+    /// Something said, as the agent reads it when there's more to it than its words.
+    @Generable
+    struct Content: Sendable {
+        @Guide(description: "What the person said")
+        let text: String
+        @Guide(description: "What was so when they said it, as their app tells it: how it was said, or what they pointed at")
+        let context: [Fact]?
+        @Guide(description: "What they attached: read one with the tools that take its id")
+        let attachments: [Attachment]?
+
+        /// `message`, as the agent reads it.
+        init(_ message: Round.Message) {
+            text = message.text.trimmed()
+            context = message.context.isEmpty ? nil : message.context.map(Fact.init)
+            attachments = message.attachments.isEmpty ? nil : message.attachments.map(Attachment.init)
+        }
+    }
+
+    /// Something that was so when a message was said.
+    @Generable
+    struct Fact: Sendable {
+        @Guide(description: "What kind of fact it is, such as call or object")
+        let kind: String
+        @Guide(description: "The fact, in words")
+        let description: String
+        @Guide(description: "The id of what it points at, to pass to tools: absent when it points at nothing")
+        let reference: String?
+
+        init(_ fact: Round.Fact) {
+            kind = fact.kind
+            description = fact.description
+            reference = fact.reference
+        }
+    }
+
+    /// Something attached to a message.
+    @Generable
+    struct Attachment: Sendable {
+        @Guide(description: "Its id, as tools take it")
+        let attachment_id: String
+        @Guide(description: "image or file")
+        let kind: String
+        let filename: String?
+        let mime_type: String?
+
+        init(_ attachment: TurgaiBots.Attachment) {
+            attachment_id = attachment.id
+            kind = attachment.kind.rawValue
+            filename = attachment.filename
+            mime_type = attachment.mimeType
+        }
+    }
+}
+
+extension RoundInput.Content {
+    /// What the agent is given: the words alone when there's nothing else to tell, as typed.
+    var given: GeneratedContent {
+        context == nil && attachments == nil ? GeneratedContent(text) : generatedContent
+    }
 }

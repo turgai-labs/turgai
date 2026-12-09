@@ -36,38 +36,6 @@ extension AgentTurnID {
     }
 }
 
-/// The only Hail input used by the conversation adapter, without Telegram (or any
-/// other channel) types. What the agent reads is what was said, and its
-/// attachments: where things are now is reached through its tools.
-struct HailConversationInput: ConvertibleToGeneratedContent, Codable, Sendable {
-    let content: String
-
-    init(message: Round.Message) {
-        let text = message.text.trimmed()
-        let attachmentLines = message.attachments.map { attachment in
-            var details = "- kind: \(attachment.kind.rawValue)\n  attachment_id: \(attachment.id)"
-            if let filename = attachment.filename {
-                details += "\n  filename: \(filename)"
-            }
-            if let mimeType = attachment.mimeType {
-                details += "\n  mime_type: \(mimeType)"
-            }
-            return details
-        }
-
-        switch (attachmentLines.isEmpty, text.isEmpty) {
-        case (true, _):
-            self.content = text
-        case (false, true):
-            self.content = "Attachments:\n" + attachmentLines.joined(separator: "\n")
-        case (false, false):
-            self.content = text + "\n\nAttachments:\n" + attachmentLines.joined(separator: "\n")
-        }
-    }
-
-    var generatedContent: GeneratedContent { GeneratedContent(content) }
-}
-
 /// What an agent does in a turn, translated into values that can be consumed by the application
 /// layer. Hail's own run events stay inside this target.
 public enum HailModelEvent: Sendable {
