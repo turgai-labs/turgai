@@ -30,6 +30,25 @@ package enum BubbleTone: Sendable {
     var alignment: Alignment { self == .yours ? .trailing : .leading }
 }
 
+/// Whether a message has reached where it's said, or is still on its way.
+package enum BubbleDelivery: Equatable, Sendable {
+    case said
+    case sending
+}
+
+/// Where a message stands in its run: it starts one, from someone else or after a while, or carries
+/// one on.
+package enum RunPosition: Equatable, Sendable {
+    case starts
+    case continues
+}
+
+/// Whether a floating menu's item is the one Return picks.
+package enum MenuMark: Equatable, Sendable {
+    case picked
+    case plain
+}
+
 /// A message: its words on a stamp of its tone, leaning by `lean`, its words upright, as wide as a
 /// comfortable line of them; over it, its caption; faded while it's on its way. What's `beside` it
 /// sits just after its end on a Mac; on a phone, where its end can be the screen's, just after its
@@ -41,18 +60,18 @@ package struct MessageBubble<Beside: View>: View {
     let lean: Lean
     /// Who said it and when, over the first of a run; nothing over the rest.
     let caption: String?
-    let sending: Bool
+    let delivery: BubbleDelivery
     let beside: Beside
 
     package init(
-        _ words: Text, tone: BubbleTone, lean: Lean, caption: String?, sending: Bool,
+        _ words: Text, tone: BubbleTone, lean: Lean, caption: String?, delivery: BubbleDelivery,
         @ViewBuilder beside: () -> Beside
     ) {
         self.words = words
         self.tone = tone
         self.lean = lean
         self.caption = caption
-        self.sending = sending
+        self.delivery = delivery
         self.beside = beside()
     }
 
@@ -85,7 +104,7 @@ package struct MessageBubble<Beside: View>: View {
                 }
                 .frame(maxWidth: readable, alignment: tone.alignment)
         }
-        .opacity(sending ? 0.55 : 1)
+        .opacity(delivery.opacity)
         .frame(maxWidth: .infinity, alignment: tone.alignment)
     }
 }
@@ -96,16 +115,16 @@ package struct MessageBubble<Beside: View>: View {
 package struct MessageRuns<Data: RandomAccessCollection, Row: View, Foot: View>: View
 where Data.Element: Identifiable {
     let data: Data
-    let startsRun: (Data.Element) -> Bool
+    let position: (Data.Element) -> RunPosition
     let row: (Data.Element) -> Row
     let foot: Foot
 
     package init(
-        _ data: Data, startsRun: @escaping (Data.Element) -> Bool, @ViewBuilder row: @escaping (Data.Element) -> Row,
-        @ViewBuilder foot: () -> Foot
+        _ data: Data, position: @escaping (Data.Element) -> RunPosition,
+        @ViewBuilder row: @escaping (Data.Element) -> Row, @ViewBuilder foot: () -> Foot
     ) {
         self.data = data
-        self.startsRun = startsRun
+        self.position = position
         self.row = row
         self.foot = foot()
     }
@@ -116,7 +135,7 @@ where Data.Element: Identifiable {
         VStack(alignment: .leading, spacing: Spacing.medium) {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(data) { item in
-                    row(item).padding(.top, startsRun(item) ? Spacing.medium : Spacing.tight)
+                    row(item).padding(.top, position(item).gap)
                 }
             }
             foot
@@ -267,12 +286,12 @@ package struct FloatingMenu<Content: View>: View {
 /// An item of a floating menu: what it shows across it, marked while it's the one Return picks;
 /// pressed, picked.
 package struct FloatingMenuItem<Label: View>: View {
-    let marked: Bool
+    let mark: MenuMark
     let pick: () -> Void
     let label: Label
 
-    package init(marked: Bool, pick: @escaping () -> Void, @ViewBuilder label: () -> Label) {
-        self.marked = marked
+    package init(mark: MenuMark, pick: @escaping () -> Void, @ViewBuilder label: () -> Label) {
+        self.mark = mark
         self.pick = pick
         self.label = label()
     }
@@ -282,10 +301,7 @@ package struct FloatingMenuItem<Label: View>: View {
             HStack(spacing: Spacing.small) { label }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(Spacing.small)
-                .background(
-                    marked ? Color.turgaiAccent.opacity(0.15) : .clear,
-                    in: .rect(cornerRadius: Corner.panel - Spacing.small)
-                )
+                .background(mark.ground, in: .rect(cornerRadius: Corner.panel - Spacing.small))
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -305,4 +321,34 @@ private struct GlyphFrame: ViewModifier {
 extension View {
     /// Set as a glyph beside words, at their size; pressed anywhere a finger's worth around it.
     package func glyph() -> some View { modifier(GlyphFrame()) }
+}
+
+extension BubbleDelivery {
+    /// How strongly it's drawn: faded while it's on its way.
+    fileprivate var opacity: Double {
+        switch self {
+        case .said: 1
+        case .sending: 0.55
+        }
+    }
+}
+
+extension RunPosition {
+    /// The room above a message: a run's close together, a new run apart.
+    fileprivate var gap: CGFloat {
+        switch self {
+        case .starts: Spacing.medium
+        case .continues: Spacing.tight
+        }
+    }
+}
+
+extension MenuMark {
+    /// What's behind an item: the accent's tint where Return picks it.
+    fileprivate var ground: Color {
+        switch self {
+        case .picked: Color.turgaiAccent.opacity(0.15)
+        case .plain: .clear
+        }
+    }
 }

@@ -13,6 +13,8 @@ struct MainWindow: View {
     @Environment(\.openWindow) private var openWindow
     /// What opens zooming out of where it was asked for.
     @Namespace private var zoom
+    /// The field with the keyboard: the conversation's, as the chat says.
+    @FocusState private var focus: ChatFeature.Place?
 
     var body: some View {
         // A step each, so each is type-checked on its own.
@@ -26,7 +28,9 @@ struct MainWindow: View {
                 PageTiles(store: store.scope(\.pages, action: \.pages), zoom: zoom, open: opening.page)
             }
         }
-        let conversation = ChatView(title: store.sidebar.openTitle, store: store.scope(\.chat, action: \.chat))
+        let conversation = ChatView(
+            title: store.sidebar.openTitle, place: .column, focus: $focus, call: store.call.line,
+            store: store.scope(\.chat, action: \.chat))
             .safeAreaInset(edge: .top) {
                 if let reason = store.sessionNotKept {
                     SessionNotKeptNote(reason: reason) { send(.sessionNotKeptDismissed) }
@@ -38,6 +42,7 @@ struct MainWindow: View {
             conversation
         }
         .toolbar { WindowToolbar(initial: store.profile.initial, name: store.profile.currentUser?.name) }
+        .bind($store.chat.focus, to: $focus)
         // The space's field, behind the whole window.
         .background { WorkingField(hue: store.sidebar.shownSpaceHue) }
         // What the agent did for a reply, beside the window's sides.

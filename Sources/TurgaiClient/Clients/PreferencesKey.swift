@@ -1,4 +1,5 @@
 import ComposableArchitecture
+import Foundation
 import OSLog
 import TurgaiModels
 
@@ -6,15 +7,17 @@ import TurgaiModels
 private let log = Logger(subsystem: "Turgai", category: "preferences")
 
 extension SharedKey where Self == PreferencesKey.Default {
-    /// The signed-in person's preferences, the same on each of their devices: what the server says
-    /// they are, and each change it tells; set, they're sent to it. Nothing while signed out.
+    /// The person's preferences: those kept with their account, as the server says they are and each
+    /// change it tells, sent to it as they're set, and none while signed out; and those kept on this
+    /// device, kept here.
     package static var preferences: Self {
         Self[PreferencesKey(), default: Preferences()]
     }
 }
 
-/// The signed-in person's preferences, followed and set on the app's one connection: followed
-/// again for whoever ``AuthClient`` says signs in next, and forgotten as they sign out.
+/// The person's preferences: those kept with their account followed and set on the app's one
+/// connection, followed again for whoever ``AuthClient`` says signs in next and forgotten as they
+/// sign out; those kept on this device, in its storage.
 package struct PreferencesKey: SharedKey {
     package struct ID: Hashable {}
 
@@ -22,24 +25,34 @@ package struct PreferencesKey: SharedKey {
 
     private let chat: LiveClient
     private let auth: AuthClient
-    /// What the server last said they are, and who's told what it says.
+    /// The device's storage: safe across threads, as Apple documents it, though not marked so.
+    private let storage: UncheckedSendable<UserDefaults>
+    /// What the server last said those kept with their account are, and who's told what they are.
     private let heard = LockIsolated(Heard())
 
     private struct Heard {
-        var preferences = Preferences()
+        var account = TurgaiModels.Preferences()
         var subscriber: SharedSubscriber<Preferences>?
     }
+
+    /// Where the main language is kept on this device.
+    private static let mainLanguageKey = "mainLanguage"
 
     init() {
         @Dependency(\.chat) var chat
         @Dependency(\.auth) var auth
+        @Dependency(\.defaultAppStorage) var storage
         self.chat = chat
         self.auth = auth
+        self.storage = UncheckedSendable(storage)
     }
 
-    /// What they are comes as they're followed.
+    /// The main language, as this device keeps it now.
+    private var mainLanguage: String? { storage.value.string(forKey: Self.mainLanguageKey) }
+
+    /// What's kept on this device at once; what's kept with their account as it's followed.
     package func load(context: LoadContext<Preferences>, continuation: LoadContinuation<Preferences>) {
-        continuation.resumeReturningInitialValue()
+        continuation.resume(returning: Preferences(mainLanguage: mainLanguage))
     }
 
     /// What the server says they are, followed while someone's signed in: from the start again for
@@ -48,22 +61,22 @@ package struct PreferencesKey: SharedKey {
         context: LoadContext<Preferences>, subscriber: SharedSubscriber<Preferences>
     ) -> SharedSubscription {
         heard.withValue { $0.subscriber = subscriber }
-        let task = Task { [chat, auth, heard] in
+        let task = Task { [chat, auth, heard, self] in
             var following: Task<Void, Never>?
             for await session in await auth.sessions() {
                 following?.cancel()
                 guard session != nil else {
-                    heard.withValue { $0.preferences = Preferences() }
-                    subscriber.yield(Preferences())
+                    heard.withValue { $0.account = TurgaiModels.Preferences() }
+                    subscriber.yield(Preferences(mainLanguage: mainLanguage))
                     continue
                 }
                 following = Task {
                     do throws(ScreenFailure) {
                         try await chat.following(.preferences) { told in
                             for await event in told {
-                                guard case .preferences(let preferences) = event.payload else { continue }
-                                heard.withValue { $0.preferences = preferences }
-                                subscriber.yield(preferences)
+                                guard case .preferences(let account) = event.payload else { continue }
+                                heard.withValue { $0.account = account }
+                                subscriber.yield(Preferences(account: account, mainLanguage: mainLanguage))
                             }
                         }
                     } catch {
@@ -77,23 +90,20 @@ package struct PreferencesKey: SharedKey {
         return SharedSubscription { task.cancel() }
     }
 
-    /// What `value` sets that the server doesn't say yet, sent: not kept, they're what the server
-    /// says again.
+    /// What `value` sets: those kept on this device, kept here; those kept with their account that
+    /// the server doesn't say yet, sent, and not kept, they're what the server says again.
     package func save(_ value: Preferences, context: SaveContext, continuation: SaveContinuation) {
-        let was = heard.withValue { $0.preferences }
-        let orders = value.pageOrder?.filter { was.pageOrder?[$0.key] != $0.value } ?? [:]
-        let change = Preferences(
-            pageOrder: orders.isEmpty ? nil : orders,
-            speakingOver: value.speakingOver == was.speakingOver ? nil : value.speakingOver)
-        guard change != Preferences() else { return continuation.resume() }
-        Task { [chat, heard] in
+        storage.value.set(value.mainLanguage, forKey: Self.mainLanguageKey)
+        let change = value.accountChange(from: heard.withValue { $0.account })
+        guard change != TurgaiModels.Preferences() else { return continuation.resume() }
+        Task { [chat, heard, self] in
             do {
                 try await chat.perform(.setPreferences(change))
                 continuation.resume()
             } catch {
                 log.error("Not kept: \(error, privacy: .public)")
-                let (said, subscriber) = heard.withValue { ($0.preferences, $0.subscriber) }
-                subscriber?.yield(said)
+                let (said, subscriber) = heard.withValue { ($0.account, $0.subscriber) }
+                subscriber?.yield(Preferences(account: said, mainLanguage: mainLanguage))
                 continuation.resume(throwing: error)
             }
         }

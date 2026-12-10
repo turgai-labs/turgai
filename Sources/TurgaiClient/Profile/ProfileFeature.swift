@@ -53,8 +53,8 @@ package struct ProfileFeature {
         /// What speaking over a bot does: cutting in, until they choose otherwise.
         package var speakingOver: SpeakingOver { preferences.speakingOver ?? .interrupts }
 
-        /// The main language they talk with bots in, on this device: none for the device's own.
-        @Shared(.mainLanguage) package var mainLanguage
+        /// The main language they talk with bots in, kept on this device: none for the device's own.
+        package var mainLanguage: String? { preferences.mainLanguage }
         /// The languages this device can hold a call in, once it says.
         package var languages: [CallLanguage] = []
         /// Whether this device can hold a call in their main language now: none until it says.
@@ -247,7 +247,7 @@ package struct ProfileFeature {
                     readReadiness(of: state.mainLanguage))
 
             case .view(.mainLanguagePicked(let picked)):
-                state.$mainLanguage.withLock { $0 = picked }
+                state.$preferences.withLock { $0.mainLanguage = picked }
                 state.languageReadiness = nil
                 state.languageProblem = nil
                 return readReadiness(of: picked)

@@ -63,9 +63,24 @@ package enum Palette {
     package static let inkOnSignal = Swatch(
         name: "Ink on a signal", use: "Letters on yellow and coral, in both themes.", light: 0x20313D, dark: 0x20313D)
 
+    // The conversation key's, in both themes, as the design's key has them.
+    package static let keyListening = Swatch(
+        name: "Key listening", use: "The conversation key's glass while it listens.", light: 0x3D5CF0, dark: 0x3D5CF0)
+    package static let keyThinking = Swatch(
+        name: "Key thinking", use: "The conversation key's dots while the agent works.", light: 0xFFB938, dark: 0xFFB938)
+    package static let keySpeaking = Swatch(
+        name: "Key speaking", use: "The conversation key's glass while the agent speaks.", light: 0x8B6CF6,
+        dark: 0x8B6CF6)
+    package static let keyCompleted = Swatch(
+        name: "Key completed", use: "The conversation key's check as something's finished.", light: 0x4FD58C,
+        dark: 0x4FD58C)
+    package static let keyError = Swatch(
+        name: "Key error", use: "The conversation key's cross as something's failed.", light: 0xFF5A4E, dark: 0xFF5A4E)
+
     package static let all: [Swatch] = [
         canvas, surface, accent, yellow, blue, coral, yellowDeep, blueDeep, coralDeep, bubbleYours, bubbleAgent,
-        bubbleSomeoneElse, inkOnSignal, widgetYellow, widgetCobalt, widgetInk, widgetPaper,
+        bubbleSomeoneElse, inkOnSignal, widgetYellow, widgetCobalt, widgetInk, widgetPaper, keyListening, keyThinking,
+        keySpeaking, keyCompleted, keyError,
     ]
 }
 

@@ -22,29 +22,26 @@ package struct ChatFeature {
         case disconnected(why: String)
     }
 
-    /// The composer's one button.
-    package enum ComposerButton: Equatable {
-        case send
+    /// The field's button: Stop while a reply's worked on and nothing new is typed; Send while
+    /// something is; Send, quiet, while there's nothing to send.
+    package enum FieldButton: Equatable {
         case stop
+        case send
+        case nothingToSend
     }
 
-    /// A spoken conversation in the open one: not held, starting, held, or why it isn't.
-    package enum Call: Equatable, Sendable {
-        case off
-        /// Asking for the microphone, and getting what hears ready.
-        case starting
-        /// Held: what's being said now, so far, or nothing while no one speaks.
-        case on(hearing: String)
-        /// It couldn't be held, or ended by itself, and why.
-        case failed(String)
+    /// Where the conversation is shown: in its column, or in the conversation key's sheet. Its
+    /// field there is the one with the keyboard.
+    package enum Place: Hashable, Sendable {
+        case column
+        case keySheet
+    }
 
-        /// Whether one is held, or being started.
-        package var isHeld: Bool {
-            switch self {
-            case .starting, .on: true
-            case .off, .failed: false
-            }
-        }
+    /// Who the `@` being typed could be: no one, while none's typed or none matches; or these, the one
+    /// Return picks named.
+    package enum Suggesting: Equatable {
+        case nobody
+        case some([ShownSuggestion], picked: ParticipantSummary)
     }
 
     /// What the bot is doing in the current turn.
@@ -54,6 +51,14 @@ package struct ChatFeature {
         package var activity: String?
         /// The reply so far, while it's typed.
         package var partial: ReplySoFar?
+
+        /// A message's link to the turn that made it: none, for what wasn't an agent's reply; or one,
+        /// open beside it or not.
+        package enum Link: Equatable, Sendable {
+            case none
+            case closed
+            case shown
+        }
     }
 
     /// What was said in a conversation, as it was told, and when that was: what its times are said
@@ -114,17 +119,11 @@ package struct ChatFeature {
         package var open: OpenConversation?
         /// What the agent did for one of its replies, shown beside it: none while none is.
         @Presents package var turnDetails: TurnDetails.State?
-        /// The spoken conversation in it, while one is held.
-        package var call = Call.off
-        /// The person's preferences: what speaking over the bot does in a call is among them.
-        @SharedReader(.preferences) package var preferences
-        /// The main language they talk with bots in, on this device: none for the device's own.
-        @SharedReader(.mainLanguage) package var mainLanguage
         /// What's typed to say in it.
         package var draft = ""
-        /// Whether the message field has the keyboard: it does as a conversation is brought up, ready
-        /// to say something in it, and keeps it from one conversation to the next.
-        package var composerFocused = false
+        /// Where the field with the keyboard is: where the conversation was brought up, ready to say
+        /// something in it, kept from one conversation to the next; none while it was put away.
+        package var focus: Place?
         /// Where the cursor is in the draft, or what's selected: none until the field says, or
         /// after the draft is changed here.
         package var draftSelection: TextSelection?
@@ -168,10 +167,9 @@ package struct ChatFeature {
                 let posted = message.author?.kind == .object
                 return shown(
                     message.id, whose: whose, text: message.text,
-                    name: posted
-                        ? message.author?.name : named ? (whose == .yours ? "You" : message.author?.name) : nil,
+                    name: posted ? message.author?.name : naming.name(whose == .yours ? "You" : message.author?.name),
                     when: Self.when(message.at, today: today), at: message.at, delivery: .said,
-                    hasTurn: whose == .agent && !posted)
+                    turn: posted ? Turn.Link.none : nil)
             }
         }
 
@@ -180,7 +178,7 @@ package struct ChatFeature {
         package var listed: [ListedMessage] {
             let all = said + (typing.map { [$0] } ?? []) + sending
             return all.indices.map { index in
-                ListedMessage(shown: all[index], startsRun: index == 0 || !all[index].continues(all[index - 1]))
+                ListedMessage(shown: all[index], position: index == 0 ? .starts : all[index].position(after: all[index - 1]))
             }
         }
 
@@ -190,7 +188,7 @@ package struct ChatFeature {
                 messages.contains { $0.id == typed.id }
                     ? nil
                     : shown(
-                        typed.id, whose: .agent, text: typed.text, name: named ? typed.author?.name : nil,
+                        typed.id, whose: .agent, text: typed.text, name: naming.name(typed.author?.name),
                         when: "typing…", at: nil, delivery: .said)
             }
         }
@@ -199,15 +197,16 @@ package struct ChatFeature {
         package var sending: [ShownMessage] {
             (open?.pending ?? []).filter { request in !messages.contains { $0.id == request.id } }.map { request in
                 shown(
-                    request.id, whose: .yours, text: request.text, name: named ? "You" : nil, when: "sending…",
+                    request.id, whose: .yours, text: request.text, name: naming.name("You"), when: "sending…",
                     at: nil, delivery: .sending)
             }
         }
 
         /// Whether a message says who said it: while more than one person is in it, or someone else
         /// has said something in it.
-        private var named: Bool {
+        private var naming: Naming {
             participants.filter { $0.kind == .person }.count > 1 || messages.contains { whose($0) == .someoneElse }
+                ? .named : .unnamed
         }
 
         /// Whose `message` is, as it's drawn.
@@ -219,16 +218,21 @@ package struct ChatFeature {
             }
         }
 
-        /// The message `id`: a reply of the agent's has the turn that made it, to open.
+        /// The message `id`: a reply of the agent's has the turn that made it, to open, shown or not,
+        /// unless `turn` says otherwise.
         private func shown(
             _ id: MessageID, whose: Whose, text: String, name: String?, when: String, at: Date?,
-            delivery: Delivery, hasTurn: Bool? = nil
+            delivery: Delivery, turn: Turn.Link? = nil
         ) -> ShownMessage {
             let caption = ((name.map { [$0] } ?? []) + [when]).joined(separator: " · ")
+            let link: Turn.Link =
+                switch whose {
+                case .agent: turnDetails?.reply == id ? .shown : .closed
+                case .yours, .someoneElse: .none
+                }
             return ShownMessage(
                 id: id, whose: whose, name: name, at: at, text: text, caption: caption, delivery: delivery,
-                hasTurn: hasTurn ?? (whose == .agent),
-                showsTurn: turnDetails?.reply == id)
+                turn: turn ?? link)
         }
 
         /// When `at` was, as a caption says it on `today`: its time that day, its weekday and time in
@@ -246,12 +250,15 @@ package struct ChatFeature {
             }
         }
 
-        /// Whether a reply is being worked on now, which can be stopped.
-        package var isReplying: Bool { turn != nil }
-
-        /// What the composer's button does: stop the reply being worked on while nothing new is
-        /// typed; otherwise send, a message sent meanwhile waiting its turn.
-        package var composerButton: ComposerButton { isReplying && !canSend ? .stop : .send }
+        /// What the field's button does: stop the reply being worked on while nothing new is typed;
+        /// otherwise send, a message sent meanwhile waiting its turn; quiet while there's nothing to.
+        package var fieldButton: FieldButton {
+            switch (turn, sendable) {
+            case (.some, nil): .stop
+            case (_, .some): .send
+            case (nil, nil): .nothingToSend
+            }
+        }
 
         /// What the agent is doing before its reply is typed: none while no turn runs, or once its
         /// reply shows.
@@ -287,15 +294,26 @@ package struct ChatFeature {
             }
         }
 
-        /// There's a connection to say something on, and a conversation that's open.
-        package var canSay: Bool {
-            guard case .connected = connection, open?.history.loaded != nil else { return false }
-            return true
+        /// The conversation a call can be held in: the one open on the connection, its messages read
+        /// yet or not, as what's heard goes to the conversation the connection has open; none while
+        /// there's no connection, or nothing's open.
+        package var talkingIn: ConversationID? {
+            guard case .connected = connection else { return nil }
+            return open?.id
         }
 
-        /// Something's typed, and it can be said.
-        package var canSend: Bool {
-            canSay && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        /// The conversation something can be said in: the one open, once what was said in it is read,
+        /// on a connection; none otherwise.
+        package var sayingIn: ConversationID? {
+            guard case .connected = connection, open?.history.loaded != nil else { return nil }
+            return open?.id
+        }
+
+        /// What's typed, to be sent, while it can be said: none while nothing is, or it can't.
+        package var sendable: String? {
+            let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard sayingIn != nil, !text.isEmpty else { return nil }
+            return text
         }
 
         /// The suggestion Return or Tab picks: the one marked, while it's still suggested, or else
@@ -303,9 +321,6 @@ package struct ChatFeature {
         package var picked: ParticipantSummary? {
             suggestions.first { $0 == marked } ?? suggestions.first
         }
-
-        /// Whether the arrow keys and Tab go to the suggestions: while one's there to pick.
-        package var keysPickSuggestions: Bool { picked != nil }
 
         /// Who the `@` being typed could be, whose name starts with what's typed after it: the
         /// participants but you, then the people in its space who aren't in it, whom mentioning
@@ -318,12 +333,13 @@ package struct ChatFeature {
             return (participants.filter { $0.id != you } + outside).filter { $0.name.lowercased().hasPrefix(typed) }
         }
 
-        /// The suggestions as they're shown: the one Return picks marked, and who'd join by it.
-        package var shownSuggestions: [ShownSuggestion] {
+        /// Who `@` could be, as they're shown: who'd join by being mentioned, and the one Return picks.
+        package var suggesting: Suggesting {
+            guard let picked else { return .nobody }
             let inIt = Set(participants.map(\.id))
-            return suggestions.map {
-                ShownSuggestion(participant: $0, isPicked: $0 == picked, joins: !inIt.contains($0.id))
-            }
+            return .some(
+                suggestions.map { ShownSuggestion(participant: $0, membership: inIt.contains($0.id) ? .member : .joins) },
+                picked: picked)
         }
 
         /// The `@` the draft ends in, with what's typed after it: none when it doesn't end in one.
@@ -353,20 +369,14 @@ package struct ChatFeature {
         /// What the agent did for a reply, shown beside it.
         case turnDetails(PresentationAction<TurnDetails.Action>)
         case disconnect
-        /// The conversation is on top now, as they asked for it: its field has the keyboard, in the
-        /// same change, which is when SwiftUI moves focus along with it.
-        case broughtUp
+        /// The conversation is on top now in `place`, as they asked for it: its field there has the
+        /// keyboard, in the same change, which is when SwiftUI moves focus along with it.
+        case broughtUp(Place)
         /// The conversation is out of sight: its field has no keyboard.
         case putAway
         case received(LiveEvent)
         case closed(why: String)
         case sendFailed(SendMessageRequest)
-        /// The call started: it hears.
-        case callStarted
-        /// Something happened in the call.
-        case callEvent(CallEvent)
-        /// The call is over: by itself, with why, when it failed.
-        case callEnded(why: String?)
         /// Stopping wasn't done, and why.
         case stopFailed(Failure)
         case view(View)
@@ -375,6 +385,8 @@ package struct ChatFeature {
         package enum Delegate: Equatable {
             /// A new conversation, asked for from the chat: the sidebar starts it.
             case newConversation
+            /// The call's button: a call in it starts, or the one held ends.
+            case callTapped
         }
 
         @CasePathable
@@ -403,12 +415,10 @@ package struct ChatFeature {
 
     private enum CancelID {
         case socket
-        case call
     }
 
     @Dependency(\.chat) package var chat
     @Dependency(\.server) package var server
-    @Dependency(\.voice) package var voice
     @Dependency(\.continuousClock) package var clock
     @Dependency(\.date.now) package var now
     @Dependency(\.uuid) package var uuid
@@ -458,28 +468,10 @@ package struct ChatFeature {
             return send(&state)
 
         case .callTapped:
-            guard !state.call.isHeld else { return endCall(&state) }
-            guard state.canSay, let conversation = state.open?.id else { return .none }
-            state.call = .starting
-            // Cutting in, until they choose otherwise, and in their main language on this device.
-            let settings = CallSettings(
-                speakingOver: state.preferences.speakingOver ?? .interrupts, language: state.mainLanguage)
-            return .run { send in
-                do {
-                    let events = try await voice.start(conversation, settings)
-                    await send(.callStarted)
-                    for try await event in events { await send(.callEvent(event)) }
-                    await send(.callEnded(why: nil))
-                } catch is CancellationError {
-                    // Ended by whoever held it.
-                } catch {
-                    await send(.callEnded(why: String(describing: error)))
-                }
-            }
-            .cancellable(id: CancelID.call, cancelInFlight: true)
+            return .send(.delegate(.callTapped))
 
         case .stopTapped:
-            guard state.composerButton == .stop, let id = state.open?.id, let space = state.space?.id else {
+            guard state.fieldButton == .stop, let id = state.open?.id, let space = state.space?.id else {
                 return .none
             }
             return .run { send in
@@ -530,20 +522,15 @@ package struct ChatFeature {
             .cancellable(id: CancelID.socket, cancelInFlight: true)
 
         case .disconnect:
-            let call = endingCall(in: state)
             state = State()
-            return .merge(
-                .cancel(id: CancelID.socket),
-                .run { _ in await chat.disconnect() },
-                call
-            )
+            return .merge(.cancel(id: CancelID.socket), .run { _ in await chat.disconnect() })
 
-        case .broughtUp:
-            state.composerFocused = true
+        case .broughtUp(let place):
+            state.focus = place
             return .none
 
         case .putAway:
-            state.composerFocused = false
+            state.focus = nil
             return .none
 
         case .closed(let why):
@@ -553,13 +540,10 @@ package struct ChatFeature {
 
         case .open(let id, let space):
             guard id != state.open?.id else { return .none }
-            // A call is held in one conversation: it ends as another is opened.
-            let call = endingCall(in: state)
             state = State(
                 connection: state.connection, space: space, open: OpenConversation(id: id),
-                composerFocused: state.composerFocused)
+                focus: state.focus)
             return .merge(
-                call,
                 .run { _ in
                     // Sent as the connection opens, while it's opening; with none yet, the connection
                     // made next shows it.
@@ -574,9 +558,8 @@ package struct ChatFeature {
             )
 
         case .close(let space):
-            let call = endingCall(in: state)
             state = State(connection: state.connection, space: space)
-            return call
+            return .none
 
         case .spaceChanged(let space):
             guard state.space?.id == space.id else { return .none }
@@ -627,22 +610,6 @@ package struct ChatFeature {
             state.open?.error = Self.notDone("It wasn't stopped", failure)
             return .none
 
-        case .callStarted:
-            if case .starting = state.call { state.call = .on(hearing: "") }
-            return .none
-
-        case .callEvent(let event):
-            guard state.call.isHeld else { return .none }
-            switch event {
-            case .hearing(let text):
-                state.call = .on(hearing: text)
-                return .none
-            }
-
-        case .callEnded(let why):
-            state.call = why.map(Call.failed) ?? .off
-            return .merge(.cancel(id: CancelID.call), .run { _ in await voice.end() })
-
         case .sendFailed(let request):
             guard state.open?.pending.contains(where: { $0.id == request.id }) == true else { return .none }
             state.open?.pending.removeAll { $0.id == request.id }
@@ -677,8 +644,7 @@ package struct ChatFeature {
 
     /// The draft, sent to whoever was picked from `@`'s suggestions and whose name is still in it.
     private func send(_ state: inout State) -> Effect<Action> {
-        guard state.canSend else { return .none }
-        let text = state.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let text = state.sendable else { return .none }
         let to = state.to.filter { text.contains("@\($0.name)") }
             .map { ParticipantRef(kind: $0.kind, id: $0.id) }
         state.draft = ""
@@ -687,21 +653,9 @@ package struct ChatFeature {
         return say(text, to: to, &state)
     }
 
-    /// The call held, ended as whoever holds it asks.
-    private func endCall(_ state: inout State) -> Effect<Action> {
-        state.call = .off
-        return .merge(.cancel(id: CancelID.call), .run { _ in await voice.end() })
-    }
-
-    /// The call held in `state`, ended as its conversation is left: nothing when none is.
-    private func endingCall(in state: State) -> Effect<Action> {
-        guard state.call.isHeld else { return .none }
-        return .merge(.cancel(id: CancelID.call), .run { _ in await voice.end() })
-    }
-
     /// `text` said in the open conversation, to `to`, while it can be said in.
     private func say(_ text: String, to: [ParticipantRef], _ state: inout State) -> Effect<Action> {
-        guard state.canSay else { return .none }
+        guard state.sayingIn != nil else { return .none }
         // The client-generated ID lets the conversation reject a duplicated delivery.
         let request = SendMessageRequest(id: MessageID(rawValue: uuid()), text: text, to: to)
         state.open?.error = nil
@@ -817,22 +771,20 @@ package struct ShownMessage: Equatable, Identifiable {
     /// Who said it, when that's shown, and when: `Ann · 14:03`.
     package let caption: String
     package let delivery: Delivery
-    /// It's a reply of the agent's: the turn that made it can be opened.
-    package let hasTurn: Bool
-    /// Its turn is open beside it.
-    package let showsTurn: Bool
+    /// The turn that made it: none but for an agent's reply, which has one, shown beside it or not.
+    package let turn: ChatFeature.Turn.Link
 }
 
 extension ShownMessage {
     /// How long after the one before a message from the same sender still continues its run.
     private static let runGap: TimeInterval = 5 * 60
 
-    /// Whether it carries on from `previous`: the same sender, and said soon after it, or still on
-    /// its way.
-    func continues(_ previous: ShownMessage) -> Bool {
-        guard whose == previous.whose, name == previous.name else { return false }
-        guard let at, let before = previous.at else { return true }
-        return at.timeIntervalSince(before) < Self.runGap
+    /// Where it stands in its run after `previous`: carrying it on, from the same sender and said soon
+    /// after it, or still on its way; or starting another.
+    func position(after previous: ShownMessage) -> RunPosition {
+        guard whose == previous.whose, name == previous.name else { return .starts }
+        guard let at, let before = previous.at else { return .continues }
+        return at.timeIntervalSince(before) < Self.runGap ? .continues : .starts
     }
 }
 
@@ -840,11 +792,16 @@ extension ShownMessage {
 /// one on.
 package struct ListedMessage: Equatable, Identifiable {
     package let shown: ShownMessage
-    package let startsRun: Bool
+    package let position: RunPosition
 
     package var id: MessageID { shown.id }
     /// Who said it and when, over the first of a run; nothing over the rest.
-    package var caption: String? { startsRun ? shown.caption : nil }
+    package var caption: String? {
+        switch position {
+        case .starts: shown.caption
+        case .continues: nil
+        }
+    }
 }
 
 /// Whether a message is said, or still on its way.
@@ -860,6 +817,20 @@ package enum Writing: Equatable {
     case closed(String)
 }
 
+/// Whether a conversation's messages say who said them.
+enum Naming: Equatable {
+    case named
+    case unnamed
+
+    /// `name`, as a message says it: none while they don't say who.
+    func name(_ name: String?) -> String? {
+        switch self {
+        case .named: name
+        case .unnamed: nil
+        }
+    }
+}
+
 /// Whose a message is, as it's drawn.
 package enum Whose: Equatable {
     case yours
@@ -868,14 +839,19 @@ package enum Whose: Equatable {
     case agent
 }
 
-/// A suggestion for the `@` being typed, as it's shown: whether Return picks it, and whether
-/// mentioning them brings them into the conversation.
+/// A suggestion for the `@` being typed, as it's shown: whether mentioning them brings them into the
+/// conversation.
 package struct ShownSuggestion: Equatable, Identifiable {
     package let participant: ParticipantSummary
-    package let isPicked: Bool
-    package let joins: Bool
+    package let membership: Membership
 
     package var id: String { participant.id }
+
+    /// Whether someone suggested is in the conversation already, or joins it by being mentioned.
+    package enum Membership: Equatable {
+        case member
+        case joins
+    }
 }
 
 extension MessageID {

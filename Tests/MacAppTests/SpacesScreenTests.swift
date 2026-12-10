@@ -78,7 +78,7 @@ struct SpacesScreenTests {
         await store.send(.view(.conversationTapped(dinner)))
         await store.receive(\.sidebar.open)
         await store.receive(\.sidebar.delegate.chosen) { $0.compactColumn = .detail }
-        await store.receive(\.chat.broughtUp) { $0.chat.composerFocused = true }
+        await store.receive(\.chat.broughtUp) { $0.chat.focus = .column }
     }
 
     /// Another space shown: its spaces' side first.
