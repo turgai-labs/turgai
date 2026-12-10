@@ -585,11 +585,10 @@ struct ShownMessageTests {
         let time = at.formatted(date: .omitted, time: .shortened)
         #expect(state.said.map(\.whose) == [.yours, .someoneElse, .agent])
         #expect(state.said.map(\.caption) == ["You · \(time)", "bob · \(time)", "Turgai · \(time)"])
-        #expect(state.said.map(\.hasTurn) == [false, false, true])
-        #expect(state.said.map(\.showsTurn) == [false, false, false])
+        #expect(state.said.map(\.turn) == [.none, .none, .closed])
         state.turnDetails = TurnDetails.State(
             space: SpaceID(rawValue: "family"), conversation: ConversationID(rawValue: "dinner"), reply: reply)
-        #expect(state.said.map(\.showsTurn) == [false, false, true])
+        #expect(state.said.map(\.turn) == [.none, .none, .shown])
 
         // Only you and the agent: no one's named.
         state.open?.participants = [ann, turgai]
@@ -617,7 +616,7 @@ struct ShownMessageTests {
                     said(4, bob, 20),
                 ], participants: [ann, bob], you: "account-ann", today: on(hour: 18)))
 
-        #expect(state.listed.map(\.startsRun) == [true, false, false, true, true])
+        #expect(state.listed.map(\.position) == [.starts, .continues, .continues, .starts, .starts])
     }
 
     /// ⓘ beside a reply shows its turn, which reads its steps over HTTP, by the reply's own id; one

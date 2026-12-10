@@ -7,7 +7,9 @@ import TurgaiModels
 /// space's pages, conversations and tasks in the sidebar, its name heading it, and the open
 /// conversation beside them; where the two don't fit side by side, the conversation comes over the
 /// spaces. A page, every space, a space's settings and the account open as sheets over everything;
-/// a task's info is pushed over the tasks.
+/// a task's info is pushed over the tasks. Where they don't fit side by side, the conversation key is
+/// at the foot, over everything, and the sheet it opens above it: its voice as a call's held, or the
+/// chat.
 @ViewAction(for: AppFeature.self)
 package struct SpacesScreen: View {
     @Bindable package var store: StoreOf<AppFeature>
@@ -15,6 +17,8 @@ package struct SpacesScreen: View {
     /// What opens zooming out of where it was asked for: every space, out of the space's heading;
     /// a page, out of its tile.
     @Namespace private var zoom
+    /// The field with the keyboard: the conversation's, where it's shown, as the chat says.
+    @FocusState private var focus: ChatFeature.Place?
 
     package init(store: StoreOf<AppFeature>) {
         self.store = store
@@ -23,11 +27,14 @@ package struct SpacesScreen: View {
     package var body: some View {
         // The two sides, then what opens over them: a page, zooming out of its tile; what waits for an
         // answer; the account.
-        SpacesSplit(column: column) {
-            side
-        } conversation: {
-            conversation
+        keyed {
+            SpacesSplit(column: column) {
+                side
+            } conversation: {
+                conversation
+            }
         }
+        .bind($store.chat.focus, to: $focus)
         // The space's field, behind the whole window.
         .background { WorkingField(hue: hue) }
         // What the agent did for a reply: beside the window's sides, or over them where there's no
@@ -84,12 +91,62 @@ package struct SpacesScreen: View {
     }
 
     /// The open conversation's side.
-    private var conversation: ConversationSide<ChatView> {
+    private var conversation: ConversationSide<ChatView> { conversation(in: .column) }
+
+    /// The open conversation, shown in `place`.
+    private func conversation(in place: ChatFeature.Place) -> ConversationSide<ChatView> {
         ConversationSide(
             notKept: store.sessionNotKept, dismissNotKept: dismissNotKept
         ) {
-            ChatView(title: store.sidebar.openTitle, store: store.scope(\.chat, action: \.chat))
+            ChatView(
+                title: store.sidebar.openTitle, place: place, focus: $focus, call: store.call.line,
+                store: store.scope(\.chat, action: \.chat))
         }
+    }
+
+    /// What a call that failed says.
+    private static func callEnded(_ why: String) -> String { "The call ended: \(why)" }
+
+    /// `board` under the conversation key, and the sheet it opens: its voice as a call's held, or the
+    /// chat, the board blurred and darkened under it.
+    private func keyed(@ViewBuilder board: () -> some View) -> some View {
+        ConversationFoot(
+            showing: keyShowing, voice: voice, problem: store.callState.problem.map(Self.callEnded),
+            slideUp: { key(.slidUp) }, slideDown: { key(.slidDown) }, close: { key(.closed) }
+        ) {
+            ConversationKey(
+                shows: ConversationKey.Shows(store.callState), tap: { key(.tapped) }, swipeUp: { key(.slidUp) })
+        } chat: {
+            conversation(in: .keySheet)
+        } board: {
+            board()
+        }
+    }
+
+    /// What the conversation key shows: nothing where both sides fit, or while it's hidden; otherwise
+    /// the key, its sheet as it is.
+    private var keyShowing: ConversationShowing {
+        guard isNarrow else { return .away }
+        switch store.key.presence {
+        case .hidden: return .away
+        case .shown: return store.key.sheet.showing
+        }
+    }
+
+    /// The conversation key's own store.
+    private var keyStore: StoreOf<ConversationKeyFeature> { store.scope(\.key, action: \.key) }
+
+    /// `action` done to the key, what it changes on screen animated.
+    private func key(_ action: ConversationKeyFeature.Action.View) {
+        withAnimation { _ = keyStore.send(.view(action)) }
+    }
+
+    /// What the sheet says while someone's speaking.
+    private var voice: AgentVoice {
+        let hearing: String? = if case .open(let heard) = store.call.line { heard } else { nil }
+        return AgentVoice(
+            call: store.callState, hearing: hearing, messages: store.chat.open?.messages ?? [],
+            turn: store.chat.open?.turn)
     }
 
     private var sidebar: StoreOf<SidebarFeature> { store.scope(\.sidebar, action: \.sidebar) }
@@ -121,7 +178,7 @@ package struct SpacesScreen: View {
             switchTo: { sidebar.send(.view(.spaceSwitched($0))) },
             addSpace: { sidebar.send(.view(.addSpaceTapped)) },
             openSettings: { sidebar.send(.view(.spaceMenuPicked(.settings))) },
-            openAccount: { send(.accountShown(true)) }, openAgent: { send(.agentTapped) })
+            openAccount: { send(.accountShown(true)) })
     }
 }
 
@@ -150,7 +207,6 @@ private struct SpacesBar: Equatable {
         let addSpace: () -> Void
         let openSettings: () -> Void
         let openAccount: () -> Void
-        let openAgent: () -> Void
     }
 
     let header: SpaceHeader.Presentation
@@ -189,8 +245,7 @@ private struct SpacesSide<List: View>: View {
 }
 
 /// The spaces' bar: the space heading it, zooming every space out of it; its settings and the
-/// account; and, where the conversation isn't beside the spaces, the conversation button, the
-/// screen's primary action, at the trailing end of the bottom toolbar.
+/// account.
 private struct SpacesToolbar: ToolbarContent {
     let bar: SpacesBar
     let actions: SpacesBar.Actions
@@ -207,10 +262,6 @@ private struct SpacesToolbar: ToolbarContent {
         ToolbarItem(placement: .primaryAction) { AccountButton(initial: bar.initial, open: actions.openAccount) }
             // A person's picture, as the system has it: not on the bar's glass.
             .sharedBackgroundVisibility(.hidden)
-        if bar.showsAgent {
-            ToolbarSpacer(.flexible, placement: .foot)
-            ToolbarItem(placement: .foot) { AgentButton(open: actions.openAgent) }
-        }
     }
 }
 
@@ -255,18 +306,6 @@ private struct PageSheet: View {
     }
 }
 
-/// The conversation button: speech bubbles, as chat apps have it, in the system's prominent style;
-/// pressed, it carries on the latest conversation.
-private struct AgentButton: View {
-    let open: () -> Void
-
-    var body: some View {
-        Button("Open the last conversation", systemImage: "bubble.left.and.bubble.right", action: open)
-            .labelStyle(.iconOnly)
-            .buttonStyle(.glassProminent)
-    }
-}
-
 /// The account: the person's initial on a stamp of their messages' yellow.
 private struct AccountButton: View {
     let initial: String
@@ -278,5 +317,16 @@ private struct AccountButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Account")
+    }
+}
+
+extension ConversationKeyFeature.Sheet {
+    /// What the key's sheet holds.
+    fileprivate var showing: ConversationShowing {
+        switch self {
+        case .down: .key
+        case .voice: .voice
+        case .chat: .chat
+        }
     }
 }

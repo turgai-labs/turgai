@@ -43,12 +43,6 @@ package struct CallSettings: Equatable, Sendable {
     }
 }
 
-extension SharedKey where Self == AppStorageKey<String?> {
-    /// The main language they talk with bots in, on this device: its tag, or none for the device's
-    /// own. It's this device's, since what hears a language is downloaded to each.
-    package static var mainLanguage: Self { .appStorage("mainLanguage") }
-}
-
 /// What a call does with something the person said, whole: says it to the bot now, or holds it until
 /// the bot has answered and been heard out. It decides; the call does it.
 struct SpokenTurns: Equatable, Sendable {
@@ -106,6 +100,14 @@ struct SpokenTurns: Equatable, Sendable {
 package enum CallEvent: Equatable, Sendable {
     /// What the person is saying now, so far: shown while they say it, and nothing between turns.
     case hearing(String)
+    /// The bot's voice started, or stopped: only the call knows, as only it plays it.
+    case voice(CallVoice)
+}
+
+/// Whether the bot's voice is being heard in a call: its reply being read aloud, or not.
+package enum CallVoice: Equatable, Sendable {
+    case quiet
+    case speaking
 }
 
 /// A spoken conversation with a conversation's bot: the person speaks and is heard, and the bot's
@@ -235,6 +237,8 @@ struct ReplyPieces: Equatable, Sendable {
         private var turns = SpokenTurns(.interrupts)
         /// The app's connection, while the call is held: what's said goes out on it.
         private var chat: LiveClient?
+        /// Where what happens in the call is told, while it's held.
+        private var events: AsyncThrowingStream<CallEvent, any Error>.Continuation?
 
         func start(in conversation: ConversationID, over chat: LiveClient, as settings: CallSettings) async throws
             -> AsyncThrowingStream<CallEvent, any Error>
@@ -266,29 +270,30 @@ struct ReplyPieces: Equatable, Sendable {
                     }
                 }
             }
-            return AsyncThrowingStream { continuation in
-                let work = Task {
-                    do {
-                        for try await event in heard {
-                            switch event {
-                            case .partial(_, let text):
-                                continuation.yield(.hearing(text))
-                            case .final(_, let text):
-                                continuation.yield(.hearing(""))
-                                let said = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                                guard !said.isEmpty else { continue }
-                                try await self.heard(said)
-                            case .failed(_, let reason):
-                                log.info("A turn of speech wasn't made out: \(reason, privacy: .public)")
-                            }
+            let (told, continuation) = AsyncThrowingStream.makeStream(of: CallEvent.self)
+            events = continuation
+            let work = Task {
+                do {
+                    for try await event in heard {
+                        switch event {
+                        case .partial(_, let text):
+                            continuation.yield(.hearing(text))
+                        case .final(_, let text):
+                            continuation.yield(.hearing(""))
+                            let said = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !said.isEmpty else { continue }
+                            try await self.heard(said)
+                        case .failed(_, let reason):
+                            log.info("A turn of speech wasn't made out: \(reason, privacy: .public)")
                         }
-                        continuation.finish()
-                    } catch {
-                        continuation.finish(throwing: error)
                     }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
                 }
-                continuation.onTermination = { _ in work.cancel() }
             }
+            continuation.onTermination = { _ in work.cancel() }
+            return told
         }
 
         /// `text`, which the person said: said to the bot now, or held until it's been heard out.
@@ -321,6 +326,7 @@ struct ReplyPieces: Equatable, Sendable {
 
         /// The reply has been heard out, or was cut off.
         private func stoppedSpeaking() async {
+            events?.yield(.voice(.quiet))
             await sayHeld(turns.stoppedSpeaking())
         }
 
@@ -354,6 +360,7 @@ struct ReplyPieces: Equatable, Sendable {
             self.writing = writing
             writing.yield(piece)
             turns.startedSpeaking()
+            events?.yield(.voice(.speaking))
             Task {
                 do {
                     try await call.say(text)
@@ -373,6 +380,8 @@ struct ReplyPieces: Equatable, Sendable {
             await call?.end()
             call = nil
             chat = nil
+            events?.finish()
+            events = nil
         }
     }
 #endif

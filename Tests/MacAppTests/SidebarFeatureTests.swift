@@ -962,7 +962,7 @@ struct ChatOpeningTests {
             $0.open?.history = .failed(.refused(missing))
         }
         #expect(store.state.pane == .refused(.refused(missing)))
-        #expect(!store.state.canSend)
+        #expect(store.state.sendable == nil)
     }
 }
 
@@ -1023,10 +1023,12 @@ struct MentionTests {
         state.draft = "@"
         #expect(state.suggestions == [bob, cat])
         #expect(
-            state.shownSuggestions == [
-                ShownSuggestion(participant: bob, isPicked: true, joins: false),
-                ShownSuggestion(participant: cat, isPicked: false, joins: true),
-            ])
+            state.suggesting
+                == .some(
+                    [
+                        ShownSuggestion(participant: bob, membership: .member),
+                        ShownSuggestion(participant: cat, membership: .joins),
+                    ], picked: bob))
 
         let store = TestStore(initialState: state) {
             ChatFeature()

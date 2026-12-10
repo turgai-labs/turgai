@@ -296,7 +296,8 @@ package struct SidebarFeature {
         case signedOut
         /// The conversation `id` opened, as the window asks.
         case open(ConversationID)
-        /// The conversation something was last said in opened, or a new one where there's none.
+        /// The conversation something was last said in opened where the person is, not brought up over
+        /// the spaces; or a new one where there's none.
         case openLatest
         /// What their spaces and conversations are, as their joins answer.
         case loaded([SpaceSummary], [Conversation])
@@ -541,7 +542,7 @@ package struct SidebarFeature {
 
         case .openLatest:
             guard let latest = state.entries.first else { return startInShownSpace(&state) }
-            return .merge(select(latest.id, &state), .send(.delegate(.chosen)))
+            return select(latest.id, &state)
 
         // What the integration says of their conversations and spaces.
         case .conversationJoined, .conversationSaid, .conversationTitled, .conversationLeft, .spaceJoined, .spaceListed,

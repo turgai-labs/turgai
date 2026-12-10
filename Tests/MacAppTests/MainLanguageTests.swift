@@ -45,7 +45,7 @@ struct MainLanguageTests {
             $0.voice.download = { language in downloaded.withValue { $0.append(language) } }
         }
 
-        await store.send(.view(.mainLanguagePicked("ru-RU"))) { $0.$mainLanguage.withLock { $0 = "ru-RU" } }
+        await store.send(.view(.mainLanguagePicked("ru-RU"))) { $0.$preferences.withLock { $0.mainLanguage = "ru-RU" } }
         await store.receive(\.languageReadinessRead) { $0.languageReadiness = .needsDownload }
 
         await store.send(.view(.downloadLanguageTapped)) { $0.languageReadiness = .downloading }

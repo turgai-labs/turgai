@@ -219,6 +219,8 @@ package struct AppFeature {
         package var login = LoginForm()
         package var sidebar: SidebarFeature.State = .init()
         package var chat: ChatFeature.State = .init()
+        /// The call held in the open conversation, if one is.
+        package var call = CallFeature.State()
         package var objects = ObjectsFeature.State()
         /// The space's pages.
         package var pages = PagesFeature.State()
@@ -234,6 +236,13 @@ package struct AppFeature {
         /// Which side is on top where the spaces and the conversation don't fit side by side: the
         /// conversation, once one's open.
         package var compactColumn = NavigationSplitViewColumn.sidebar
+        /// The conversation key, where the spaces and the conversation don't fit side by side.
+        package var key = ConversationKeyFeature.State()
+        /// How the call stands: its line and the bot's voice, and whether the bot's answering in the
+        /// open conversation.
+        package var callState: CallState {
+            CallState(line: call.line, voice: call.voice, reply: chat.open?.turn == nil ? .none : .running)
+        }
         /// Whether the account is up, over everything, where it's shown as a sheet.
         package var accountShown = false
         /// Why this sign-in isn't kept for next time, until it's dismissed: none while it is.
@@ -271,6 +280,8 @@ package struct AppFeature {
         case sessionEnded
         case sidebar(SidebarFeature.Action)
         case chat(ChatFeature.Action)
+        case call(CallFeature.Action)
+        case key(ConversationKeyFeature.Action)
         case objects(ObjectsFeature.Action)
         case pages(PagesFeature.Action)
         /// The open page closed: what it shows is no longer followed.
@@ -303,9 +314,6 @@ package struct AppFeature {
             case conversationTapped(ConversationID)
             /// Which side is on top where only one fits, as the split view says.
             case compactColumnChanged(NavigationSplitViewColumn)
-            /// The agent pressed: the conversation something was last said in, or a new one where
-            /// there's none.
-            case agentTapped
             /// The account shown as a sheet, or closed.
             case accountShown(Bool)
         }
@@ -332,6 +340,25 @@ package struct AppFeature {
         // Whoever's signed in: their spaces and conversations heard until they sign out, whatever
         // window shows.
         .onChange(of: \.account) { before, state in Self.accountChanged(from: before, to: state.account) }
+        // The key told how the call stands, and whether a conversation's open to talk in.
+        .onChange(of: \.call.line.isHeld) { _, state in Self.keyTold(callIn: state) }
+        .onChange(of: \.chat.talkingIn) { _, state in Self.keyTold(conversationIn: state) }
+        .onChange(of: \.compactColumn) { _, state in Self.keyTold(spacesIn: state) }
+    }
+
+    /// The key told whether the spaces are on top, in `state`.
+    private static func keyTold(spacesIn state: State) -> Effect<Action> {
+        .send(.key(.spacesAre(state.compactColumn == .sidebar ? .onTop : .behind)))
+    }
+
+    /// The key told how the call stands in `state`.
+    private static func keyTold(callIn state: State) -> Effect<Action> {
+        .send(.key(.callIs(state.call.line.isHeld ? .held : .none)))
+    }
+
+    /// The key told whether a conversation's open to talk in, in `state`.
+    private static func keyTold(conversationIn state: State) -> Effect<Action> {
+        .send(.key(.conversationIs(state.chat.talkingIn == nil ? .none : .open)))
     }
 
     /// What someone signing in or out tells the sidebar.
@@ -351,6 +378,8 @@ package struct AppFeature {
         CombineReducers {
             Scope(\.sidebar, action: \.sidebar) { SidebarFeature() }
             Scope(\.chat, action: \.chat) { ChatFeature() }
+            Scope(\.call, action: \.call) { CallFeature() }
+            Scope(\.key, action: \.key) { ConversationKeyFeature() }
             Scope(\.objects, action: \.objects) { ObjectsFeature() }
             Scope(\.pages, action: \.pages) { PagesFeature() }
             Scope(\.profile, action: \.profile) { ProfileFeature() }
@@ -364,11 +393,12 @@ package struct AppFeature {
         // The sidebar says what the chat shows; the chat's connection being open again, what the
         // profile reads again.
         case .sidebar(.delegate(.open(let id, let space))):
-            // Opened in place of a page.
+            // Opened in place of a page; a call is held in one conversation, so it ends as another opens.
             state.openPage = nil
-            return .send(.chat(.open(id, in: space)))
+            let ending = id == state.chat.open?.id ? .none : endingCall(state)
+            return .merge(ending, .send(.chat(.open(id, in: space))))
         case .sidebar(.delegate(.close(let space))):
-            return .send(.chat(.close(in: space)))
+            return .merge(endingCall(state), .send(.chat(.close(in: space))))
         // The space the sidebar shows: its objects and pages followed; none while it shows none.
         case .sidebar(.delegate(.shownSpaceChanged(let space))):
             return .merge(.send(.objects(.spaceChanged(space))), .send(.pages(.spaceChanged(space))))
@@ -380,7 +410,7 @@ package struct AppFeature {
             state.openPage = nil
             return .send(.chat(.spaceChanged(space)))
 
-        case .view(.conversationTapped), .view(.compactColumnChanged), .view(.agentTapped), .view(.accountShown),
+        case .view(.conversationTapped), .view(.compactColumnChanged), .view(.accountShown),
             .sidebar(.delegate(.chosen)), .sidebar(.delegate(.switchedSpace)):
             return arrange(&state, action)
 
@@ -399,6 +429,18 @@ package struct AppFeature {
         // ＋ in the chat: the sidebar starts a conversation in the shown space, and opens it.
         case .chat(.delegate(.newConversation)):
             return .send(.sidebar(.startConversation))
+        // The chat's call button: a call in the open conversation starts, or the one held ends.
+        case .chat(.delegate(.callTapped)):
+            return calling(state)
+        // What the key asks for.
+        case .key(.delegate(let asked)):
+            switch asked {
+            case .openLatest: return .send(.sidebar(.openLatest))
+            case .startCall: return startingCall(state)
+            case .endCall: return endingCall(state)
+            case .bringUp: return .send(.chat(.broughtUp(.keySheet)))
+            case .putAway: return .send(.chat(.putAway))
+            }
 
         // The open page's object was removed: it closes, and the conversation is what's open.
         case .openPage(.presented(.removed)):
@@ -570,6 +612,24 @@ package struct AppFeature {
         }
     }
 
+    /// The call held ends: nothing while none is.
+    private func endingCall(_ state: State) -> Effect<Action> {
+        state.call.line.isHeld ? .send(.call(.end)) : .none
+    }
+
+    /// A call in the open conversation starts, while one can be said in it and none's held.
+    private func startingCall(_ state: State) -> Effect<Action> {
+        guard !state.call.line.isHeld, let conversation = state.chat.talkingIn else { return .none }
+        return .send(.call(.start(conversation)))
+    }
+
+    /// A call in the open conversation starts, while one can be said in it; or the one held ends.
+    private func calling(_ state: State) -> Effect<Action> {
+        if state.call.line.isHeld { return .send(.call(.end)) }
+        guard let conversation = state.chat.talkingIn else { return .none }
+        return .send(.call(.start(conversation)))
+    }
+
     /// Which side is on top, where only one fits, and what's over them, as `action` moves them.
     private func arrange(_ state: inout State, _ action: Action) -> Effect<Action> {
         switch action {
@@ -579,19 +639,17 @@ package struct AppFeature {
             state.compactColumn = column
             // Back at the spaces' side, the conversation's out of sight.
             return column == .sidebar ? .send(.chat(.putAway)) : .none
-        case .view(.agentTapped):
-            return .send(.sidebar(.openLatest))
         case .view(.accountShown(let shown)):
             state.accountShown = shown
             return .send(.profile(shown ? .shown : .hidden))
         // A conversation they asked for, or started, is open: it's on top.
         case .sidebar(.delegate(.chosen)):
             state.compactColumn = .detail
-            return .send(.chat(.broughtUp))
+            return .send(.chat(.broughtUp(.column)))
         // Another space: its spaces' side first.
         case .sidebar(.delegate(.switchedSpace)):
             state.compactColumn = .sidebar
-            return .send(.chat(.putAway))
+            return .merge(.send(.chat(.putAway)), .send(.key(.reset)))
         default:
             return .none
         }
@@ -606,7 +664,8 @@ package struct AppFeature {
         state.sessionNotKept = nil
         state.compactColumn = .sidebar
         state.accountShown = false
-        return .merge(.send(.chat(.disconnect)), clearSession())
+        state.key = ConversationKeyFeature.State()
+        return .merge(endingCall(state), .send(.chat(.disconnect)), clearSession())
     }
 
     /// The session let go of, and no longer kept: one that can't be removed is said, as it's signed
