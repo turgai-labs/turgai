@@ -2,7 +2,7 @@ import ComposableArchitecture
 import Foundation
 import TurgaiModels
 
-extension SidebarFeature {
+extension SpacesFeature {
     /// An integration as it's written: what it's called, whether it's on, the chats that reach it,
     /// and a token typed now.
     @Reducer

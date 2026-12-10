@@ -13,7 +13,7 @@ import TurgaiModels
 private let log = Logger(subsystem: "Turgai", category: "sidebar")
 
 @Reducer
-package struct SidebarFeature {
+package struct SpacesFeature {
     package init() {}
 
     /// A conversation, as the sidebar lists it.
@@ -143,12 +143,12 @@ package struct SidebarFeature {
         package var problem: String?
         /// How many people each space has, by its id, once they're counted.
         package var peopleCounts: [SpaceID: Int] = [:]
-        /// The shown space's tasks, under its conversations.
-        package var tasks = TasksFeature.State()
         /// What's over the window, while something is.
         @Presents package var destination: Destination.State?
         /// Spaces' settings, each in a window of its own while it's open, where the app has windows.
         package var settingsWindows: IdentifiedArrayOf<SpaceSettings.State> = []
+        /// The space shown last on this device, among the person's preferences.
+        @Shared(.preferences) var preferences
 
         /// What the open conversation is called: nothing while none is.
         package var openTitle: String {
@@ -330,7 +330,6 @@ package struct SidebarFeature {
         case spaceStatusChanged(SpaceID, SpaceSummary.Status)
         case renamed(ConversationID, title: String)
         case spaceRenamed(SpaceSummary)
-        case tasks(TasksFeature.Action)
         case destination(PresentationAction<Destination.Action>)
         case settingsWindows(IdentifiedActionOf<SpaceSettings>)
         case delegate(Delegate)
@@ -395,18 +394,15 @@ package struct SidebarFeature {
 
     package var body: some ReducerOf<Self> {
         CombineReducers {
-            Scope(\.tasks, action: \.tasks) {
-                TasksFeature()
-            }
             Reduce(update)
                 .ifLet(\.$destination, action: \.destination)
                 .forEach(\.settingsWindows, action: \.settingsWindows) { SpaceSettings() }
         }
-        // The space shown: its tasks followed here, and the window told, from the first it shows,
-        // on a switch, and when the shown one is archived; none while it shows none.
+        // The space shown, told from the first it shows, on a switch, and when the shown one is
+        // archived, and kept on this device to show again; none while it shows none.
         .onChange(of: \.shownSpaceID) { _, state in
-            .merge(
-                .send(.tasks(.follow(state.shownSpaceID))), .send(.delegate(.shownSpaceChanged(state.shownSpaceID))))
+            if let shown = state.shownSpaceID { state.$preferences.withLock { $0.lastSpace = shown } }
+            return .send(.delegate(.shownSpaceChanged(state.shownSpaceID)))
         }
         // Their spaces, as they are now: the window told.
         .onChange(of: \.spaces) { _, state in .send(.delegate(.spacesChanged(state.spaces))) }
@@ -495,7 +491,17 @@ package struct SidebarFeature {
             state.list(spaces)
             state.problem = nil
             if let selected = state.selected, state.conversations[id: selected] != nil { return .none }
-            // The latest is shown first; with none, a new one in the space shown, when there's one.
+            // The space shown last on this device first, while it's still theirs: its latest
+            // conversation, or a new one where it has none.
+            if let last = state.preferences.lastSpace, let space = state.spaces.first(where: { $0.id == last }) {
+                state.shownSpaceID = last
+                if let latest = state.conversations.first(where: { $0.spaceID == last }) {
+                    return select(latest.id, &state)
+                }
+                return openNothing(in: space, &state)
+            }
+            // Otherwise the latest is shown first; with none, a new one in the space shown, when
+            // there's one.
             if let latest = state.conversations.first {
                 return select(latest.id, &state)
             }
@@ -574,10 +580,6 @@ package struct SidebarFeature {
             state.settingsWindows[id: space.id]?.space = space
             return .none
 
-        case .tasks(.delegate(.failed(let why))):
-            state.problem = why
-            return .none
-
         case .destination(.presented(.addSpace(.delegate(.added(let space))))):
             state.destination = nil
             if !state.spaces.contains(where: { $0.id == space.id }) { state.list(state.spaces + [space]) }
@@ -592,7 +594,7 @@ package struct SidebarFeature {
             return perform(
                 .deleteConversation(id, of: row.spaceID), then: .conversationLeft(id), otherwise: "Couldn't delete it.")
 
-        case .tasks, .destination, .settingsWindows, .delegate:
+        case .destination, .settingsWindows, .delegate:
             return .none
         }
     }

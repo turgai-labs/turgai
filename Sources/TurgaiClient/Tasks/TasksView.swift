@@ -3,17 +3,24 @@ import SwiftUI
 import TurgaiDesign
 import TurgaiModels
 
+/// Where a task's info opens, as its app has it: over the tasks, as theirs; or elsewhere, as the app
+/// opens it, in a window of its own.
+package enum TaskOpening {
+    case overTheTasks
+    case elsewhere((TaskListing.ID) -> Void)
+}
+
 /// The shown space's tasks under its conversations, while it has some: their heading, which folds
-/// them away, and each task, its info opening beside it as it's clicked, its menu changing it.
+/// them away, and each task, its info opening as it's tapped, its menu changing it.
 @ViewAction(for: TasksFeature.self)
 package struct TasksSection: View {
     package let store: StoreOf<TasksFeature>
-    /// Opens a task's info, as its app opens it: pushed over the tasks, or in a window.
-    let openInfo: (TaskListing.ID) -> Void
+    /// Where a task's info opens.
+    let opening: TaskOpening
 
-    package init(store: StoreOf<TasksFeature>, openInfo: @escaping (TaskListing.ID) -> Void) {
+    package init(store: StoreOf<TasksFeature>, opening: TaskOpening) {
         self.store = store
-        self.openInfo = openInfo
+        self.opening = opening
     }
 
     package var body: some View {
@@ -28,13 +35,67 @@ package struct TasksSection: View {
                 if !store.collapsed {
                     // Each a row of the column's own lazy stack: only those in view are built.
                     RowList(store.scope(\.rows, action: \.rows), column: .atEdge) { item in
-                        TaskItemView(store: item) { openInfo(item.id) }
+                        TaskItemView(store: item) { open(item.id) }
                     }
                 }
             }
         }
         // A task coming, going or moving up fades and moves into its place.
         .animation(.smooth(duration: 0.25), value: store.rows.ids)
+    }
+
+    /// The task `id`'s info opened, where it opens.
+    private func open(_ id: TaskListing.ID) {
+        switch opening {
+        case .overTheTasks: send(.infoOpened(id))
+        case .elsewhere(let open): open(id)
+        }
+    }
+}
+
+/// `content`, with a task's info opening over it, as a sheet of its own where its app shows it so:
+/// around the lazy rows it's opened from, so it's always there to open.
+package struct TaskInfoSheet<Content: View>: View {
+    @Bindable package var store: StoreOf<TasksFeature>
+    let content: Content
+
+    package init(store: StoreOf<TasksFeature>, @ViewBuilder content: () -> Content) {
+        self.store = store
+        self.content = content()
+    }
+
+    package var body: some View {
+        content.sheet(item: $store.scope(\.info, action: \.info)) { (info: StoreOf<TaskInfo>) in
+            ClosingSheet(close: { store.send(.info(.dismiss)) }) { TaskInfoPage(store: info) }
+        }
+    }
+}
+
+/// A task's info, opened over the tasks: what's picked there is done to it.
+@ViewAction(for: TaskInfo.self)
+package struct TaskInfoPage: View {
+    package let store: StoreOf<TaskInfo>
+
+    package init(store: StoreOf<TaskInfo>) {
+        self.store = store
+    }
+
+    package var body: some View {
+        TaskInfoView(task: store.row) { send(.picked($0)) }
+    }
+}
+
+/// A task's info, in a window of its own: what's picked there is done to it.
+@ViewAction(for: TaskItem.self)
+package struct TaskWindowPage: View {
+    package let store: StoreOf<TaskItem>
+
+    package init(store: StoreOf<TaskItem>) {
+        self.store = store
+    }
+
+    package var body: some View {
+        TaskInfoView(task: store.row) { send(.picked($0)) }.navigationTitle(store.row.name)
     }
 }
 

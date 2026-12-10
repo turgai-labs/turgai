@@ -9,7 +9,7 @@ import TurgaiModels
 package struct SpaceHeader: View {
     package struct Presentation: Equatable {
         /// Its stamp, once it's listed.
-        let mark: SidebarFeature.SpaceChoice?
+        let mark: SpacesFeature.SpaceChoice?
         let name: String
         let archived: Bool
         /// How many people are in it, when it's more than one.
@@ -60,16 +60,16 @@ package struct SpaceTitleMenu: View {
         }
     }
 
-    let choices: [SidebarFeature.SpaceChoice]
+    let choices: [SpacesFeature.SpaceChoice]
     let actions: Actions
 
-    package init(choices: [SidebarFeature.SpaceChoice], actions: Actions) {
+    package init(choices: [SpacesFeature.SpaceChoice], actions: Actions) {
         self.choices = choices
         self.actions = actions
     }
 
     package var body: some View {
-        ForEach(choices) { (choice: SidebarFeature.SpaceChoice) in
+        ForEach(choices) { (choice: SpacesFeature.SpaceChoice) in
             Button {
                 actions.switchTo(choice.id)
             } label: {
@@ -103,7 +103,7 @@ package struct SpaceSettingsButton: View {
 }
 
 // What the shown space's heading shows, as the sidebar's state has it.
-extension SidebarFeature.State {
+extension SpacesFeature.State {
     package var header: SpaceHeader.Presentation {
         SpaceHeader.Presentation(
             mark: spaceChoices.first(where: \.isShown), name: shownSpaceName, archived: shownSpaceIsArchived,

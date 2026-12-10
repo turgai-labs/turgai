@@ -5,12 +5,12 @@ import TurgaiModels
 
 /// A new name for a conversation or a space.
 package struct RenameSheet: View {
-    @Bindable package var store: StoreOf<SidebarFeature.Renaming>
+    @Bindable package var store: StoreOf<SpacesFeature.Renaming>
     let rename: () -> Void
     let cancel: () -> Void
 
     package init(
-        store: StoreOf<SidebarFeature.Renaming>, rename: @escaping () -> Void, cancel: @escaping () -> Void
+        store: StoreOf<SpacesFeature.Renaming>, rename: @escaping () -> Void, cancel: @escaping () -> Void
     ) {
         self.store = store
         self.rename = rename
@@ -34,12 +34,12 @@ package struct RenameSheet: View {
 
 /// A space to add, from one field: a name, and the space is made with its first bot, pushed over
 /// it; or an invite's link, and the space it's for is joined. The button says which.
-@ViewAction(for: SidebarFeature.AddSpace.self)
+@ViewAction(for: SpacesFeature.AddSpace.self)
 package struct AddSpaceSheet: View {
-    @Bindable package var store: StoreOf<SidebarFeature.AddSpace>
+    @Bindable package var store: StoreOf<SpacesFeature.AddSpace>
     let cancel: () -> Void
 
-    package init(store: StoreOf<SidebarFeature.AddSpace>, cancel: @escaping () -> Void) {
+    package init(store: StoreOf<SpacesFeature.AddSpace>, cancel: @escaping () -> Void) {
         self.store = store
         self.cancel = cancel
     }
@@ -78,11 +78,11 @@ package struct AddSpaceSheet: View {
 }
 
 /// An invite to a space: its link, to copy or share, while it's made a moment, or why it couldn't be.
-@ViewAction(for: SidebarFeature.Inviting.self)
+@ViewAction(for: SpacesFeature.Inviting.self)
 package struct InvitePage: View {
-    package let store: StoreOf<SidebarFeature.Inviting>
+    package let store: StoreOf<SpacesFeature.Inviting>
 
-    package init(store: StoreOf<SidebarFeature.Inviting>) {
+    package init(store: StoreOf<SpacesFeature.Inviting>) {
         self.store = store
     }
 
@@ -106,7 +106,7 @@ package struct InvitePage: View {
 
 /// An invite's link, as it's made: a moment while it is, the link, or that it couldn't be.
 private struct InviteLink: View {
-    let invite: SidebarFeature.Inviting.Invite
+    let invite: SpacesFeature.Inviting.Invite
 
     var body: some View {
         switch invite {
@@ -125,8 +125,8 @@ private struct InviteLink: View {
 package struct SpacesChooser: View {
     /// Where it zooms out of, where the app zooms it: the space's heading.
     package static let zoomSource = "spaces"
-    @Bindable var store: StoreOf<SidebarFeature.ChoosingSpace>
-    let sections: [SidebarFeature.SpaceSection]
+    @Bindable var store: StoreOf<SpacesFeature.ChoosingSpace>
+    let sections: [SpacesFeature.SpaceSection]
     let pick: (SpaceID) -> Void
     /// Return in the search: the first found is shown.
     let submit: () -> Void
@@ -134,7 +134,7 @@ package struct SpacesChooser: View {
     let add: () -> Void
 
     package init(
-        store: StoreOf<SidebarFeature.ChoosingSpace>, sections: [SidebarFeature.SpaceSection],
+        store: StoreOf<SpacesFeature.ChoosingSpace>, sections: [SpacesFeature.SpaceSection],
         pick: @escaping (SpaceID) -> Void, submit: @escaping () -> Void, add: @escaping () -> Void
     ) {
         self.store = store
@@ -147,9 +147,9 @@ package struct SpacesChooser: View {
     package var body: some View {
         // Only the spaces in view are built. Each section its title over its spaces.
         ScreenColumn {
-            ForEach(sections) { (section: SidebarFeature.SpaceSection) in
+            ForEach(sections) { (section: SpacesFeature.SpaceSection) in
                 SectionTitle(section.title)
-                RowList(section.choices, column: .afterMark) { (choice: SidebarFeature.SpaceChoice) in
+                RowList(section.choices, column: .afterMark) { (choice: SpacesFeature.SpaceChoice) in
                     SpaceListRow(choice: choice) { pick(choice.id) }
                 }
             }
@@ -171,7 +171,7 @@ package struct SpacesChooser: View {
 
 /// A space in the Spaces list: its mark and its name.
 private struct SpaceListRow: View {
-    let choice: SidebarFeature.SpaceChoice
+    let choice: SpacesFeature.SpaceChoice
     let pick: () -> Void
 
     var body: some View {

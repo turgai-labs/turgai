@@ -3,31 +3,38 @@ import SwiftUI
 import TurgaiClient
 import TurgaiDesign
 
+/// What the main window shows: before someone's at work, one card on Turgai's field, its content the
+/// server or signing in; then their workspace.
 @ViewAction(for: AppFeature.self)
 struct RootView: View {
-    @Bindable var store: StoreOf<AppFeature>
+    let store: StoreOf<AppFeature>
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        // One background, and one card on it whose content changes, so a new screen reshapes
-        // the card instead of tearing it down and building another.
         ZStack {
             ColorField()
             switch store.screen {
-            case .chat:
-                MainWindow(store: store)
-                    .transition(.opacity)
+            case .workspace:
+                if let workspace = store.scope(state: \.session.signedIn, action: \.session.signedIn) {
+                    MainWindow(store: workspace)
+                        .transition(.opacity)
+                }
             case .card(let card):
+                // One card whose content changes, so a new step reshapes the card instead of tearing
+                // it down and building another.
                 ScreenCentre {
-                    CardView(
-                        address: $store.address, login: $store.login,
-                        presentation: .init(
-                            card: card, addressNotice: store.addressNotice, canConnect: store.canConnect),
-                        actions: .init(
-                            connect: { send(.addressSubmitted) }, openSetup: { send(.openSetupTapped) },
-                            changeServer: { send(.changeServerTapped) }, submit: { send(.submitTapped) },
-                            switchMode: { send(.modeChanged($0)) })
-                    )
+                    GlassCard {
+                        switch card {
+                        case .server:
+                            ServerCard(store: store.scope(\.server, action: \.server))
+                                .transition(.blurReplace)
+                        case .signIn:
+                            if let signIn = store.scope(state: \.session.signIn, action: \.session.signIn) {
+                                SignInForm(store: signIn)
+                                    .transition(.blurReplace)
+                            }
+                        }
+                    }
                 }
                 .transition(.opacity)
             }

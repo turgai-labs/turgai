@@ -6,11 +6,11 @@ import TurgaiModels
 
 /// The shown space's bots: each to change, make its main one or remove; a new one added; the one
 /// being written pushed over the list, saved or left with Back.
-@ViewAction(for: SidebarFeature.SpaceBots.self)
+@ViewAction(for: SpacesFeature.SpaceBots.self)
 package struct SpaceBotsPage: View {
-    @Bindable package var store: StoreOf<SidebarFeature.SpaceBots>
+    @Bindable package var store: StoreOf<SpacesFeature.SpaceBots>
 
-    package init(store: StoreOf<SidebarFeature.SpaceBots>) {
+    package init(store: StoreOf<SpacesFeature.SpaceBots>) {
         self.store = store
     }
 

@@ -261,8 +261,14 @@ package struct ConversationFoot<Key: View, Chat: View, Board: View>: View {
         ScreenFoot(alignment: .center) {
             switch showing {
             case .voice, .chat:
-                AgentSheet(showing: showing, voice: voice, slideUp: slideUp, slideDown: slideDown, close: close) {
-                    chat
+                // One glass, holding the voice or the chat.
+                AgentSheet {
+                    switch showing {
+                    case .chat:
+                        ChatSheet(slideDown: slideDown, close: close) { chat }.transition(.opacity)
+                    case .away, .key, .voice:
+                        VoiceSheet(voice: voice, slideUp: slideUp, close: close).transition(.opacity)
+                    }
                 }
                 // It grows out of the key, under it, and back into it.
                 .transition(.scale(scale: 0, anchor: .bottom).combined(with: .opacity))
@@ -288,45 +294,84 @@ extension ConversationShowing {
     }
 }
 
-/// The agent's sheet: its head, with ✕; under it the voice, or the chat.
-private struct AgentSheet<Chat: View>: View {
-    let showing: ConversationShowing
-    let voice: AgentVoice
-    let slideUp: () -> Void
-    let slideDown: () -> Void
-    let close: () -> Void
-    @ViewBuilder let chat: Chat
+/// The agent's sheet: one glass, as tall as what it holds.
+private struct AgentSheet<Content: View>: View {
+    @ViewBuilder let content: Content
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Corner.card, style: .continuous) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            switch showing {
-            case .chat:
-                chat
-                    .frame(maxHeight: .infinity)
-                    // Its head over what's said, which scrolls under it, as under a sheet's bar.
-                    .safeAreaBar(edge: .top) { head }
-                    // Pulled down past its top and let go, as a sheet's content is: it's the voice's again.
-                    .environment(\.pulledDownAtTop, PulledDownAtTop(slideDown))
-                    .transition(.opacity)
-            case .away, .key, .voice:
-                head
-                // Slid on anywhere, as a sheet is: it has nothing to scroll.
-                VoiceView(voice: voice)
-                    .padding([.horizontal, .bottom], Spacing.section)
-                    .contentShape(.rect)
-                    .gesture(DragGesture().onEnded(slid))
-                    .transition(.opacity)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: showing == .chat ? .infinity : nil, alignment: .top)
-        .clipShape(shape)
-        .glassEffect(.regular, in: shape)
+        VStack(alignment: .leading, spacing: 0) { content }
+            .frame(maxWidth: .infinity, alignment: .top)
+            .clipShape(shape)
+            .glassEffect(.regular, in: shape)
+    }
+}
+
+/// The voice in the agent's sheet: its head, and under it how the call stands, what was said and
+/// what the agent answers. Slid up anywhere, the chat; slid down, it's gone.
+private struct VoiceSheet: View {
+    let voice: AgentVoice
+    let slideUp: () -> Void
+    let close: () -> Void
+
+    var body: some View {
+        SheetHead(slid: slid, close: close)
+        // Slid on anywhere, as a sheet is: it has nothing to scroll.
+        VoiceView(voice: voice)
+            .padding([.horizontal, .bottom], Spacing.section)
+            .contentShape(.rect)
+            .gesture(DragGesture().onEnded { slid($0.slide) })
     }
 
-    /// Its head: the grabber, slid up or down to change what it holds; ✕ to end it.
-    private var head: some View {
+    private func slid(_ slide: Slide) {
+        switch slide {
+        case .up: slideUp()
+        case .down: close()
+        }
+    }
+}
+
+/// The chat in the agent's sheet, over the whole screen: its head over what's said, which scrolls
+/// under it, as under a sheet's bar. Slid down at its head, or pulled down from its top, the voice.
+private struct ChatSheet<Chat: View>: View {
+    let slideDown: () -> Void
+    let close: () -> Void
+    @ViewBuilder let chat: Chat
+
+    var body: some View {
+        chat
+            .frame(maxHeight: .infinity)
+            .safeAreaBar(edge: .top) { SheetHead(slid: slid, close: close) }
+            // Pulled down past its top and let go, as a sheet's content is: it's the voice's again.
+            .environment(\.pulledDownAtTop, PulledDownAtTop(slideDown))
+    }
+
+    private func slid(_ slide: Slide) {
+        switch slide {
+        case .up: break
+        case .down: slideDown()
+        }
+    }
+}
+
+/// Which way a sheet was slid.
+private enum Slide {
+    case up
+    case down
+}
+
+extension DragGesture.Value {
+    /// Which way it went.
+    fileprivate var slide: Slide { translation.height < 0 ? .up : .down }
+}
+
+/// The agent sheet's head: the grabber, slid on to change what the sheet holds; ✕ to end it.
+private struct SheetHead: View {
+    let slid: (Slide) -> Void
+    let close: () -> Void
+
+    var body: some View {
         ZStack {
             Capsule().fill(.tertiary).frame(width: Size.mark, height: Size.dot / 2).allowsHitTesting(false)
             // A sheet's close: ✕ on a glass circle, where a sheet has it.
@@ -338,20 +383,8 @@ private struct AgentSheet<Chat: View>: View {
         }
         // In the sheet's corner, as a sheet's close is.
         .padding(Spacing.small)
-        // Slid on, it changes what the sheet holds: behind ✕, as large as the head and no larger, so ✕
-        // is tapped alone.
-        .background { Color.clear.contentShape(.rect).gesture(DragGesture().onEnded(slid)) }
-    }
-
-    /// A drag on its head: up to the chat, down to the voice, or, from the voice, away.
-    private func slid(_ drag: DragGesture.Value) {
-        let up = drag.translation.height < 0
-        switch (showing, up) {
-        case (.voice, true): slideUp()
-        case (.chat, false): slideDown()
-        case (.voice, false): close()
-        case (.chat, true), (.key, _), (.away, _): break
-        }
+        // Slid on, behind ✕, as large as the head and no larger, so ✕ is tapped alone.
+        .background { Color.clear.contentShape(.rect).gesture(DragGesture().onEnded { slid($0.slide) }) }
     }
 }
 

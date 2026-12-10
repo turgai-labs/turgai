@@ -32,38 +32,39 @@ extension ScreenPictures {
         /// Choosing the server to talk to.
         @Test
         func choosingAServer() async throws {
-            try await card(.address) { _ in }
+            try await card { ServerCard(store: Store(initialState: ServerFeature.State(server: nil)) { ServerFeature() }) }
         }
 
         /// Signing in.
         @Test
         func signingIn() async throws {
-            try await card(.login) { $0.username = "jamie" }
+            try await signingIn { $0.username = "jamie" }
         }
 
         /// Signing up: an account made, then signed in to.
         @Test
         func signingUp() async throws {
-            try await card(.login) { $0.mode = .register }
+            try await signingIn { $0.mode = .register }
         }
 
-        /// The card showing `card`, its sign-in form as `change` writes it, at every window size.
-        private func card(
-            _ card: AppFeature.Card, testName: String = #function, _ change: (inout AppFeature.LoginForm) -> Void
+        /// The card holding signing in, its form as `change` writes it, at every window size.
+        private func signingIn(
+            testName: String = #function, _ change: (inout SignIn.State) -> Void
         ) async throws {
-            var login = AppFeature.LoginForm()
-            change(&login)
-            let written = login
+            var form = SignIn.State(address: nil)
+            change(&form)
+            let written = form
+            try await card(testName: testName) { SignInForm(store: Store(initialState: written) { SignIn() }) }
+        }
+
+        /// The card holding `content` on its field, at every window size.
+        private func card(
+            testName: String = #function, @ViewBuilder _ content: @escaping () -> some View
+        ) async throws {
             try await Picture.assertScreen(hue: Sample.hue, testName: testName) {
                 ZStack {
                     ColorField()
-                    ScreenCentre {
-                        CardView(
-                            address: .constant(""), login: .constant(written),
-                            presentation: .init(card: card, addressNotice: nil, canConnect: false),
-                            actions: .init(
-                                connect: {}, openSetup: {}, changeServer: {}, submit: {}, switchMode: { _ in }))
-                    }
+                    ScreenCentre { GlassCard(content: content) }
                 }
             }
         }
@@ -92,10 +93,10 @@ extension ScreenPictures {
             try await sheet {
                 ClosingSheet(close: {}) {
                     SpacesChooser(
-                        store: Store(initialState: SidebarFeature.ChoosingSpace.State()) {
-                            SidebarFeature.ChoosingSpace()
+                        store: Store(initialState: SpacesFeature.ChoosingSpace.State()) {
+                            SpacesFeature.ChoosingSpace()
                         },
-                        sections: Sample.sidebar().spaceSections(matching: ""), pick: { _ in }, submit: {},
+                        sections: Sample.spaces().spaceSections(matching: ""), pick: { _ in }, submit: {},
                         add: {})
                 }
             }
@@ -107,10 +108,10 @@ extension ScreenPictures {
             try await sheet {
                 SpaceSettingsView(
                     store: Store(
-                        initialState: SidebarFeature.SpaceSettings.State(
+                        initialState: SpacesFeature.SpaceSettings.State(
                             space: Sample.inkling,
                             items: [.rename, .invite, .bots, .connections, .archive], people: 3)
-                    ) { SidebarFeature.SpaceSettings() }
+                    ) { SpacesFeature.SpaceSettings() }
                 ) {
                     ToolbarItem(placement: .cancellationAction) { Button(role: .close) {} }
                 }
@@ -124,10 +125,10 @@ extension ScreenPictures {
                 ClosingSheet(close: {}) {
                     InvitePage(
                         store: Store(
-                            initialState: SidebarFeature.Inviting.State(
+                            initialState: SpacesFeature.Inviting.State(
                                 space: Sample.inkling,
                                 invite: .made(link: "https://turgai.example/join/7Hq2"))
-                        ) { SidebarFeature.Inviting() })
+                        ) { SpacesFeature.Inviting() })
                 }
             }
         }
@@ -139,9 +140,9 @@ extension ScreenPictures {
                 ClosingSheet(close: {}) {
                     SpaceBotsPage(
                         store: Store(
-                            initialState: SidebarFeature.SpaceBots.State(
+                            initialState: SpacesFeature.SpaceBots.State(
                                 space: Sample.inkling, bots: Sample.bots)
-                        ) { SidebarFeature.SpaceBots() })
+                        ) { SpacesFeature.SpaceBots() })
                 }
             }
         }
@@ -153,10 +154,10 @@ extension ScreenPictures {
                 ClosingSheet(close: {}) {
                     SpaceIntegrationsPage(
                         store: Store(
-                            initialState: SidebarFeature.SpaceIntegrations.State(
+                            initialState: SpacesFeature.SpaceIntegrations.State(
                                 space: Sample.inkling)
                         ) {
-                            SidebarFeature.SpaceIntegrations()
+                            SpacesFeature.SpaceIntegrations()
                         })
                 }
             }
@@ -167,8 +168,8 @@ extension ScreenPictures {
         func addingASpace() async throws {
             try await sheet {
                 AddSpaceSheet(
-                    store: Store(initialState: SidebarFeature.AddSpace.State()) {
-                        SidebarFeature.AddSpace()
+                    store: Store(initialState: SpacesFeature.AddSpace.State()) {
+                        SpacesFeature.AddSpace()
                     },
                     cancel: {})
             }
@@ -180,10 +181,10 @@ extension ScreenPictures {
             try await sheet {
                 RenameSheet(
                     store: Store(
-                        initialState: SidebarFeature.Renaming.State(
+                        initialState: SpacesFeature.Renaming.State(
                             subject: .conversation(ConversationID(rawValue: "run"), in: Sample.inkling.id),
                             name: "Weekend run")
-                    ) { SidebarFeature.Renaming() },
+                    ) { SpacesFeature.Renaming() },
                     rename: {}, cancel: {})
             }
         }
@@ -202,15 +203,15 @@ enum Sample {
     /// it lays the screen out, its column and what's pushed; its dependencies are the tests', so
     /// anything that reaches out is reported.
     @MainActor
-    static func app(_ change: (inout AppFeature.State) -> Void = { _ in }) throws -> StoreOf<AppFeature> {
-        var state = AppFeature.State(server: nil)
-        state.sidebar = sidebar()
+    static func app(_ change: (inout Workspace.State) -> Void = { _ in }) throws -> StoreOf<Workspace> {
+        var state = Workspace.State()
+        state.spaces = sidebar()
         state.chat = chat()
         state.pages = try pages()
         @Shared(.currentUser) var currentUser
         $currentUser.withLock { $0 = Me(id: "account-jamie", name: "Jamie") }
         change(&state)
-        return Store(initialState: state) { AppFeature() }
+        return Store(initialState: state) { Workspace() }
     }
 
     /// The shown space's colour.
@@ -285,10 +286,10 @@ enum Sample {
 
     /// The sidebar: the space shown, three conversations, one with something new, one open; a task;
     /// their other spaces.
-    static func sidebar() -> SidebarFeature.State {
-        var state = SidebarFeature.State()
+    static func sidebar() -> SpacesFeature.State {
+        var state = SpacesFeature.State()
         state.lists = .loaded(
-            SidebarFeature.Lists(
+            SpacesFeature.Lists(
                 spaces: [inkling] + others,
                 conversations: [
                     .init(

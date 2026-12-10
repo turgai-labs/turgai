@@ -6,11 +6,11 @@ import TurgaiModels
 
 /// The shown space's integrations: each to change or remove; a Telegram bot added; the one being
 /// written pushed over the list, saved or left with Back.
-@ViewAction(for: SidebarFeature.SpaceIntegrations.self)
+@ViewAction(for: SpacesFeature.SpaceIntegrations.self)
 package struct SpaceIntegrationsPage: View {
-    @Bindable package var store: StoreOf<SidebarFeature.SpaceIntegrations>
+    @Bindable package var store: StoreOf<SpacesFeature.SpaceIntegrations>
 
-    package init(store: StoreOf<SidebarFeature.SpaceIntegrations>) {
+    package init(store: StoreOf<SpacesFeature.SpaceIntegrations>) {
         self.store = store
     }
 
@@ -30,7 +30,7 @@ package struct SpaceIntegrationsPage: View {
             }
         }
         .navigationTitle(store.title)
-        .navigationDestination(item: editing) { (form: StoreOf<SidebarFeature.IntegrationForm>) in
+        .navigationDestination(item: editing) { (form: StoreOf<SpacesFeature.IntegrationForm>) in
             FormStep(
                 title: store.formTitle, error: store.error, confirm: "Save", canConfirm: store.canSave,
                 save: { send(.saveTapped) }
@@ -47,14 +47,14 @@ package struct SpaceIntegrationsPage: View {
     }
 
     /// The integration being written, pushed over the list.
-    private var editing: Binding<StoreOf<SidebarFeature.IntegrationForm>?> {
+    private var editing: Binding<StoreOf<SpacesFeature.IntegrationForm>?> {
         $store.scope(\.editing, action: \.editing)
     }
 }
 
 /// An integration's label, whether it's on, its bot's token and the chats it takes.
 private struct IntegrationFields: View {
-    @Bindable var form: StoreOf<SidebarFeature.IntegrationForm>
+    @Bindable var form: StoreOf<SpacesFeature.IntegrationForm>
 
     var body: some View {
         Column(.items) {

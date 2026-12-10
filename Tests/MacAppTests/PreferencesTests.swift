@@ -11,15 +11,16 @@ struct PreferencesTests {
 
     @Test("what's kept with the account and what's kept on the device read as one")
     func readAsOne() {
+        let work = SpaceID(rawValue: "work")
         let preferences = TurgaiClient.Preferences(
-            account: TurgaiModels.Preferences(speakingOver: .waits), mainLanguage: "ru-RU")
-        #expect(preferences == TurgaiClient.Preferences(speakingOver: .waits, mainLanguage: "ru-RU"))
+            account: TurgaiModels.Preferences(speakingOver: .waits), mainLanguage: "ru-RU", lastSpace: work)
+        #expect(preferences == TurgaiClient.Preferences(speakingOver: .waits, mainLanguage: "ru-RU", lastSpace: work))
     }
 
     @Test("only what's kept with the account, and changed, is sent: the main language never is")
     func onlyTheAccountsChangesAreSent() {
         let was = TurgaiModels.Preferences(pageOrder: [home: [clock]], speakingOver: .interrupts)
-        var now = TurgaiClient.Preferences(account: was, mainLanguage: nil)
+        var now = TurgaiClient.Preferences(account: was, mainLanguage: nil, lastSpace: nil)
 
         now.mainLanguage = "ru-RU"
         #expect(now.accountChange(from: was) == TurgaiModels.Preferences())

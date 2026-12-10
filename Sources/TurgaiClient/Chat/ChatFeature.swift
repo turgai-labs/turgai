@@ -97,6 +97,26 @@ package struct ChatFeature {
         package var messages: [Message] { history.loaded?.messages ?? [] }
     }
 
+    /// How the person's having the conversation: reading it; writing in it, its field in `Place`
+    /// with the keyboard; or speaking in it.
+    package enum Mode: Equatable, Sendable {
+        case reading
+        case writing(Place)
+        case speaking
+    }
+
+    /// The call held in the conversation, as the chat shows it: none; getting ready to hear; hearing,
+    /// what's heard so far; the bot's reply read aloud; just ended; or ended, and why it couldn't go
+    /// on.
+    package enum Call: Equatable, Sendable {
+        case none
+        case gettingReady
+        case hearing(String)
+        case speaking
+        case ended
+        case failed(why: String)
+    }
+
     /// What the conversation's pane shows.
     package enum Pane: Equatable {
         /// No conversation is open.
@@ -121,9 +141,10 @@ package struct ChatFeature {
         @Presents package var turnDetails: TurnDetails.State?
         /// What's typed to say in it.
         package var draft = ""
-        /// Where the field with the keyboard is: where the conversation was brought up, ready to say
-        /// something in it, kept from one conversation to the next; none while it was put away.
-        package var focus: Place?
+        /// How they're having it, kept from one conversation to the next.
+        package var mode = Mode.reading
+        /// The call held in it, as it's told.
+        package var call = Call.none
         /// Where the cursor is in the draft, or what's selected: none until the field says, or
         /// after the draft is changed here.
         package var draftSelection: TextSelection?
@@ -297,6 +318,22 @@ package struct ChatFeature {
         /// The conversation a call can be held in: the one open on the connection, its messages read
         /// yet or not, as what's heard goes to the conversation the connection has open; none while
         /// there's no connection, or nothing's open.
+        /// Where the field with the keyboard is, while they write: as the field takes the keyboard,
+        /// they write there; as it lets it go, they only read, unless they speak.
+        package var writingIn: Place? {
+            get {
+                guard case .writing(let place) = mode else { return nil }
+                return place
+            }
+            set {
+                switch (newValue, mode) {
+                case (let place?, _): mode = .writing(place)
+                case (nil, .writing): mode = .reading
+                case (nil, .reading), (nil, .speaking): break
+                }
+            }
+        }
+
         package var talkingIn: ConversationID? {
             guard case .connected = connection else { return nil }
             return open?.id
@@ -374,6 +411,8 @@ package struct ChatFeature {
         case broughtUp(Place)
         /// The conversation is out of sight: its field has no keyboard.
         case putAway
+        /// How the call held in it stands now, as it's told.
+        case callIs(Call)
         case received(LiveEvent)
         case closed(why: String)
         case sendFailed(SendMessageRequest)
@@ -385,8 +424,12 @@ package struct ChatFeature {
         package enum Delegate: Equatable {
             /// A new conversation, asked for from the chat: the sidebar starts it.
             case newConversation
-            /// The call's button: a call in it starts, or the one held ends.
-            case callTapped
+            /// They speak in it now: a call in it.
+            case startSpeaking
+            /// They no longer speak in it: the call held ends.
+            case stopSpeaking
+            /// They write in it with none open: the latest, opened where they are.
+            case wantsAConversation
         }
 
         @CasePathable
@@ -406,8 +449,13 @@ package struct ChatFeature {
             /// ↑ or ↓ while `@` suggests someone: the mark moves `step` suggestions, round the list.
             case markMoved(by: Int)
             case sendTapped
-            /// The call's button: it starts one, or ends the one held.
-            case callTapped
+            /// They speak in it: the call button, the key tapped, or slid down to its voice.
+            case speak
+            /// They write in it, its field in `place`: slid up to it.
+            case write(Place)
+            /// They only read it: ✕, a tap around the key's sheet, or the call button or the key while
+            /// speaking.
+            case read
             /// Stop the reply being worked on; what's been said stays.
             case stopTapped
         }
@@ -427,6 +475,16 @@ package struct ChatFeature {
         BindingReducer()
         Reduce(update)
             .ifLet(\.$turnDetails, action: \.turnDetails) { TurnDetails() }
+            // What's written isn't heard: speaking starts the call, anything else ends it.
+            .onChange(of: \.mode) { was, state in
+                switch (was, state.mode) {
+                case (.speaking, .speaking), (.reading, .reading), (.reading, .writing), (.writing, .reading),
+                    (.writing, .writing):
+                    .none
+                case (_, .speaking): .send(.delegate(.startSpeaking))
+                case (.speaking, _): .send(.delegate(.stopSpeaking))
+                }
+            }
     }
 
     /// What each action does to the chat, and the work it starts.
@@ -467,8 +525,17 @@ package struct ChatFeature {
         case .sendTapped:
             return send(&state)
 
-        case .callTapped:
-            return .send(.delegate(.callTapped))
+        case .speak:
+            state.mode = .speaking
+            return .none
+
+        case .write(let place):
+            state.mode = .writing(place)
+            return state.open == nil ? .send(.delegate(.wantsAConversation)) : .none
+
+        case .read:
+            state.mode = .reading
+            return .none
 
         case .stopTapped:
             guard state.fieldButton == .stop, let id = state.open?.id, let space = state.space?.id else {
@@ -526,11 +593,16 @@ package struct ChatFeature {
             return .merge(.cancel(id: CancelID.socket), .run { _ in await chat.disconnect() })
 
         case .broughtUp(let place):
-            state.focus = place
+            state.mode = .writing(place)
             return .none
 
         case .putAway:
-            state.focus = nil
+            guard case .writing = state.mode else { return .none }
+            state.mode = .reading
+            return .none
+
+        case .callIs(let call):
+            state.call = call
             return .none
 
         case .closed(let why):
@@ -542,7 +614,7 @@ package struct ChatFeature {
             guard id != state.open?.id else { return .none }
             state = State(
                 connection: state.connection, space: space, open: OpenConversation(id: id),
-                focus: state.focus)
+                mode: state.mode)
             return .merge(
                 .run { _ in
                     // Sent as the connection opens, while it's opening; with none yet, the connection

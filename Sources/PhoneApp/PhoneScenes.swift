@@ -20,7 +20,7 @@
         /// anything's shown; none until one's chosen.
         @MainActor
         private static func store() -> StoreOf<AppFeature> {
-            let chosen = ServerChoice.liveValue.load().map(AppFeature.Server.elsewhere)
+            let chosen = ServerChoice.liveValue.load().map(ServerFeature.Server.elsewhere)
             return Store(initialState: AppFeature.State(server: chosen)) {
                 AppFeature()
             } withDependencies: {

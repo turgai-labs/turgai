@@ -46,8 +46,10 @@ public struct TurgaiWindows: Scene {
         .commands { PanelCommands() }
 
         Window("Objects", id: WindowID.objects) {
-            ObjectsView(store: app.scope(\.objects, action: \.objects))
-                .windowMinimum(.list)
+            if let workspace = app.scope(state: \.session.signedIn, action: \.session.signedIn) {
+                ObjectsView(store: workspace.scope(\.objects, action: \.objects))
+                    .windowMinimum(.list)
+            }
         }
         .defaultSize(width: 380, height: 600)
 
@@ -71,27 +73,40 @@ public struct TurgaiWindows: Scene {
 
         // Every space, found and picked.
         Window("Spaces", id: WindowID.spaces) {
-            SpacesWindow(sidebar: app.scope(\.sidebar, action: \.sidebar))
+            if let workspace = app.scope(state: \.session.signedIn, action: \.session.signedIn) {
+                SpacesWindow(store: workspace.scope(\.spaces, action: \.spaces))
+            }
         }
         .defaultSize(width: 420, height: 560)
 
         // Each task's info in a window of its own.
         WindowGroup("Task", id: WindowID.task, for: TaskListing.ID.self) { $id in
-            if let id { TaskWindow(tasks: app.scope(\.sidebar.tasks, action: \.sidebar.tasks), id: id) }
+            // A task gone, the window says so.
+            if let id, let workspace = app.scope(state: \.session.signedIn, action: \.session.signedIn),
+                let task = workspace.scope(\.tasks.rows[id: id], action: \.tasks.rows[id: id])
+            {
+                TaskWindowPage(store: task)
+            } else {
+                EmptyScreen("This task is gone")
+            }
         }
         .defaultSize(width: 380, height: 320)
 
         // Each space's settings in a window of its own.
         WindowGroup("Space Settings", id: WindowID.spaceSettings, for: SpaceID.self) { $id in
-            if let id { SpaceSettingsWindow(sidebar: app.scope(\.sidebar, action: \.sidebar), id: id) }
+            if let id, let workspace = app.scope(state: \.session.signedIn, action: \.session.signedIn) {
+                SpaceSettingsWindow(store: workspace.scope(\.spaces, action: \.spaces), id: id)
+            }
         }
         .defaultSize(width: 460, height: 560)
 
         // The profile is the app's settings: ⌘, or the person's stamp opens it.
         Settings {
-            ProfileView(store: app.scope(\.profile, action: \.profile))
-                // Their memory followed while the window's open: its task ends as the window closes.
-                .task { await app.send(.profile(.shown)).finish() }
+            if let workspace = app.scope(state: \.session.signedIn, action: \.session.signedIn) {
+                ProfileView(store: workspace.scope(\.profile, action: \.profile))
+                    // Their memory followed while the window's open: its task ends as the window closes.
+                    .task { await workspace.send(.profile(.shown)).finish() }
+            }
         }
     }
 }

@@ -26,6 +26,8 @@ package struct PagesFeature {
         package var followed: Set<MadeObjectID> = []
         /// How the person arranges what they see, the same on each of their devices.
         @Shared(.preferences) package var preferences
+        /// The page open over them, where the app opens pages over them: none while none is.
+        @Presents package var open: PageFeature.State?
 
         /// The pages in the order the person put them: none until they do.
         package var order: [MadeObjectID] { space.flatMap { preferences.pageOrder?[$0] } ?? [] }
@@ -60,6 +62,9 @@ package struct PagesFeature {
         case shown(MadeObjectID, PageShown)
         /// The person moved `pages` in front of `before`, or to the end.
         case moved([MadeObjectID], before: MadeObjectID?)
+        /// The page at `address` opened from its tile, over them.
+        case opened(PageAddress)
+        case open(PresentationAction<PageFeature.Action>)
     }
 
     @Dependency(\.chat) package var chat
@@ -73,6 +78,7 @@ package struct PagesFeature {
                 guard space != state.space else { return .none }
                 let left = state.space.map { old in state.followed.map { PageAddress(space: old, page: $0) } } ?? []
                 state.space = space
+                state.open = nil
                 state.listing = .loading
                 state.shown = [:]
                 state.followed = []
@@ -103,8 +109,23 @@ package struct PagesFeature {
                 order.insert(contentsOf: pages, at: before.flatMap { order.firstIndex(of: $0) } ?? order.endIndex)
                 state.$preferences.withLock { $0.pageOrder = ($0.pageOrder ?? [:]).merging([space: order]) { $1 } }
                 return .none
+
+            case .opened(let address):
+                // The page that's open already stays as it is.
+                guard state.open?.address != address else { return .none }
+                state.open = PageFeature.State(address: address)
+                return .send(.open(.presented(.view(.follow))))
+
+            // The open page's object was removed: it closes.
+            case .open(.presented(.removed)):
+                state.open = nil
+                return .none
+
+            case .open:
+                return .none
             }
         }
+        .ifLet(\.$open, action: \.open) { PageFeature() }
     }
 
     /// `space`'s pages followed: as the server tells them now, and again each time its objects

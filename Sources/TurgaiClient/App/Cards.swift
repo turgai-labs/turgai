@@ -1,74 +1,25 @@
+import ComposableArchitecture
 import SwiftUI
 import TurgaiDesign
 
-/// The glass card for the screens before the chat: which server, waiting for it, and signing in.
-package struct CardView: View {
-    package struct Presentation: Equatable {
-        let card: AppFeature.Card
-        /// Why the address written isn't one, when it isn't.
-        let addressNotice: String?
-        /// Whether something's written to connect to.
-        let canConnect: Bool
+/// The server, as its card shows it: the address to write, while none's chosen; or waiting for it.
+@ViewAction(for: ServerFeature.self)
+package struct ServerCard: View {
+    @Bindable package var store: StoreOf<ServerFeature>
 
-        package init(card: AppFeature.Card, addressNotice: String?, canConnect: Bool) {
-            self.card = card
-            self.canConnect = canConnect
-            self.addressNotice = addressNotice
-        }
-    }
-
-    package struct Actions {
-        let connect: () -> Void
-        let openSetup: () -> Void
-        let changeServer: () -> Void
-        let submit: () -> Void
-        let switchMode: (AppFeature.LoginForm.Mode) -> Void
-
-        package init(
-            connect: @escaping () -> Void, openSetup: @escaping () -> Void, changeServer: @escaping () -> Void,
-            submit: @escaping () -> Void, switchMode: @escaping (AppFeature.LoginForm.Mode) -> Void
-        ) {
-            self.connect = connect
-            self.openSetup = openSetup
-            self.changeServer = changeServer
-            self.submit = submit
-            self.switchMode = switchMode
-        }
-    }
-
-    /// The server's address as it's being written.
-    @Binding var address: String
-    @Binding var login: AppFeature.LoginForm
-    let presentation: Presentation
-    let actions: Actions
-
-    package init(
-        address: Binding<String>, login: Binding<AppFeature.LoginForm>, presentation: Presentation, actions: Actions
-    ) {
-        self._address = address
-        self._login = login
-        self.presentation = presentation
-        self.actions = actions
+    package init(store: StoreOf<ServerFeature>) {
+        self.store = store
     }
 
     package var body: some View {
-        GlassCard {
-            switch presentation.card {
-            case .address:
-                AddressView(
-                    address: $address, notice: presentation.addressNotice, canConnect: presentation.canConnect,
-                    connect: actions.connect
-                )
-                .transition(.blurReplace)
-            case .waiting(let waiting):
-                WaitingView(waiting: waiting, openSetup: actions.openSetup, changeServer: actions.changeServer)
-                    .transition(.blurReplace)
-            case .login:
-                LoginView(
-                    form: $login, submit: actions.submit, switchMode: { actions.switchMode(login.otherMode) }
-                )
-                .transition(.blurReplace)
-            }
+        switch store.card {
+        case .address:
+            AddressView(
+                address: $store.address, notice: store.addressNotice, canConnect: store.canConnect,
+                connect: { send(.addressSubmitted) })
+        case .waiting(let waiting):
+            WaitingView(
+                waiting: waiting, openSetup: { send(.openSetupTapped) }, changeServer: { send(.changeServerTapped) })
         }
     }
 }
@@ -105,32 +56,35 @@ private struct AddressView: View {
 
 /// Signs in to the server, or creates a chat account there: the card's content. What it is; the
 /// fields, and why the last try didn't work; signing in, or switching to the other.
-private struct LoginView: View {
-    @Binding var form: AppFeature.LoginForm
-    let submit: () -> Void
-    let switchMode: () -> Void
+@ViewAction(for: SignIn.self)
+package struct SignInForm: View {
+    @Bindable package var store: StoreOf<SignIn>
 
-    var body: some View {
+    package init(store: StoreOf<SignIn>) {
+        self.store = store
+    }
+
+    package var body: some View {
         CardColumn {
-            CardHead(title: form.title, line: nil)
+            CardHead(title: store.title, line: nil)
             Column(.labelled) {
-                if let notice = form.notice { ProblemText(notice.text) }
+                if let notice = store.notice { ProblemText(notice.text) }
                 LoginFields(
-                    username: $form.username, password: $form.password, passwordAgain: $form.passwordAgain,
-                    mode: form.mode, submit: submit)
+                    username: $store.username, password: $store.password, passwordAgain: $store.passwordAgain,
+                    mode: store.mode, submit: { send(.submitTapped) })
             }
             LoginActions(
-                title: form.title, switchPrompt: form.switchPrompt, isSubmitting: form.isSubmitting,
-                isFilled: form.isFilled, submit: submit, switchMode: switchMode)
+                title: store.title, switchPrompt: store.switchPrompt, isSubmitting: store.isSubmitting,
+                isFilled: store.isFilled, submit: { send(.submitTapped) }, switchMode: { send(.modeSwitched) })
         }
-        .animation(.smooth, value: form.mode)
+        .animation(.smooth, value: store.mode)
     }
 }
 
 /// Shown until the chat is ready: a bold statement, and the next step; another server can be chosen
 /// instead of one it was told the address of. The card's content.
 private struct WaitingView: View {
-    let waiting: AppFeature.Waiting
+    let waiting: ServerFeature.Waiting
     let openSetup: () -> Void
     let changeServer: () -> Void
 
@@ -192,7 +146,7 @@ private struct LoginFields: View {
     @Binding var username: String
     @Binding var password: String
     @Binding var passwordAgain: String
-    let mode: AppFeature.LoginForm.Mode
+    let mode: SignIn.Mode
     let submit: () -> Void
 
     var body: some View {
