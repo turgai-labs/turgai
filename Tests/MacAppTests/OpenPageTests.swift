@@ -6,7 +6,8 @@ import TurgaiModels
 
 @testable import TurgaiClient
 
-/// What's open beside the spaces: a page opened from their pages, or else the conversation.
+/// A page opened from the pages, over them, until it's closed, its object removed, a conversation
+/// opened, or another space shown.
 @MainActor
 struct OpenPageTests {
     private let family = SpaceID(rawValue: "family")
@@ -20,15 +21,15 @@ struct OpenPageTests {
             spaceID: family, people: 1)
     }
 
-    private func store(open page: PageAddress? = nil) -> TestStoreOf<AppFeature> {
-        var state = AppFeature.State(server: nil)
-        state.sidebar.lists.spaces = [
+    private func store(open page: PageAddress? = nil) -> TestStoreOf<Workspace> {
+        var state = Workspace.State()
+        state.spaces.lists.spaces = [
             SpaceSummary(id: family, name: "Family", permissions: permissions, status: .active)
         ]
-        state.sidebar.lists.conversations = [SidebarFeature.Row(dinner)]
-        state.openPage = page.map { PageFeature.State(address: $0) }
+        state.spaces.lists.conversations = [SpacesFeature.Row(dinner)]
+        state.pages.open = page.map { PageFeature.State(address: $0) }
         let store = TestStore(initialState: state) {
-            AppFeature()
+            Workspace()
         } withDependencies: {
             // What the chat says to open a conversation goes nowhere here, and a page opened shows
             // nothing yet.
@@ -39,16 +40,22 @@ struct OpenPageTests {
             $0.server.participants = { _, _ in [] }
             $0.server.people = { _ in [] }
         }
-        // The sidebar and the chat answer what's passed on to them; only what's open is checked.
+        // The spaces and the chat answer what's passed on to them; only what's open is checked.
         store.exhaustivity = .off(showSkippedAssertions: false)
         return store
     }
 
-    /// A page opens in place of the conversation.
+    /// A page opens over the pages.
     @Test
-    func aPageOpensInPlaceOfTheConversation() async {
-        let store = store()
-        await store.send(.view(.pageOpened(menu))) { $0.openPage = PageFeature.State(address: menu) }
+    func aPageOpensOverThePages() async {
+        let store = TestStore(initialState: PagesFeature.State()) {
+            PagesFeature()
+        } withDependencies: {
+            $0.chat.ask = { _ in .ok }
+            $0.chat.events = { AsyncStream { _ in } }
+        }
+        store.exhaustivity = .off(showSkippedAssertions: false)
+        await store.send(.opened(menu)) { $0.open = PageFeature.State(address: menu) }
     }
 
     /// A page opened is followed until it's closed, whatever draws it: opened, its page is joined
@@ -58,8 +65,8 @@ struct OpenPageTests {
         let asked = LockIsolated<[LiveAsk]>([])
         let menu = menu
         let shown = PageShown(widget: .text(try Text("title", "Menu")), version: 1)
-        let store = TestStore(initialState: AppFeature.State(server: nil)) {
-            AppFeature()
+        let store = TestStore(initialState: PagesFeature.State()) {
+            PagesFeature()
         } withDependencies: {
             $0.chat.events = { AsyncStream { _ in } }
             $0.chat.ask = { ask in
@@ -69,32 +76,34 @@ struct OpenPageTests {
             }
         }
 
-        await store.send(.view(.pageOpened(menu))) { $0.openPage = PageFeature.State(address: menu) }
-        await store.receive(\.openPage.presented.view.follow)
-        await store.receive(\.openPage.presented.shown) { $0.openPage?.content = .loaded(.shown(shown)) }
-        await store.send(.view(.pageOpened(menu)))
-        await store.send(.pageClosed) { $0.openPage = nil }
+        await store.send(.opened(menu)) { $0.open = PageFeature.State(address: menu) }
+        await store.receive(\.open.presented.view.follow)
+        await store.receive(\.open.presented.shown) { $0.open?.content = .loaded(.shown(shown)) }
+        await store.send(.opened(menu))
+        await store.send(.open(.dismiss)) { $0.open = nil }
         await store.finish()
         let page = LiveTopic.page(space: menu.space, page: menu.page)
         #expect(asked.value == [.join(page), .leave(page)])
     }
 
-    /// The open page closes when its object was removed: the conversation is what's open again.
+    /// The open page closes when its object was removed.
     @Test
     func aRemovedPageCloses() async {
-        let store = store(open: menu)
-        await store.send(.openPage(.presented(.removed))) { $0.openPage = nil }
+        var state = PagesFeature.State()
+        state.open = PageFeature.State(address: menu)
+        let store = TestStore(initialState: state) { PagesFeature() }
+        await store.send(.open(.presented(.removed))) { $0.open = nil }
     }
 
     /// The page that's open, opened again, stays as it is: what it shows isn't thrown away.
     @Test
     func theOpenPageOpenedAgainStaysAsItIs() async {
-        var state = AppFeature.State(server: nil)
+        var state = PagesFeature.State()
         var open = PageFeature.State(address: menu)
         open.content = .loaded(.notShown("broken"))
-        state.openPage = open
-        let store = TestStore(initialState: state) { AppFeature() }
-        await store.send(.view(.pageOpened(menu)))
+        state.open = open
+        let store = TestStore(initialState: state) { PagesFeature() }
+        await store.send(.opened(menu))
     }
 
     /// A conversation opened closes the page that was open.
@@ -102,7 +111,8 @@ struct OpenPageTests {
     func aConversationOpenedClosesThePage() async {
         let store = store(open: menu)
         let space = SpaceSummary(id: family, name: "Family", permissions: permissions, status: .active)
-        await store.send(.sidebar(.delegate(.open(dinner.id, in: space)))) { $0.openPage = nil }
+        await store.send(.spaces(.delegate(.open(dinner.id, in: space))))
+        await store.receive(\.pages.open.dismiss) { $0.pages.open = nil }
         await store.receive(\.chat.open)
     }
 
@@ -112,6 +122,7 @@ struct OpenPageTests {
         let store = store(open: menu)
         let work = SpaceSummary(
             id: SpaceID(rawValue: "work"), name: "Work", permissions: permissions, status: .active)
-        await store.send(.sidebar(.delegate(.spaceChanged(work)))) { $0.openPage = nil }
+        await store.send(.spaces(.delegate(.spaceChanged(work))))
+        await store.receive(\.pages.open.dismiss) { $0.pages.open = nil }
     }
 }

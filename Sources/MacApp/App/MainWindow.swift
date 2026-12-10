@@ -7,9 +7,9 @@ import TurgaiModels
 /// The main window, once someone is signed in, as the system splits one: the person's spaces on a
 /// rail and the shown space's pages, conversations and tasks in its sidebar; the open conversation,
 /// or page, beside them, Turgai's field behind. The objects open in a window of their own.
-@ViewAction(for: AppFeature.self)
+@ViewAction(for: Workspace.self)
 struct MainWindow: View {
-    @Bindable var store: StoreOf<AppFeature>
+    @Bindable var store: StoreOf<Workspace>
     @Environment(\.openWindow) private var openWindow
     /// What opens zooming out of where it was asked for.
     @Namespace private var zoom
@@ -18,18 +18,23 @@ struct MainWindow: View {
 
     var body: some View {
         // A step each, so each is type-checked on its own.
-        let spaces = SpacesPanel(
-            choices: store.sidebar.spaceChoices, heading: store.sidebar.heading,
-            actions: .init(
-                switchTo: { sidebar.send(.view(.spaceSwitched($0))) }, add: told(.addSpaceTapped),
-                all: { openWindow(id: WindowID.spaces) }, pick: { menuPicked($0) })
+        // The shown space's column: its pages, conversations and tasks, each its own feature's; the
+        // spaces' rail and the space's heading around it.
+        let column = ScreenColumn {
+            PageTiles(store: store.scope(\.pages, action: \.pages), zoom: zoom, opening: opening.page)
+            SpaceConversations(store: store.scope(\.spaces, action: \.spaces), open: opening.conversation)
+            TasksSection(store: store.scope(\.tasks, action: \.tasks), opening: opening.task)
+        }
+        let spaces = SpacesFrame(
+            store: store.scope(\.spaces, action: \.spaces), zoom: zoom,
+            frame: .window(
+                everySpace: { openWindow(id: WindowID.spaces) },
+                settings: { openWindow(id: WindowID.spaceSettings, value: $0) })
         ) {
-            SpaceList(store: sidebar, opening: opening, zoom: zoom) {
-                PageTiles(store: store.scope(\.pages, action: \.pages), zoom: zoom, open: opening.page)
-            }
+            column
         }
         let conversation = ChatView(
-            title: store.sidebar.openTitle, place: .column, focus: $focus, call: store.call.line,
+            title: store.spaces.openTitle, place: .column, focus: $focus,
             store: store.scope(\.chat, action: \.chat))
             .safeAreaInset(edge: .top) {
                 if let reason = store.sessionNotKept {
@@ -42,9 +47,9 @@ struct MainWindow: View {
             conversation
         }
         .toolbar { WindowToolbar(initial: store.profile.initial, name: store.profile.currentUser?.name) }
-        .bind($store.chat.focus, to: $focus)
+        .bind($store.chat.writingIn, to: $focus)
         // The space's field, behind the whole window.
-        .background { WorkingField(hue: store.sidebar.shownSpaceHue) }
+        .background { WorkingField(hue: store.spaces.shownSpaceHue) }
         // What the agent did for a reply, beside the window's sides.
         .inspector(isPresented: turnBeside) {
             if let details = turnDetails { TurnDetailsView(store: details) }
@@ -65,27 +70,8 @@ struct MainWindow: View {
     /// a window of its own.
     private var opening: SpaceOpening {
         SpaceOpening(
-            conversation: { send(.conversationTapped($0)) }, page: { openWindow(id: WindowID.page, value: $0) },
-            task: { openWindow(id: WindowID.task, value: $0) })
-    }
-
-    /// Tells the sidebar what the person did.
-    private func told(_ action: SidebarFeature.Action.View) -> () -> Void {
-        { sidebar.send(.view(action)) }
-    }
-
-    /// The space's menu: its settings in a window of their own; the rest as the sidebar does them.
-    private func menuPicked(_ item: SidebarFeature.SpaceMenuItem) {
-        switch item {
-        case .settings:
-            if let space = store.sidebar.shownSpaceID { openWindow(id: WindowID.spaceSettings, value: space) }
-        case .invite, .bots, .integrations, .rename, .archive, .unarchive:
-            sidebar.send(.view(.spaceMenuPicked(item)))
-        }
-    }
-
-    private var sidebar: StoreOf<SidebarFeature> {
-        store.scope(\.sidebar, action: \.sidebar)
+            conversation: { send(.conversationTapped($0)) }, page: .elsewhere { openWindow(id: WindowID.page, value: $0) },
+            task: .elsewhere { openWindow(id: WindowID.task, value: $0) })
     }
 }
 
@@ -103,12 +89,12 @@ private struct WindowToolbar: ToolbarContent {
     }
 }
 
-/// The View menu's items: the sidebar, every space, and the objects' window.
+/// The View menu's items: the spaces, every space, and the objects' window.
 struct PanelCommands: Commands {
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
-        // The sidebar shown or hidden as the system's command does it; after it, every space and the
+        // The spaces shown or hidden as the system's command does it; after it, every space and the
         // objects.
         SidebarCommands()
         CommandGroup(after: .sidebar) {

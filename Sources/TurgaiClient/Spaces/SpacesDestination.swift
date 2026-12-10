@@ -4,7 +4,7 @@ import SwiftUI
 import TurgaiDesign
 import TurgaiModels
 
-extension SidebarFeature {
+extension SpacesFeature {
     /// What's over the window: asking before a space is archived or a conversation deleted, or a
     /// dialog.
     @Reducer
@@ -296,9 +296,9 @@ extension SidebarFeature {
     }
 }
 
-extension SidebarFeature.Destination.State: Equatable {}
+extension SpacesFeature.Destination.State: Equatable {}
 
-extension AlertState where Action == SidebarFeature.Destination.Alert {
+extension AlertState where Action == SpacesFeature.Destination.Alert {
     package static func archive(_ space: SpaceSummary) -> Self {
         AlertState {
             TextState("Archive “\(space.name)”?")
@@ -311,7 +311,7 @@ extension AlertState where Action == SidebarFeature.Destination.Alert {
         }
     }
 
-    package static func delete(_ row: SidebarFeature.Row) -> Self {
+    package static func delete(_ row: SpacesFeature.Row) -> Self {
         AlertState {
             TextState("Delete “\(row.shownTitle)”?")
         } actions: {
@@ -324,10 +324,10 @@ extension AlertState where Action == SidebarFeature.Destination.Alert {
 }
 
 @MainActor
-extension Binding where Value == Store<SidebarFeature.Destination.State, SidebarFeature.Destination.Action>? {
+extension Binding where Value == Store<SpacesFeature.Destination.State, SpacesFeature.Destination.Action>? {
     /// The alert over the window, for a view to show. TCA's `@Reducer` leaves an alert's case path
     /// internal when its action is declared apart, so it's handed out here.
-    package var asking: Binding<Store<AlertState<SidebarFeature.Destination.Alert>, SidebarFeature.Destination.Alert>?>
+    package var asking: Binding<Store<AlertState<SpacesFeature.Destination.Alert>, SpacesFeature.Destination.Alert>?>
     {
         self.alert
     }

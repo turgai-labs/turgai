@@ -114,6 +114,9 @@ let package = Package(
             from: "1.26.0",
             traits: ["ComposableArchitecture2Deprecations"]
         ),
+        // Named only for its test support: each test's dependencies, shared state among them, kept
+        // apart from the tests running beside it.
+        .package(url: "https://github.com/pointfreeco/swift-dependencies", from: "1.17.2"),
         .package(
             url: "https://github.com/swiftwasm/WasmKit.git",
             from: "0.3.1"
@@ -552,6 +555,7 @@ let package = Package(
                 "TurgaiDesign",
                 "TurgaiModels",
                 .product(name: "ComposableArchitecture", package: "swift-composable-architecture"),
+                .product(name: "DependenciesTestSupport", package: "swift-dependencies"),
             ]
         ),
         .testTarget(

@@ -4,12 +4,12 @@ import TurgaiDesign
 /// A conversation's row: its name, bolder while it stands out, and who's in it under it; a dot at its
 /// end while something's new in it; while it's open, on its own stamp of its space's colour.
 package struct ConversationLine: View {
-    let entry: SidebarFeature.Entry
+    let entry: SpacesFeature.Entry
     /// Its space's color.
     let hue: SpaceHue
     let open: () -> Void
 
-    package init(entry: SidebarFeature.Entry, hue: SpaceHue, open: @escaping () -> Void) {
+    package init(entry: SpacesFeature.Entry, hue: SpaceHue, open: @escaping () -> Void) {
         self.entry = entry
         self.hue = hue
         self.open = open

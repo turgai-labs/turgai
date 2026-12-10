@@ -40,20 +40,25 @@ package struct PageContentView: View {
     }
 }
 
+/// Where a page opens, as its app has it: over the pages, as theirs; or elsewhere, as the app opens
+/// it, in a window of its own.
+package enum PageOpening {
+    case overThePages
+    case elsewhere((PageAddress) -> Void)
+}
+
 /// The shown space's pages, as widgets, row by row: a medium one the row's whole width, small ones
-/// two to a row; each opening by `open`, and, where the app has windows, in one of its own from its
-/// menu; each what its page zooms out of, in `zoom`, where it opens zooming. Nothing while there are
-/// none.
+/// two to a row; each opening where `opening` says; each what its page zooms out of, in `zoom`, where
+/// it opens zooming. Nothing while there are none.
 package struct PageTiles: View {
     let store: StoreOf<PagesFeature>
-    /// Opens a page, as the app opens it: over the spaces, or in a window of its own.
-    let open: (PageAddress) -> Void
+    let opening: PageOpening
     let zoom: Namespace.ID
 
-    package init(store: StoreOf<PagesFeature>, zoom: Namespace.ID, open: @escaping (PageAddress) -> Void) {
+    package init(store: StoreOf<PagesFeature>, zoom: Namespace.ID, opening: PageOpening) {
         self.store = store
         self.zoom = zoom
-        self.open = open
+        self.opening = opening
     }
 
     package var body: some View {
@@ -80,6 +85,14 @@ package struct PageTiles: View {
         switch difference.destination.position {
         case .before(let page): store.send(.moved(difference.sources, before: page))
         case .end: store.send(.moved(difference.sources, before: nil))
+        }
+    }
+
+    /// The page at `address` opened, where it opens.
+    private func open(_ address: PageAddress) {
+        switch opening {
+        case .overThePages: store.send(.opened(address))
+        case .elsewhere(let open): open(address)
         }
     }
 
@@ -173,5 +186,53 @@ private struct Plain: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+}
+
+/// `content`, with the page opened from its tiles over it, as a sheet zooming out of its tile, where
+/// its app opens pages so: around the lazy rows it's opened from, so it's always there to open.
+package struct PagesSheet<Content: View>: View {
+    @Bindable package var store: StoreOf<PagesFeature>
+    /// Where its tile is.
+    let zoom: Namespace.ID
+    let content: Content
+
+    package init(store: StoreOf<PagesFeature>, zoom: Namespace.ID, @ViewBuilder content: () -> Content) {
+        self.store = store
+        self.zoom = zoom
+        self.content = content()
+    }
+
+    package var body: some View {
+        content.sheet(item: $store.scope(\.open, action: \.open)) { (page: StoreOf<PageFeature>) in
+            PageSheet(store: page, namespace: zoom)
+        }
+    }
+}
+
+/// The page opened, as a sheet zooming out of its tile: its name in the bar, with ✕.
+@ViewAction(for: PageFeature.self)
+package struct PageSheet: View {
+    package let store: StoreOf<PageFeature>
+    /// Where its tile is.
+    let namespace: Namespace.ID
+
+    package init(store: StoreOf<PageFeature>, namespace: Namespace.ID) {
+        self.store = store
+        self.namespace = namespace
+    }
+
+    package var body: some View {
+        NavigationStack {
+            PageContentView(content: store.content, pressRefused: store.pressRefused) { send(.acted($0, $1)) }
+                .navigationTitle(store.address.page.rawValue)
+                .toolbarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(role: .close) { send(.closeTapped) }
+                    }
+                }
+        }
+        .zooming(from: store.address.page, in: namespace)
     }
 }

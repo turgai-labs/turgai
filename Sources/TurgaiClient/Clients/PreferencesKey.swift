@@ -37,6 +37,8 @@ package struct PreferencesKey: SharedKey {
 
     /// Where the main language is kept on this device.
     private static let mainLanguageKey = "mainLanguage"
+    /// Where the last space shown is kept on this device.
+    private static let lastSpaceKey = "lastSpace"
 
     init() {
         @Dependency(\.chat) var chat
@@ -50,9 +52,12 @@ package struct PreferencesKey: SharedKey {
     /// The main language, as this device keeps it now.
     private var mainLanguage: String? { storage.value.string(forKey: Self.mainLanguageKey) }
 
+    /// The last space shown, as this device keeps it now.
+    private var lastSpace: SpaceID? { storage.value.string(forKey: Self.lastSpaceKey).map(SpaceID.init(rawValue:)) }
+
     /// What's kept on this device at once; what's kept with their account as it's followed.
     package func load(context: LoadContext<Preferences>, continuation: LoadContinuation<Preferences>) {
-        continuation.resume(returning: Preferences(mainLanguage: mainLanguage))
+        continuation.resume(returning: Preferences(mainLanguage: mainLanguage, lastSpace: lastSpace))
     }
 
     /// What the server says they are, followed while someone's signed in: from the start again for
@@ -67,7 +72,7 @@ package struct PreferencesKey: SharedKey {
                 following?.cancel()
                 guard session != nil else {
                     heard.withValue { $0.account = TurgaiModels.Preferences() }
-                    subscriber.yield(Preferences(mainLanguage: mainLanguage))
+                    subscriber.yield(Preferences(mainLanguage: mainLanguage, lastSpace: lastSpace))
                     continue
                 }
                 following = Task {
@@ -76,7 +81,7 @@ package struct PreferencesKey: SharedKey {
                             for await event in told {
                                 guard case .preferences(let account) = event.payload else { continue }
                                 heard.withValue { $0.account = account }
-                                subscriber.yield(Preferences(account: account, mainLanguage: mainLanguage))
+                                subscriber.yield(Preferences(account: account, mainLanguage: mainLanguage, lastSpace: lastSpace))
                             }
                         }
                     } catch {
@@ -94,6 +99,7 @@ package struct PreferencesKey: SharedKey {
     /// the server doesn't say yet, sent, and not kept, they're what the server says again.
     package func save(_ value: Preferences, context: SaveContext, continuation: SaveContinuation) {
         storage.value.set(value.mainLanguage, forKey: Self.mainLanguageKey)
+        storage.value.set(value.lastSpace?.rawValue, forKey: Self.lastSpaceKey)
         let change = value.accountChange(from: heard.withValue { $0.account })
         guard change != TurgaiModels.Preferences() else { return continuation.resume() }
         Task { [chat, heard, self] in
@@ -103,7 +109,7 @@ package struct PreferencesKey: SharedKey {
             } catch {
                 log.error("Not kept: \(error, privacy: .public)")
                 let (said, subscriber) = heard.withValue { ($0.account, $0.subscriber) }
-                subscriber?.yield(Preferences(account: said, mainLanguage: mainLanguage))
+                subscriber?.yield(Preferences(account: said, mainLanguage: mainLanguage, lastSpace: lastSpace))
                 continuation.resume(throwing: error)
             }
         }

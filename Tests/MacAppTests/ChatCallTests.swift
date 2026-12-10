@@ -63,28 +63,33 @@ struct ChatCallTests {
         #expect(pieces.take("On Saturday there is.") == .more(" there is."))
     }
 
-    /// How a call stands, from its blocks: the line first, then the bot's voice, then its answering.
+    /// The call, as the chat shows it, from its line and the bot's voice: the voice speaking over
+    /// what's heard.
     @Test
-    func aCallStandsAsItsPartsSay() {
-        #expect(CallState(line: .none, voice: .quiet, reply: .running) == .idle)
-        #expect(CallState(line: .starting, voice: .quiet, reply: .none) == .connecting)
-        #expect(CallState(line: .open(hearing: "plan"), voice: .quiet, reply: .none) == .listening)
-        #expect(CallState(line: .open(hearing: ""), voice: .quiet, reply: .running) == .thinking)
-        #expect(CallState(line: .open(hearing: ""), voice: .speaking, reply: .running) == .speaking)
-        #expect(CallState(line: .open(hearing: ""), voice: .speaking, reply: .none) == .speaking)
-        #expect(CallState(line: .ended, voice: .quiet, reply: .none) == .ended)
-        #expect(CallState(line: .failed("No microphone."), voice: .quiet, reply: .none) == .failed("No microphone."))
+    func theChatShowsTheCallFromItsParts() {
+        #expect(ChatFeature.Call(line: .none, voice: .quiet) == .none)
+        #expect(ChatFeature.Call(line: .starting, voice: .quiet) == .gettingReady)
+        #expect(ChatFeature.Call(line: .open(hearing: "plan"), voice: .quiet) == .hearing("plan"))
+        #expect(ChatFeature.Call(line: .open(hearing: "plan"), voice: .speaking) == .speaking)
+        #expect(ChatFeature.Call(line: .ended, voice: .quiet) == .ended)
+        #expect(ChatFeature.Call(line: .failed("No microphone."), voice: .quiet) == .failed(why: "No microphone."))
     }
 
-    /// What the key shows of each.
+    /// What the key shows of each, the agent at work while its reply is worked on.
     @Test
     func theKeyShowsEach() {
-        #expect(ConversationKey.Shows(.idle) == .idle)
-        #expect(ConversationKey.Shows(.connecting) == .thinking)
-        #expect(ConversationKey.Shows(.listening) == .listening)
-        #expect(ConversationKey.Shows(.thinking) == .thinking)
-        #expect(ConversationKey.Shows(.speaking) == .speaking)
-        #expect(ConversationKey.Shows(.ended) == .completed)
-        #expect(ConversationKey.Shows(.failed("No microphone.")) == .error)
+        func shows(_ call: ChatFeature.Call, working: ChatFeature.Turn? = nil) -> ConversationKey.Shows {
+            var state = ChatFeature.State(open: .told(ConversationID(rawValue: "c")))
+            state.call = call
+            state.open?.turn = working
+            return state.keyShows
+        }
+        #expect(shows(.none) == .idle)
+        #expect(shows(.gettingReady) == .thinking)
+        #expect(shows(.hearing("plan")) == .listening)
+        #expect(shows(.hearing(""), working: ChatFeature.Turn()) == .thinking)
+        #expect(shows(.speaking) == .speaking)
+        #expect(shows(.ended) == .completed)
+        #expect(shows(.failed(why: "No microphone.")) == .error)
     }
 }

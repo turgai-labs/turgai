@@ -2,7 +2,7 @@ import ComposableArchitecture
 import Foundation
 import TurgaiModels
 
-extension SidebarFeature {
+extension SpacesFeature {
     /// A space's settings, as Settings has them: what can be done with it, each that has a page of its
     /// own pushed over them (its name, its invite, its bots, its integrations); the new name saved,
     /// and archiving it, by the sidebar.
@@ -113,4 +113,4 @@ extension SidebarFeature {
     }
 }
 
-extension SidebarFeature.SpaceSettings.Path.State: Equatable {}
+extension SpacesFeature.SpaceSettings.Path.State: Equatable {}

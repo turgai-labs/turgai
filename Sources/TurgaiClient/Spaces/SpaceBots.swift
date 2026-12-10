@@ -2,7 +2,7 @@ import ComposableArchitecture
 import Foundation
 import TurgaiModels
 
-extension SidebarFeature {
+extension SpacesFeature {
     /// A space's bots, as whoever may configure them sees them: one added, one changed, one removed,
     /// and which is the main one; the bot form open while one's written.
     @Reducer

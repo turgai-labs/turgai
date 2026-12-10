@@ -5,12 +5,12 @@ import TurgaiDesign
 /// A space's settings, as Settings shows them: the space at their head; its people, its agent and
 /// archiving it, each a row; a row with a page of its own pushes it over them. `closing` is what its
 /// bar has to close it: ✕ on a sheet, nothing in a window, which closes itself.
-@ViewAction(for: SidebarFeature.SpaceSettings.self)
+@ViewAction(for: SpacesFeature.SpaceSettings.self)
 package struct SpaceSettingsView<Closing: ToolbarContent>: View {
-    @Bindable package var store: StoreOf<SidebarFeature.SpaceSettings>
+    @Bindable package var store: StoreOf<SpacesFeature.SpaceSettings>
     let closing: Closing
 
-    package init(store: StoreOf<SidebarFeature.SpaceSettings>, @ToolbarContentBuilder closing: () -> Closing) {
+    package init(store: StoreOf<SpacesFeature.SpaceSettings>, @ToolbarContentBuilder closing: () -> Closing) {
         self.store = store
         self.closing = closing()
     }
@@ -35,8 +35,8 @@ package struct SpaceSettingsView<Closing: ToolbarContent>: View {
 /// What a space's settings offer, as rows: its name; its people; its agent, its bots and its
 /// integrations; archiving it, apart at the end.
 private struct SpaceSettingsForm: View {
-    let settings: SidebarFeature.SpaceSettings.State
-    let pick: (SidebarFeature.SpaceMenuItem) -> Void
+    let settings: SpacesFeature.SpaceSettings.State
+    let pick: (SpacesFeature.SpaceMenuItem) -> Void
 
     var body: some View {
         ScreenColumn {
@@ -79,7 +79,7 @@ private struct SpaceSettingsForm: View {
 
 /// A space's name, written on a page of its own in its settings: Save keeps it and goes back.
 private struct NamePage: View {
-    @Bindable var store: StoreOf<SidebarFeature.Renaming>
+    @Bindable var store: StoreOf<SpacesFeature.Renaming>
     let save: () -> Void
 
     var body: some View {
@@ -97,7 +97,7 @@ private struct NamePage: View {
 
 /// The space the settings are of: its stamp, its name, who's in it.
 private struct SpaceSettingsHead: View {
-    let mark: SidebarFeature.SpaceChoice
+    let mark: SpacesFeature.SpaceChoice
     let people: Int?
 
     var body: some View {

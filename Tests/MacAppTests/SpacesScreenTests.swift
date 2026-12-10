@@ -14,9 +14,9 @@ struct SpacesScreenTests {
     private let space = SpaceID(rawValue: "family")
     private let dinner = ConversationID(rawValue: "dinner")
 
-    private func store(_ state: AppFeature.State = AppFeature.State(server: nil)) -> TestStoreOf<AppFeature> {
+    private func store(_ state: Workspace.State = Workspace.State()) -> TestStoreOf<Workspace> {
         let store = TestStore(initialState: state) {
-            AppFeature()
+            Workspace()
         } withDependencies: {
             // A page opened, or what's remembered, shows nothing yet; a conversation opened, no
             // one in it.
@@ -37,8 +37,9 @@ struct SpacesScreenTests {
     func aPageOpensOverTheSpaces() async {
         let store = store()
         let page = PageAddress(space: space, page: MadeObjectID(rawValue: "menu"))
-        await store.send(.view(.pageOpened(page))) { $0.openPage = PageFeature.State(address: page) }
-        await store.send(.openPage(.dismiss)) { $0.openPage = nil }
+        await store.send(.pages(.opened(page))) { $0.pages.open = PageFeature.State(address: page) }
+        await store.send(.pages(.open(.dismiss))) { $0.pages.open = nil }
+        #expect(store.state.compactColumn == .sidebar)
     }
 
     /// A page whose object was removed closes; the spaces stay as they are.
@@ -46,8 +47,9 @@ struct SpacesScreenTests {
     func aRemovedPageCloses() async {
         let store = store()
         let page = PageAddress(space: space, page: MadeObjectID(rawValue: "menu"))
-        await store.send(.view(.pageOpened(page))) { $0.openPage = PageFeature.State(address: page) }
-        await store.send(.openPage(.presented(.removed))) { $0.openPage = nil }
+        await store.send(.pages(.opened(page))) { $0.pages.open = PageFeature.State(address: page) }
+        await store.send(.pages(.open(.presented(.removed)))) { $0.pages.open = nil }
+        #expect(store.state.compactColumn == .sidebar)
     }
 
     /// The account's sheet follows what's remembered while it's up.
@@ -64,8 +66,8 @@ struct SpacesScreenTests {
     /// the keyboard.
     @Test
     func aConversationComesOverTheSpaces() async {
-        var state = AppFeature.State(server: nil)
-        state.sidebar.lists.spaces = [
+        var state = Workspace.State()
+        state.spaces.lists.spaces = [
             SpaceSummary(
                 id: space, name: "Family",
                 permissions: SpacePermissions(
@@ -73,22 +75,22 @@ struct SpacesScreenTests {
                     deleteConversations: false, configureSpace: false),
                 status: .active)
         ]
-        state.sidebar.lists.conversations = [SidebarFeature.Row(id: dinner, title: "Dinner", spaceID: space, people: 1)]
+        state.spaces.lists.conversations = [SpacesFeature.Row(id: dinner, title: "Dinner", spaceID: space, people: 1)]
         let store = store(state)
         await store.send(.view(.conversationTapped(dinner)))
-        await store.receive(\.sidebar.open)
-        await store.receive(\.sidebar.delegate.chosen) { $0.compactColumn = .detail }
-        await store.receive(\.chat.broughtUp) { $0.chat.focus = .column }
+        await store.receive(\.spaces.open)
+        await store.receive(\.spaces.delegate.chosen) { $0.compactColumn = .detail }
+        await store.receive(\.chat.broughtUp) { $0.chat.mode = .writing(.column) }
     }
 
     /// Another space shown: its spaces' side first.
     @Test
     func switchingSpacesGoesBackToTheSpaces() async {
-        var state = AppFeature.State(server: nil)
+        var state = Workspace.State()
         state.compactColumn = .detail
         let store = store(state)
-        await store.send(.sidebar(.view(.spaceSwitched(SpaceID(rawValue: "work")))))
-        await store.receive(\.sidebar.delegate.switchedSpace) { $0.compactColumn = .sidebar }
+        await store.send(.spaces(.view(.spaceSwitched(SpaceID(rawValue: "work")))))
+        await store.receive(\.spaces.delegate.switchedSpace) { $0.compactColumn = .sidebar }
         await store.receive(\.chat.putAway)
     }
 }
@@ -108,7 +110,7 @@ struct SpaceSectionsTests {
 
     @Test
     func onlyTheFirstSectionListedLeads() {
-        var state = SidebarFeature.State()
+        var state = SpacesFeature.State()
         state.lists.spaces = [space("Family", .active), space("Trip", .archived)]
         #expect(state.spaceSections.map(\.leads) == [true, false])
         #expect(state.spaceSections(matching: "trip").map(\.leads) == [true])

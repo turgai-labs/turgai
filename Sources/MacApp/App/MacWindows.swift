@@ -6,62 +6,48 @@ import TurgaiModels
 
 /// Every space, in a window of its own: found by its name, picked to show it in the main window,
 /// which this window then closes for.
+@ViewAction(for: SpacesFeature.self)
 struct SpacesWindow: View {
-    let sidebar: StoreOf<SidebarFeature>
+    let store: StoreOf<SpacesFeature>
     /// What's written to find one: this window's own.
-    @State private var choosing = Store(initialState: SidebarFeature.ChoosingSpace.State()) {
-        SidebarFeature.ChoosingSpace()
+    @State private var choosing = Store(initialState: SpacesFeature.ChoosingSpace.State()) {
+        SpacesFeature.ChoosingSpace()
     }
     @Environment(\.dismissWindow) private var dismissWindow
 
     var body: some View {
         SpacesChooser(
-            store: choosing, sections: sidebar.state.spaceSections(matching: choosing.search),
+            store: choosing, sections: store.state.spaceSections(matching: choosing.search),
             pick: { picked($0) },
             submit: { submitted() },
-            add: { sidebar.send(.view(.addSpaceTapped)) })
+            add: { send(.addSpaceTapped) })
     }
 
     private func picked(_ space: SpaceID) {
-        sidebar.send(.view(.spaceSwitched(space)))
+        send(.spaceSwitched(space))
         dismissWindow(id: WindowID.spaces)
     }
 
     private func submitted() {
-        sidebar.send(.view(.spaceSearchSubmitted(choosing.search)))
+        send(.spaceSearchSubmitted(choosing.search))
         dismissWindow(id: WindowID.spaces)
     }
 }
 
-/// A task's info, in a window of its own: what's picked there is done to it; gone, the window says
-/// so.
-struct TaskWindow: View {
-    let tasks: StoreOf<TasksFeature>
-    let id: TaskListing.ID
-
-    var body: some View {
-        if let task = tasks.rows[id: id]?.row {
-            TaskInfoView(task: task) { tasks.send(.rows(.element(id: id, action: .view(.picked($0))))) }
-                .navigationTitle(task.name)
-        } else {
-            EmptyScreen("This task is gone")
-        }
-    }
-}
-
 /// A space's settings, in a window of its own, kept by the sidebar while it's open.
+@ViewAction(for: SpacesFeature.self)
 struct SpaceSettingsWindow: View {
-    let sidebar: StoreOf<SidebarFeature>
+    let store: StoreOf<SpacesFeature>
     let id: SpaceID
 
     var body: some View {
         Group {
-            if let settings = sidebar.scope(\.settingsWindows[id: id], action: \.settingsWindows[id: id]) {
+            if let settings = store.scope(\.settingsWindows[id: id], action: \.settingsWindows[id: id]) {
                 // A window closes itself.
                 SpaceSettingsView(store: settings) { ToolbarItemGroup { EmptyView() } }
             }
         }
-        .onAppear { sidebar.send(.view(.settingsWindowOpened(id))) }
-        .onDisappear { sidebar.send(.view(.settingsWindowClosed(id))) }
+        .onAppear { send(.settingsWindowOpened(id)) }
+        .onDisappear { send(.settingsWindowClosed(id)) }
     }
 }

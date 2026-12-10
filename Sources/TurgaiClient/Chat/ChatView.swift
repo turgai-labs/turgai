@@ -14,32 +14,35 @@ package struct ChatView: View {
     /// The field with the keyboard, as whoever shows the conversation keeps it: one for every place
     /// it's shown, so no two fields claim it.
     let focus: FocusState<ChatFeature.Place?>.Binding
-    /// The call held in it, which its foot says.
-    let call: CallFeature.Line
     @Bindable package var store: StoreOf<ChatFeature>
-    /// Where the messages are read: at their end, which what's new keeps in view; or back from it,
-    /// where they stay as more come.
-    @State private var reading = Reading.atEnd
-    /// What pulling the messages down past their top does, where what shows them says.
-    @Environment(\.pulledDownAtTop) private var pulledDownAtTop
 
     package init(
         title: String, place: ChatFeature.Place, focus: FocusState<ChatFeature.Place?>.Binding,
-        call: CallFeature.Line, store: StoreOf<ChatFeature>
+        store: StoreOf<ChatFeature>
     ) {
         self.title = title
         self.place = place
         self.focus = focus
-        self.call = call
         self.store = store
     }
 
     package var body: some View {
+        let pane = ChatPane(pane: store.pane) {
+            Messages(presentation: store.messageList) { send(.turnTapped($0)) }
+        } foot: {
+            ChatFoot(
+                presentation: .init(
+                    writing: store.writing, error: store.error?.message, suggesting: store.suggesting,
+                    button: store.fieldButton, call: store.call,
+                    talk: TalkButton(store.mode, talkingIn: store.talkingIn), writingIn: store.writingIn),
+                draft: $store.draft, selection: $store.draftSelection, focus: focus, place: place,
+                actions: composerActions)
+        }
         switch place {
         case .column:
             // Its name, and under it who's in it, or what's wrong with the connection while something
             // is, in the bar of the column it's in.
-            conversation
+            pane
                 .navigationTitle(title)
                 .navigationSubtitle(store.integrationNotice ?? store.participantsLine)
                 .toolbar {
@@ -49,60 +52,7 @@ package struct ChatView: View {
                 }
         case .keySheet:
             // In the key's sheet, nothing in a bar: the sheet has none, and what's under it isn't its.
-            conversation
-        }
-    }
-
-    /// What was said, and its foot.
-    private var conversation: some View {
-        Group {
-            switch store.pane {
-            case .opening:
-                LoadingScreen()
-            case .refused(let failure):
-                ErrorScreen("This conversation can't be opened", why: failure.words)
-            case .empty:
-                EmptyScreen("No messages yet")
-            case .nothingOpen, .messages:
-                ScrollView {
-                    MessageList(presentation: store.messageList) { send(.turnTapped($0)) }
-                }
-                // It opens at its end, and a short conversation sits at the bottom.
-                .defaultScrollAnchor(.bottom, for: .initialOffset)
-                .defaultScrollAnchor(.bottom, for: .alignment)
-                // What's new keeps the end in view while it's in view; scrolled back, nothing moves.
-                .defaultScrollAnchor(reading.anchor, for: .sizeChanges)
-                // At its end, or within the foot's height of it.
-                .onScrollGeometryChange(for: Reading.self) { geometry in
-                    geometry.visibleRect.maxY >= geometry.contentSize.height ? .atEnd : .back
-                } action: { _, now in
-                    reading = now
-                }
-                // Scrolling back puts the keyboard away, following the finger.
-                .scrollDismissesKeyboard(.interactively)
-                // What scrolls under its bar and its field fades under them, as a chat's does: no hard
-                // band with a line.
-                .scrollEdgeEffectStyle(.soft, for: .all)
-                // Let go pulled down past their top, as a sheet's content: what shows them is told.
-                .onScrollPhaseChange { before, _, context in
-                    guard before == .interacting, let pulledDownAtTop else { return }
-                    switch Release(context) {
-                    case .pulledDown: pulledDownAtTop()
-                    case .scrolled: break
-                    }
-                }
-            }
-        }
-        // The field at the foot, the messages running under it; with no conversation open, or one
-        // that can't be opened, there's nothing to say in.
-        .safeAreaBar(edge: .bottom) {
-            ChatFoot(
-                presentation: .init(
-                    writing: store.writing, error: store.error?.message, suggesting: store.suggesting,
-                    button: store.fieldButton, call: call,
-                    talk: TalkButton(call, talkingIn: store.talkingIn)),
-                draft: $store.draft, selection: $store.draftSelection, focus: focus, place: place,
-                actions: composerActions)
+            pane
         }
     }
 
@@ -111,7 +61,72 @@ package struct ChatView: View {
         Composer.Actions(
             submit: { send(.submitted) }, newLine: { send(.newLineTyped) },
             moveMark: { send(.markMoved(by: $0)) }, send: { send(.sendTapped) },
-            stop: { send(.stopTapped) }, call: { send(.callTapped) }, mention: { send(.mentioned($0)) })
+            stop: { send(.stopTapped) }, call: { send(store.mode == .speaking ? .read : .speak) },
+            mention: { send(.mentioned($0)) })
+    }
+}
+
+/// What the conversation's pane shows, as far as it's read, and `foot` under it: one foot whatever
+/// the pane shows, so its field, and the keyboard it has, stay as what was said is read.
+private struct ChatPane<Said: View, Foot: View>: View {
+    let pane: ChatFeature.Pane
+    @ViewBuilder let said: Said
+    @ViewBuilder let foot: Foot
+
+    var body: some View {
+        ZStack {
+            switch pane {
+            case .opening: LoadingScreen()
+            case .refused(let failure): ErrorScreen("This conversation can't be opened", why: failure.words)
+            case .empty: EmptyScreen("No messages yet")
+            case .nothingOpen, .messages: said
+            }
+        }
+        // The field at the foot, the messages running under it; with no conversation open, or one
+        // that can't be opened, there's nothing to say in.
+        .safeAreaBar(edge: .bottom) { foot }
+    }
+}
+
+/// What was said, from its end: read back, it stays where it is as more comes.
+private struct Messages: View {
+    let presentation: MessageList.Presentation
+    /// ⓘ beside a reply.
+    let turnTapped: (MessageID) -> Void
+    /// Where the messages are read: at their end, which what's new keeps in view; or back from it,
+    /// where they stay as more come.
+    @State private var reading = Reading.atEnd
+    /// What pulling the messages down past their top does, where what shows them says.
+    @Environment(\.pulledDownAtTop) private var pulledDownAtTop
+
+    var body: some View {
+        ScrollView {
+            MessageList(presentation: presentation, turnTapped: turnTapped)
+        }
+        // It opens at its end, and a short conversation sits at the bottom.
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .defaultScrollAnchor(.bottom, for: .alignment)
+        // What's new keeps the end in view while it's in view; scrolled back, nothing moves.
+        .defaultScrollAnchor(reading.anchor, for: .sizeChanges)
+        // At its end, or within the foot's height of it.
+        .onScrollGeometryChange(for: Reading.self) { geometry in
+            geometry.visibleRect.maxY >= geometry.contentSize.height ? .atEnd : .back
+        } action: { _, now in
+            reading = now
+        }
+        // Scrolling back puts the keyboard away, following the finger.
+        .scrollDismissesKeyboard(.interactively)
+        // What scrolls under its bar and its field fades under them, as a chat's does: no hard band
+        // with a line.
+        .scrollEdgeEffectStyle(.soft, for: .all)
+        // Let go pulled down past their top, as a sheet's content: what shows them is told.
+        .onScrollPhaseChange { before, _, context in
+            guard before == .interacting, let pulledDownAtTop else { return }
+            switch Release(context) {
+            case .pulledDown: pulledDownAtTop()
+            case .scrolled: break
+            }
+        }
     }
 }
 
@@ -150,10 +165,14 @@ private enum TalkButton: Equatable {
     case start
     case unavailable
 
-    /// The button for a call that stands as `line` says, in a chat where a call can be held in
-    /// `talkingIn`, if anywhere.
-    init(_ line: CallFeature.Line, talkingIn: ConversationID?) {
-        self = line.isHeld ? .end : talkingIn == nil ? .unavailable : .start
+    /// The button while they have the conversation as `mode` says, in a chat where a call can be
+    /// held in `talkingIn`, if anywhere.
+    init(_ mode: ChatFeature.Mode, talkingIn: ConversationID?) {
+        switch (mode, talkingIn) {
+        case (.speaking, _): self = .end
+        case (.reading, nil), (.writing, nil): self = .unavailable
+        case (.reading, _?), (.writing, _?): self = .start
+        }
     }
 }
 
@@ -168,9 +187,9 @@ extension Whose {
     }
 }
 
-/// The conversation's foot, part of the conversation, which holds the store: the message field and
-/// its button, what went wrong last and, while an `@` is typed, who it could be, over them; or,
-/// where nothing new is said, why; nothing while no conversation can be written in.
+/// The conversation's foot: the message field and its buttons, what went wrong last and, while an
+/// `@` is typed, who it could be, over them; or, where nothing new is said, why; nothing while no
+/// conversation can be written in.
 private struct ChatFoot: View {
     struct Presentation: Equatable {
         /// What can be written: none while no conversation can be written in.
@@ -180,8 +199,10 @@ private struct ChatFoot: View {
         let suggesting: ChatFeature.Suggesting
         let button: ChatFeature.FieldButton
         /// The spoken conversation held in it, and its button.
-        let call: CallFeature.Line
+        let call: ChatFeature.Call
         let talk: TalkButton
+        /// Where they write, when they do: its field claims the keyboard as it appears there.
+        let writingIn: ChatFeature.Place?
     }
 
     let presentation: Presentation
@@ -204,25 +225,40 @@ private struct ChatFoot: View {
             ScreenFoot {
                 if let error = presentation.error { FloatingProblem(error) }
                 CallNote(call: presentation.call)
-                field
+                Composer(
+                    suggesting: presentation.suggesting, button: presentation.button, talk: presentation.talk,
+                    writingIn: presentation.writingIn, draft: $draft, selection: $selection, focus: focus,
+                    place: place, actions: actions)
             }
         }
     }
+}
 
-    /// The field and its buttons, with who an `@` could be over them.
-    @ViewBuilder private var field: some View {
-        switch presentation.suggesting {
+/// The field and its buttons, with who an `@` could be over them.
+private struct Composer: View {
+    let suggesting: ChatFeature.Suggesting
+    let button: ChatFeature.FieldButton
+    let talk: TalkButton
+    let writingIn: ChatFeature.Place?
+    @Binding var draft: String
+    @Binding var selection: TextSelection?
+    let focus: FocusState<ChatFeature.Place?>.Binding
+    let place: ChatFeature.Place
+    let actions: Actions
+
+    var body: some View {
+        switch suggesting {
         case .nobody: EmptyView()
         case .some(let suggestions, let picked): Suggestions(suggestions: suggestions, picked: picked, pick: actions.mention)
         }
         FieldRow {
             MessageField(
-                draft: $draft, selection: $selection, focus: focus, place: place,
-                suggesting: presentation.suggesting, actions: actions)
+                draft: $draft, selection: $selection, focus: focus, place: place, writingIn: writingIn,
+                suggesting: suggesting, actions: actions)
         } action: {
             HStack {
-                CallButton(talk: presentation.talk, action: actions.call)
-                FieldButton(button: presentation.button, actions: actions)
+                CallButton(talk: talk, action: actions.call)
+                FieldButton(button: button, actions: actions)
             }
         }
     }
@@ -231,20 +267,20 @@ private struct ChatFoot: View {
 /// What the call held in a conversation says over its field: getting ready, what's heard, or why it
 /// ended; nothing while none is held.
 private struct CallNote: View {
-    let call: CallFeature.Line
+    let call: ChatFeature.Call
 
     var body: some View {
         switch call {
-        case .none, .ended: EmptyView()
-        case .starting: FloatingNote("Getting ready to listen…")
-        case .open(let hearing): FloatingNote(hearing.isEmpty ? "Listening…" : hearing)
+        case .none, .speaking, .ended: EmptyView()
+        case .gettingReady: FloatingNote("Getting ready to listen…")
+        case .hearing(let heard): FloatingNote(heard.isEmpty ? "Listening…" : heard)
         case .failed(let why): FloatingProblem("The call ended: \(why)")
         }
     }
 }
 
 /// What writing a message does.
-private enum Composer {
+extension Composer {
     struct Actions {
         /// Return: picks the suggestion marked, or sends.
         let submit: () -> Void
@@ -268,12 +304,16 @@ private struct MessageField: View {
     @Binding var selection: TextSelection?
     let focus: FocusState<ChatFeature.Place?>.Binding
     let place: ChatFeature.Place
+    /// Where they write: here, it takes the keyboard as it appears, as a field asked for before it
+    /// was there, while its conversation opened, isn't given it otherwise.
+    let writingIn: ChatFeature.Place?
     let suggesting: ChatFeature.Suggesting
     let actions: Composer.Actions
 
     var body: some View {
         TextField("Message · @ to mention", text: $draft, selection: $selection, axis: .vertical)
             .focused(focus, equals: place)
+            .onAppear { if writingIn == place { focus.wrappedValue = place } }
             .lineLimit(1...8)
             .onSubmit(actions.submit)
             .onKeyPress(.return, phases: .down) { returnKey($0) }
