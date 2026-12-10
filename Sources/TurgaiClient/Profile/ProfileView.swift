@@ -16,6 +16,11 @@ package struct ProfileView: View {
         self.store = store
     }
 
+    /// Whether what they say is remembered, as a switch has it.
+    private var remembering: Binding<Bool> {
+        Binding { store.remembers } set: { on in send(.rememberingSwitched(on ? .on : .off)) }
+    }
+
     package var body: some View {
         ScreenColumn {
             // Who they are.
@@ -25,7 +30,7 @@ package struct ProfileView: View {
             Row(
                 "Remember what I say", detail: "Off, nothing new is remembered. What is stays until you forget it."
             ) {
-                Toggle("Remember what I say", isOn: $store.remembers.sending(\.view.rememberingToggled))
+                Toggle("Remember what I say", isOn: remembering)
                     .labelsHidden()
                     .disabled(!store.canSwitchRemembering)
             }

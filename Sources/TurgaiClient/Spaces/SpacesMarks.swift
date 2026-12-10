@@ -20,14 +20,14 @@ package struct ConversationLine: View {
             Row(
                 entry.title, detail: entry.detail, titleWeight: entry.standsOut ? .semibold : nil,
                 end: {
-                    if entry.unread { UnreadDot().accessibilityLabel("New messages") }
+                    if entry.standing == .new { UnreadDot().accessibilityLabel("New messages") }
                 })
         }
         .buttonStyle(.plain)
         // Open, it's on its own stamp of its space's colour, in its ink, the stamp reaching a little
         // into the margin so its text stays on it.
-        .foregroundStyle(entry.isOpen ? hue.ink : Color.primary)
-        .background(RowStamp(color: entry.isOpen ? hue.color : .clear, lean: entry.lean))
-        .accessibilityAddTraits(entry.isOpen ? .isSelected : [])
+        .foregroundStyle(entry.standing == .open ? hue.ink : Color.primary)
+        .background(RowStamp(color: entry.standing == .open ? hue.color : .clear, lean: entry.lean))
+        .accessibilityAddTraits(entry.standing == .open ? .isSelected : [])
     }
 }

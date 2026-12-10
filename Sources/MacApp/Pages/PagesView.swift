@@ -24,8 +24,8 @@ struct PageWindow: View {
             .navigationTitle(store.address.page.rawValue)
             .task { await send(.follow).finish() }
             // Its object was removed: the window closes.
-            .onChange(of: store.isRemoved) { _, removed in
-                if removed { dismiss() }
+            .onChange(of: store.content) { _, content in
+                if content == .loaded(.removed) { dismiss() }
             }
     }
 }

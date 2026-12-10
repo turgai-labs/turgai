@@ -21,8 +21,20 @@ package struct BotForm {
     package struct Saved: Equatable {
         package let space: SpaceID
         package let bot: BotID
-        /// Whether it has a key, kept when none is typed.
-        package let hasKey: Bool
+        /// Its key: kept, and kept again when none is typed; or none.
+        package let key: Key
+    }
+
+    /// A saved bot's key: kept, or none.
+    package enum Key: Equatable, Sendable {
+        case kept
+        case none
+    }
+
+    /// How the model's given: picked from the provider's, or its name typed (Other…).
+    package enum ModelEntry: Equatable, Sendable {
+        case picked
+        case typed
     }
 
     @ObservableState
@@ -38,8 +50,8 @@ package struct BotForm {
         /// The window typed: empty is the model's own.
         package var contextWindow = ""
         package var models = Models.notAsked
-        /// Other… picked: the model's name is typed, not picked from the provider's.
-        package var typesModel = false
+        /// How the model's given: picked from the provider's, or typed, as Other… is picked.
+        package var modelEntry = ModelEntry.picked
 
         /// What the model's menu picks: one the provider offers, or Other…, to type one.
         package enum ModelPick: Hashable {
@@ -54,7 +66,7 @@ package struct BotForm {
 
         /// `bot`, one of `space`'s, as it's saved: to change.
         package init(changing bot: SpaceBot, in space: SpaceID) {
-            saved = Saved(space: space, bot: bot.id, hasKey: bot.hasKey)
+            saved = Saved(space: space, bot: bot.id, key: bot.hasKey ? .kept : .none)
             name = bot.name
             instructions = bot.instructions
             provider = bot.provider
@@ -75,7 +87,7 @@ package struct BotForm {
         package var asksKey: Bool { provider.kind != .local }
         /// What an empty key means.
         package var keyPrompt: String {
-            if saved?.hasKey == true { "Saved" } else if provider == .ollama { "Optional" } else { "Required" }
+            if saved?.key == .kept { "Saved" } else if provider == .ollama { "Optional" } else { "Required" }
         }
         /// A window, which is yours to choose on a server of your own.
         package var asksWindow: Bool { provider.kind == .server }
@@ -83,14 +95,14 @@ package struct BotForm {
         package var suggestedModels: [String] { if case .found(let models) = models { models } else { [] } }
         /// The model as its menu picks it: one the provider offers, or Other…, when it's typed.
         package var modelPick: ModelPick {
-            get { !typesModel && suggestedModels.contains(model) ? .listed(model) : .other }
+            get { modelEntry == .picked && suggestedModels.contains(model) ? .listed(model) : .other }
             set {
                 switch newValue {
                 case .listed(let picked):
                     model = picked
-                    typesModel = false
+                    modelEntry = .picked
                 case .other:
-                    typesModel = true
+                    modelEntry = .typed
                 }
             }
         }
@@ -98,8 +110,6 @@ package struct BotForm {
         package var typesModelName: Bool { suggestedModels.isEmpty || modelPick == .other }
         /// What the typed model's field is called: its name, beside the provider's list, or the model.
         package var modelFieldLabel: String { suggestedModels.isEmpty ? "Model" : "Model Name" }
-        /// The provider is being asked for its models.
-        package var isAskingModels: Bool { models == .asking }
         /// What asking the provider says, while it's asked or when it couldn't be.
         package var modelsNote: String? {
             switch models {

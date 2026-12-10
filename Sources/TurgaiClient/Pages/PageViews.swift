@@ -8,12 +8,12 @@ import TurgaiModels
 /// A page's content, as its widget says, pressed where it can be, with why the last press wasn't
 /// taken when it wasn't: or that it's loading, can't show anything now, or can't be had.
 package struct PageContentView: View {
-    package let content: Screen<PageFeature.State.Content>
+    package let content: LoadingState<PageFeature.State.Content>
     package let pressRefused: String?
     package let act: @MainActor (PiecePath, PieceEvent) -> Void
 
     package init(
-        content: Screen<PageFeature.State.Content>, pressRefused: String?,
+        content: LoadingState<PageFeature.State.Content>, pressRefused: String?,
         act: @escaping @MainActor (PiecePath, PieceEvent) -> Void
     ) {
         self.content = content
@@ -27,8 +27,12 @@ package struct PageContentView: View {
             LoadingScreen()
         case .failed(let failure):
             ErrorScreen("This page can't be opened", why: failure.words)
+        case .empty:
+            EmptyScreen("This page shows nothing")
         case .loaded(.notShown(let reason)):
             ErrorScreen("This page can't be shown", why: reason)
+        case .loaded(.removed):
+            EmptyScreen("This page was removed")
         case .loaded(.shown(let shown)):
             VStack(alignment: .leading, spacing: 0) {
                 if let pressRefused { ProblemLine(pressRefused) }
@@ -50,7 +54,7 @@ package enum PageOpening {
 /// The shown space's pages, as widgets, row by row: a medium one the row's whole width, small ones
 /// two to a row; each opening where `opening` says; each what its page zooms out of, in `zoom`, where
 /// it opens zooming. Nothing while there are none.
-package struct PageTiles: View {
+package struct PagesGrid: View {
     let store: StoreOf<PagesFeature>
     let opening: PageOpening
     let zoom: Namespace.ID
@@ -62,21 +66,18 @@ package struct PageTiles: View {
     }
 
     package var body: some View {
-        // Its title, and its pages on the grid, each a widget in its cells.
-        if !store.tiles.isEmpty {
-            SectionTitle("Pages")
-            WidgetGrid {
-                ForEach(store.tiles) { tile in
-                    PageTile(tile: tile, address: store.state.address(of: tile.page), zoom: zoom, open: open)
-                        .inGrid(tile.size)
-                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                }
-                .reorderable()
-            }
-            // Dragged into the order the person wants, the same on each of their devices.
-            .reorderContainer(for: Tile.self, move: moved)
-            // Pages come, go and move into place, as they're listed.
-            .animation(.smooth(duration: 0.25), value: store.tiles)
+        switch store.loadingState {
+        case .loading:
+            PagesLoading()
+        case .failed(let failure):
+            PagesFailed(why: failure.words)
+        case .empty:
+            // A space with no pages shows none.
+            EmptyView()
+        case .loaded(let tiles):
+            PagesGridTiles(
+                tiles: tiles.map { PagesGridTiles.Placed(tile: $0, address: store.state.address(of: $0.page)) },
+                zoom: zoom, open: open, moved: moved)
         }
     }
 
@@ -96,6 +97,80 @@ package struct PageTiles: View {
         }
     }
 
+}
+
+/// The pages' header, in the space's column: their title, while there's something to head.
+package struct PagesGridHeader: View {
+    let store: StoreOf<PagesFeature>
+
+    package init(store: StoreOf<PagesFeature>) {
+        self.store = store
+    }
+
+    package var body: some View {
+        switch store.loadingState {
+        case .empty: EmptyView()
+        case .loading, .failed, .loaded: SectionTitle("Pages")
+        }
+    }
+}
+
+/// The pages while they're read.
+private struct PagesLoading: View {
+    /// Tiles standing in for the pages to come: drawn as grey shapes, as the system redacts a
+    /// placeholder.
+    private static let placeholders = ["Weather", "Shopping"]
+
+    var body: some View {
+        WidgetGrid {
+            ForEach(Self.placeholders, id: \.self) { title in
+                Widget(title, size: .small, tone: .surface) { Text(verbatim: title) }.inGrid(.small)
+            }
+        }
+        .redacted(reason: .placeholder)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading pages")
+    }
+}
+
+/// The pages that can't be read, and why.
+private struct PagesFailed: View {
+    let why: String
+
+    var body: some View {
+        ProblemLine("The space's pages can't be read: \(why)")
+    }
+}
+
+/// The pages' tiles on the grid, each a widget in its cells, dragged into the order the person wants.
+private struct PagesGridTiles: View {
+    /// A tile, and where its page is.
+    struct Placed: Equatable, Identifiable {
+        let tile: Tile
+        let address: PageAddress?
+
+        var id: MadeObjectID { tile.id }
+    }
+
+    let tiles: [Placed]
+    let zoom: Namespace.ID
+    let open: (PageAddress) -> Void
+    let moved: (ReorderDifference<MadeObjectID, ReorderableSingleCollectionIdentifier>) -> Void
+
+    var body: some View {
+        WidgetGrid {
+            ForEach(tiles) { placed in
+                PageTile(tile: placed.tile, address: placed.address, zoom: zoom, open: open)
+                    .inGrid(placed.tile.size)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            }
+            .reorderable()
+        }
+        // Dragged into the order the person wants, the same on each of their devices.
+        .reorderContainer(for: Placed.self, move: moved)
+        // Pages come, go and move into place, as they're listed.
+        .animation(.smooth(duration: 0.25), value: tiles)
+    }
 }
 
 /// One page's widget, its name under it: pressed, it opens.

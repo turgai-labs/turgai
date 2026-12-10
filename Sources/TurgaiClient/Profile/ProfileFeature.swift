@@ -145,7 +145,7 @@ package struct ProfileFeature {
             /// Forget Everything…: it's asked again.
             case forgetTapped
             /// The remembering switch, turned on or off.
-            case rememberingToggled(Bool)
+            case rememberingSwitched(MemorySummary.Remembering)
             /// What speaking over the bot does in a call, as they pick it.
             case speakingOverPicked(SpeakingOver)
             /// How they talk with bots is shown: what this device can hear is read.
@@ -218,8 +218,7 @@ package struct ProfileFeature {
                 state.problem = Self.notChanged(failure)
                 return .none
 
-            case .view(.rememberingToggled(let on)):
-                let remembering: MemorySummary.Remembering = on ? .on : .off
+            case .view(.rememberingSwitched(let remembering)):
                 guard case .read(let summary) = state.memory, summary.remembering != remembering else { return .none }
                 state.memory = .read(MemorySummary(nodes: summary.nodes, remembering: remembering))
                 state.problem = nil

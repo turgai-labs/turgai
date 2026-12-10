@@ -18,14 +18,16 @@ struct ObjectsView: View {
                 LoadingScreen("Waiting for Turgai")
             case .failed(let failure):
                 ErrorScreen("Objects can't be listed", why: failure.words)
+            case .empty:
+                EmptyScreen("No objects yet", note: "Objects appear here as they join the cluster.")
             case .loaded(let rows) where rows.isEmpty:
                 EmptyScreen("No objects yet", note: "Objects appear here as they join the cluster.")
             case .loaded(let rows):
                 ScreenColumn(.items) {
                     ForEach(rows) { row in
                         ObjectRowView(row: row)
-                            .opacity(row.available ? 1 : 0.45)
-                            .disabled(!row.available)
+                            .opacity(row.reach == .available ? 1 : 0.45)
+                            .disabled(row.reach == .unavailable)
                             .contextMenu {
                                 if let card = store.state.card(of: row) {
                                     Button("Show Card…") { openWindow(id: WindowID.card, value: card) }

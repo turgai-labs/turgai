@@ -19,7 +19,7 @@ package struct SpaceBotsPage: View {
             .navigationTitle(store.title)
             .navigationDestination(item: editing) { (form: StoreOf<BotForm>) in
                 FormStep(
-                    title: store.formTitle, error: store.error, confirm: "Save", canConfirm: store.canSave,
+                    title: store.formTitle, error: store.error, confirm: "Save", readiness: store.readiness,
                     save: { send(.saveTapped) }
                 ) { BotFields(store: form) }
             }

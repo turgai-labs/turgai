@@ -23,12 +23,14 @@ package struct ObjectCardWindow: View {
 }
 
 private struct ObjectCardView: View {
-    package let content: Screen<[ObjectCardFeature.ShownBlock]>
+    package let content: LoadingState<[ObjectCardFeature.ShownBlock]>
 
     package var body: some View {
         switch content {
         case .loading:
             LoadingScreen()
+        case .empty:
+            EmptyScreen("This object's card says nothing")
         case .failed(let failure):
             ErrorScreen("This object's card can't be shown", why: failure.words)
         case .loaded(let blocks):

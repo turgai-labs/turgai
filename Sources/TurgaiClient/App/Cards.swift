@@ -15,7 +15,7 @@ package struct ServerCard: View {
         switch store.card {
         case .address:
             AddressView(
-                address: $store.address, notice: store.addressNotice, canConnect: store.canConnect,
+                address: $store.address, notice: store.addressNotice, readiness: store.addressReadiness,
                 connect: { send(.addressSubmitted) })
         case .waiting(let waiting):
             WaitingView(
@@ -29,7 +29,7 @@ package struct ServerCard: View {
 private struct AddressView: View {
     @Binding var address: String
     let notice: String?
-    let canConnect: Bool
+    let readiness: Readiness
     let connect: () -> Void
 
     var body: some View {
@@ -49,7 +49,7 @@ private struct AddressView: View {
             }
             Button("Connect", action: connect)
                 .buttonStyle(PrimaryPill())
-                .disabled(!canConnect)
+                .disabled(readiness == .notYet)
         }
     }
 }
@@ -74,8 +74,8 @@ package struct SignInForm: View {
                     mode: store.mode, submit: { send(.submitTapped) })
             }
             LoginActions(
-                title: store.title, switchPrompt: store.switchPrompt, isSubmitting: store.isSubmitting,
-                isFilled: store.isFilled, submit: { send(.submitTapped) }, switchMode: { send(.modeSwitched) })
+                title: store.title, switchPrompt: store.switchPrompt, progress: store.progress,
+                readiness: store.readiness, submit: { send(.submitTapped) }, switchMode: { send(.modeSwitched) })
         }
         .animation(.smooth, value: store.mode)
     }
@@ -175,9 +175,9 @@ private struct LoginFields: View {
 private struct LoginActions: View {
     let title: String
     let switchPrompt: String
-    let isSubmitting: Bool
+    let progress: SignIn.Progress
     /// Whether both a username and a password are typed.
-    let isFilled: Bool
+    let readiness: Readiness
     let submit: () -> Void
     let switchMode: () -> Void
 
@@ -185,18 +185,18 @@ private struct LoginActions: View {
         // The card's main action across it, never squeezed; the switch to the other, under it.
         Column(.items, alignment: .center) {
             Button(action: submit) {
-                if isSubmitting {
+                if progress == .submitting {
                     ProgressView().controlSize(.small)
                 } else {
                     Text(title)
                 }
             }
             .buttonStyle(PrimaryPill())
-            .disabled(isSubmitting || !isFilled)
+            .disabled(progress == .submitting || readiness == .notYet)
             Button(switchPrompt, action: switchMode)
                 .buttonStyle(.plain)
                 .foregroundStyle(Color.signalBlue)
-                .disabled(isSubmitting)
+                .disabled(progress == .submitting)
         }
     }
 }

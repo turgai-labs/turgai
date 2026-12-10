@@ -50,14 +50,14 @@ package struct SignIn {
             }
         }
 
-        package var isSubmitting: Bool { progress == .submitting }
-
-        /// A username and a password are typed, and a new password typed again.
-        package var isFilled: Bool {
-            switch mode {
-            case .signIn: !username.isEmpty && !password.isEmpty
-            case .register: !username.isEmpty && !password.isEmpty && !passwordAgain.isEmpty
-            }
+        /// Whether a username and a password are typed, and a new password typed again.
+        package var readiness: Readiness {
+            let typed =
+                switch mode {
+                case .signIn: !username.isEmpty && !password.isEmpty
+                case .register: !username.isEmpty && !password.isEmpty && !passwordAgain.isEmpty
+                }
+            return typed ? .ready : .notYet
         }
 
         /// What the server would refuse in a registration, checked first so the message is precise.
@@ -150,7 +150,8 @@ package struct SignIn {
                 return .none
 
             case .view(.submitTapped):
-                guard let address = state.address, state.progress == .editing, state.isFilled else { return .none }
+                guard let address = state.address, state.progress == .editing, state.readiness == .ready
+                else { return .none }
                 if state.mode == .register, let problem = state.registrationProblem {
                     state.notice = problem
                     return .none

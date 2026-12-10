@@ -15,7 +15,13 @@ package struct ObjectRow: Equatable, Identifiable, Sendable {
     /// The node the object lives on, such as `127.0.0.1:52034`.
     package let node: String
     /// Whether it can be reached now: not while the node it was on is gone, until it starts again.
-    package var available = true
+    package var reach = Reach.available
+}
+
+/// Whether an object can be reached now.
+package enum Reach: Equatable, Sendable {
+    case available
+    case unavailable
 }
 
 /// A space's objects the signed-in account may read, as the server lists them on its behalf.
@@ -65,7 +71,8 @@ extension ObjectRow {
     fileprivate init(_ listing: ObjectListing) {
         self.init(
             id: listing.id, title: listing.title, made: listing.made, summary: listing.summary,
-            actions: listing.actions, events: listing.events, node: listing.node, available: listing.available)
+            actions: listing.actions, events: listing.events, node: listing.node,
+            reach: listing.available ? .available : .unavailable)
     }
 }
 
@@ -84,7 +91,7 @@ package struct ObjectsFeature {
     package struct State: Equatable {
         /// The space shown, whose objects are listed: none until the sidebar shows one.
         package var space: SpaceID?
-        package var listing: Screen<IdentifiedArrayOf<ObjectRow>> = .loading
+        package var listing: LoadingState<IdentifiedArrayOf<ObjectRow>> = .loading
         /// Why sharing an object was refused, while it's shown.
         @Presents package var alert: AlertState<Never>?
 

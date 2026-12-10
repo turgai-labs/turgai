@@ -49,7 +49,7 @@ extension SpacesFeature {
             package var offersUnarchive: Bool { items.contains(.unarchive) }
             package var id: SpaceID { space.id }
             /// Its stamp, as its tile on the rail draws it.
-            package var mark: SpaceChoice { SpaceChoice(space: space, isShown: true, unread: false) }
+            package var mark: SpaceChoice { SpaceChoice(space: space, showing: .shown, news: .seen) }
         }
 
         package enum Action: ViewAction {

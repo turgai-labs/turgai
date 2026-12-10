@@ -21,21 +21,31 @@ struct MainWindow: View {
         // The shown space's column: its pages, conversations and tasks, each its own feature's; the
         // spaces' rail and the space's heading around it.
         let column = ScreenColumn {
-            PageTiles(store: store.scope(\.pages, action: \.pages), zoom: zoom, opening: opening.page)
-            SpaceConversations(store: store.scope(\.spaces, action: \.spaces), open: opening.conversation)
-            TasksSection(store: store.scope(\.tasks, action: \.tasks), opening: opening.task)
+            // A page and a task's info open in windows of their own; a conversation, beside it.
+            Section {
+                PagesGrid(
+                    store: store.scope(\.pages, action: \.pages), zoom: zoom,
+                    opening: .elsewhere { openWindow(id: WindowID.page, value: $0) })
+            } header: {
+                PagesGridHeader(store: store.scope(\.pages, action: \.pages))
+            }
+            Section {
+                ConversationList(store: store.scope(\.spaces, action: \.spaces)) { send(.conversationTapped($0)) }
+            } header: {
+                ConversationListHeader(store: store.scope(\.spaces, action: \.spaces))
+            }
+            Section {
+                TaskList(
+                    store: store.scope(\.tasks, action: \.tasks),
+                    opening: .elsewhere { openWindow(id: WindowID.task, value: $0) })
+            } header: {
+                TaskListHeader(store: store.scope(\.tasks, action: \.tasks))
+            }
         }
-        let spaces = SpacesFrame(
-            store: store.scope(\.spaces, action: \.spaces), zoom: zoom,
-            frame: .window(
-                everySpace: { openWindow(id: WindowID.spaces) },
-                settings: { openWindow(id: WindowID.spaceSettings, value: $0) })
-        ) {
-            column
-        }
-        let conversation = ChatView(
-            title: store.spaces.openTitle, place: .column, focus: $focus,
-            store: store.scope(\.chat, action: \.chat))
+        let spaces = WindowSidebar(store: store.scope(\.spaces, action: \.spaces), zoom: zoom) { column }
+        let conversation = OpenConversation(
+            title: store.spaces.openTitle, focus: $focus, store: store.scope(\.chat, action: \.chat)
+        )
             .safeAreaInset(edge: .top) {
                 if let reason = store.sessionNotKept {
                     SessionNotKeptNote(reason: reason) { send(.sessionNotKeptDismissed) }
@@ -47,7 +57,7 @@ struct MainWindow: View {
             conversation
         }
         .toolbar { WindowToolbar(initial: store.profile.initial, name: store.profile.currentUser?.name) }
-        .bind($store.chat.writingIn, to: $focus)
+        .bind($store.writingIn, to: $focus)
         // The space's field, behind the whole window.
         .background { WorkingField(hue: store.spaces.shownSpaceHue) }
         // What the agent did for a reply, beside the window's sides.
@@ -59,19 +69,11 @@ struct MainWindow: View {
     }
 
     /// A reply's turn, beside the sides.
-    private var turnBeside: Binding<Bool> { Binding($store.scope(\.chat.turnDetails, action: \.chat.turnDetails)) }
+    private var turnBeside: Binding<Bool> { Binding($store.scope(\.chat?.turnDetails, action: \.chat.turnDetails)) }
 
     /// The reply's turn that's open.
     private var turnDetails: StoreOf<TurnDetails>? {
-        store.scope(\.chat.turnDetails, action: \.chat.turnDetails.presented)
-    }
-
-    /// How what's in the space's column opens: a conversation beside it; a page or a task's info in
-    /// a window of its own.
-    private var opening: SpaceOpening {
-        SpaceOpening(
-            conversation: { send(.conversationTapped($0)) }, page: .elsewhere { openWindow(id: WindowID.page, value: $0) },
-            task: .elsewhere { openWindow(id: WindowID.task, value: $0) })
+        store.scope(\.chat?.turnDetails, action: \.chat.turnDetails.presented)
     }
 }
 
@@ -136,5 +138,21 @@ private struct ObjectsButton: View {
             Label("Objects", systemImage: "cube")
         }
         .help("Objects")
+    }
+}
+
+/// The conversation beside the sidebar: the open one's page, another conversation another view; none
+/// open, that none is.
+private struct OpenConversation: View {
+    let title: String
+    let focus: FocusState<ChatFeature.Place?>.Binding
+    let store: StoreOf<ChatFeature>?
+
+    var body: some View {
+        if let store {
+            ConversationPage(title: title, focus: focus, store: store).id(store.id)
+        } else {
+            EmptyScreen("No Conversation Selected")
+        }
     }
 }

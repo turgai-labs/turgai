@@ -29,20 +29,46 @@ package struct SpacesScreen: View {
         // task's info over it, and the spaces' bar, title and what they open around it. A step each,
         // so each is type-checked on its own.
         let listed = ScreenColumn {
-            PageTiles(store: pages, zoom: zoom, opening: opening.page)
-            SpaceConversations(store: spaces, open: opening.conversation)
-            TasksSection(store: tasks, opening: opening.task)
+            // A page and a task's info open over the column; a conversation, beside it.
+            Section {
+                PagesGrid(store: pages, zoom: zoom, opening: .overThePages)
+            } header: {
+                PagesGridHeader(store: pages)
+            }
+            Section {
+                ConversationList(store: spaces) { send(.conversationTapped($0)) }
+            } header: {
+                ConversationListHeader(store: spaces)
+            }
+            Section {
+                TaskList(store: tasks, opening: .overTheTasks)
+            } header: {
+                TaskListHeader(store: tasks)
+            }
         }
-        let side = SpacesFrame(
+        let side = Sidebar(
             store: spaces, zoom: zoom,
-            frame: .screen(AccountEntry(initial: store.profile.initial) { send(.accountShown(true)) })
+            account: AccountEntry(initial: store.profile.initial) { send(.accountOpened) }
         ) {
             PagesSheet(store: pages, zoom: zoom) { TaskInfoSheet(store: tasks) { listed } }
         }
         // The two sides, then what opens over them: a page, zooming out of its tile; what waits for an
         // answer; the account.
-        ChatKey(store: store.scope(\.chat, action: \.chat), side: store.compactColumn == .sidebar ? .spaces : .conversation) {
-            conversation(in: .keySheet)
+        // The speak button at the foot, where the sides don't fit side by side; over it, as they speak,
+        // the voice; as they write over the spaces, the conversation. Tapped, they speak, or stop; slid
+        // up, they write; slid down, they speak again; ✕, or a tap around it, they only read.
+        ConversationFoot(
+            showing: showing, voice: store.voice, problem: store.callProblem,
+            slideUp: { send(.writeSlid, animation: .default) },
+            slideDown: { send(.speakSlid, animation: .default) },
+            close: { send(.popupClosed, animation: .default) }
+        ) {
+            SpeakButton(
+                shows: store.speakButtonShows, tap: { send(.speakButtonTapped, animation: .default) },
+                swipeUp: { send(.writeSlid, animation: .default) })
+        } chat: {
+            // Another conversation is another view.
+            if let chat { PopupConversation(focus: $focus, store: chat).id(chat.id) } else { LoadingScreen() }
         } board: {
             SpacesSplit(column: column) {
                 side
@@ -50,7 +76,7 @@ package struct SpacesScreen: View {
                 conversation
             }
         }
-        .bind($store.chat.writingIn, to: $focus)
+        .bind($store.writingIn, to: $focus)
         // The space's field, behind the whole window.
         .background { WorkingField(hue: hue) }
         // What the agent did for a reply: beside the window's sides, or over them where there's no
@@ -70,40 +96,56 @@ package struct SpacesScreen: View {
 
     /// A reply's turn, beside the sides, where the window has room for it.
     private var turnBeside: Binding<Bool> {
-        isNarrow ? .constant(false) : Binding($store.scope(\.chat.turnDetails, action: \.chat.turnDetails))
+        isNarrow ? .constant(false) : Binding($store.scope(\.chat?.turnDetails, action: \.chat.turnDetails))
     }
 
     /// A reply's turn, over the sides, where the window is narrow.
     private var turnOver: Binding<StoreOf<TurnDetails>?> {
-        isNarrow ? $store.scope(\.chat.turnDetails, action: \.chat.turnDetails) : .constant(nil)
+        isNarrow ? $store.scope(\.chat?.turnDetails, action: \.chat.turnDetails) : .constant(nil)
     }
 
     /// The reply's turn that's open.
     private var turnDetails: StoreOf<TurnDetails>? {
-        store.scope(\.chat.turnDetails, action: \.chat.turnDetails.presented)
+        store.scope(\.chat?.turnDetails, action: \.chat.turnDetails.presented)
     }
 
     /// The shown space's colour, its field's.
     private var hue: SpaceHue { store.spaces.shownSpaceHue }
 
     /// Whether the account's open over the spaces.
-    private var accountShown: Binding<Bool> { $store.accountShown.sending(\.view.accountShown) }
+    private var accountShown: Binding<Bool> {
+        // A sheet's presented as SwiftUI has it, by whether it's up: closed as it's slid away.
+        Binding { store.account == .open } set: { up in if !up { send(.accountClosed) } }
+    }
 
     private var profile: StoreOf<ProfileFeature> { store.scope(\.profile, action: \.profile) }
 
-    private var closeAccount: () -> Void { { send(.accountShown(false)) } }
+    private var closeAccount: () -> Void { { send(.accountClosed) } }
 
-    /// The open conversation's side.
-    private var conversation: ConversationSide<ChatView> { conversation(in: .column) }
+    /// The conversation's side: the open one's page, another conversation another view; none open,
+    /// that none is.
+    private var conversation: some View {
+        ConversationSide(notKept: store.sessionNotKept, dismissNotKept: dismissNotKept) {
+            if let chat {
+                ConversationPage(title: store.spaces.openTitle, focus: $focus, store: chat).id(chat.id)
+            } else {
+                EmptyScreen("No Conversation Selected")
+            }
+        }
+    }
 
-    /// The open conversation, shown in `place`.
-    private func conversation(in place: ChatFeature.Place) -> ConversationSide<ChatView> {
-        ConversationSide(
-            notKept: store.sessionNotKept, dismissNotKept: dismissNotKept
-        ) {
-            ChatView(
-                title: store.spaces.openTitle, place: place, focus: $focus,
-                store: store.scope(\.chat, action: \.chat))
+    /// The open conversation: none while none is.
+    private var chat: StoreOf<ChatFeature>? { store.scope(\.chat, action: \.chat) }
+
+    /// What's at the foot: nothing where both sides fit; otherwise the speak button, over the spaces;
+    /// the voice above it as they speak; the conversation as they write over the spaces.
+    private var showing: ConversationShowing {
+        guard isNarrow else { return .away }
+        switch (store.compactColumn, store.mode) {
+        case (_, .speaking): return .voice
+        case (.sidebar, .writing(.popup)): return .chat
+        case (.sidebar, _): return .key
+        default: return .away
         }
     }
 
@@ -117,14 +159,6 @@ package struct SpacesScreen: View {
     private var column: Binding<NavigationSplitViewColumn> { $store.compactColumn.sending(\.view.compactColumnChanged) }
 
     private var dismissNotKept: () -> Void { { send(.sessionNotKeptDismissed) } }
-
-    /// How what's in the space's column opens: a conversation beside it, a page over everything, a
-    /// task's info pushed over the tasks.
-    private var opening: SpaceOpening {
-        SpaceOpening(
-            conversation: { send(.conversationTapped($0)) }, page: .overThePages,
-            task: .overTheTasks)
-    }
 }
 
 /// The spaces beside the conversation, split as the system splits them: where only one fits,

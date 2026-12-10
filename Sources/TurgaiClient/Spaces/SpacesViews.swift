@@ -87,9 +87,9 @@ private struct SpaceTile: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(choice.space.name)
-        .accessibilityAddTraits(choice.isShown ? .isSelected : [])
+        .accessibilityAddTraits(choice.showing == .shown ? .isSelected : [])
         .overlay(alignment: .topTrailing) {
-            if choice.unread { UnreadBadge().accessibilityLabel("New messages") }
+            if choice.news == .new { UnreadBadge().accessibilityLabel("New messages") }
         }
         .help(choice.space.name)
     }
@@ -98,7 +98,7 @@ private struct SpaceTile: View {
 /// The shown space's conversations, the latest first, a dot marking one with something new, under
 /// Conversations and New conversation while the space is in use; then its tasks. A conversation
 /// renames, is left or is deleted from its menu; `open` opens one.
-struct ConversationList: View {
+struct ConversationRows: View {
     typealias Presentation = ConversationListPresentation
     typealias Actions = ConversationListActions
 
@@ -106,33 +106,26 @@ struct ConversationList: View {
     let actions: Actions
 
     var body: some View {
-        if presentation.headsConversations {
-            SectionTitle("Conversations") {
-                NewConversationButton(
-                    space: presentation.spaceName, canStart: presentation.canStart, start: actions.start)
-            }
-            // Each a row of the column's own lazy stack: only those in view are built.
-            RowList(presentation.entries, column: .atEdge, isOpen: \.isOpen) { (entry: SpacesFeature.Entry) in
-                ConversationLine(entry: entry, hue: presentation.hue) { actions.open(entry.id) }
-                    .contextMenu {
-                        ForEach(entry.menu) { (item: SpacesFeature.ConversationMenuItem) in
-                            ConversationMenuButton(item: item) { actions.menuPicked(entry.id, item) }
-                        }
+        // Each a row of the column's own lazy stack: only those in view are built.
+        RowList(presentation.entries, column: .atEdge, isOpen: { $0.standing == .open }) { (entry: SpacesFeature.Entry) in
+            ConversationLine(entry: entry, hue: presentation.hue) { actions.open(entry.id) }
+                .contextMenu {
+                    ForEach(entry.menu) { (item: SpacesFeature.ConversationMenuItem) in
+                        ConversationMenuButton(item: item) { actions.menuPicked(entry.id, item) }
                     }
-            }
-            // A conversation coming, going or moving up fades and moves into its place.
-            .animation(.smooth(duration: 0.25), value: presentation.entries.map(\.id))
+                }
         }
+        // A conversation coming, going or moving up fades and moves into its place.
+        .animation(.smooth(duration: 0.25), value: presentation.entries.map(\.id))
     }
 }
 
 /// What the shown space's conversations show.
 struct ConversationListPresentation: Equatable {
-    /// Whether its conversations are listed under their heading: while the space is in use.
-    let headsConversations: Bool
-    /// The shown space's name, when one is shown.
-    let spaceName: String?
-    let canStart: Bool
+    /// Whether the shown space is in use, or archived.
+    let status: SpaceSummary.Status
+    /// The shown space's name.
+    let spaceName: String
     let entries: [SpacesFeature.Entry]
     let hue: SpaceHue
 }
@@ -140,7 +133,6 @@ struct ConversationListPresentation: Equatable {
 /// What the shown space's conversations can do.
 struct ConversationListActions {
     let open: (ConversationID) -> Void
-    let start: () -> Void
     let menuPicked: (ConversationID, SpacesFeature.ConversationMenuItem) -> Void
 }
 
@@ -162,18 +154,15 @@ package struct SectionLabel: View {
 
 /// New conversation, at the end of the conversations' title, while the space is in use.
 private struct NewConversationButton: View {
-    /// The shown space's name, once there is one.
-    let space: String?
-    let canStart: Bool
+    /// The shown space's name.
+    let space: String
     let start: () -> Void
 
     var body: some View {
-        if canStart {
-            Button("New Conversation", systemImage: "square.and.pencil", action: start)
-                .labelStyle(.iconOnly)
-                .buttonStyle(.plain)
-                .help(space.map { "New conversation in \($0)" } ?? "New conversation")
-        }
+        Button("New Conversation", systemImage: "square.and.pencil", action: start)
+            .labelStyle(.iconOnly)
+            .buttonStyle(.plain)
+            .help("New conversation in \(space)")
     }
 }
 
@@ -196,7 +185,7 @@ private struct ConversationMenuButton: View {
 package struct SpaceHeading: View {
     package struct Presentation: Equatable {
         let name: String
-        let archived: Bool
+        let status: SpaceSummary.Status?
         /// How many people are in it, when there's more than one.
         let people: Int?
         /// What its menu offers, when its person is one of its admins: nothing otherwise.
@@ -225,7 +214,7 @@ package struct SpaceHeading: View {
             } else {
                 HeadingTitle(name)
             }
-            SpaceDetail(archived: presentation.archived, people: presentation.people)
+            SpaceDetail(status: presentation.status, people: presentation.people)
         }
     }
 }
@@ -233,21 +222,22 @@ package struct SpaceHeading: View {
 /// What a space's heading says under its name, when it tells something: that it's archived, and how
 /// many people are in it. Facts, small, under the name they're about.
 package struct SpaceDetail: View {
-    let archived: Bool
+    /// Whether it's in use, or archived: none before one's shown.
+    let status: SpaceSummary.Status?
     let people: Int?
 
-    package init(archived: Bool, people: Int?) {
-        self.archived = archived
+    package init(status: SpaceSummary.Status?, people: Int?) {
+        self.status = status
         self.people = people
     }
 
     package var body: some View {
         Group {
-            switch (archived, people) {
-            case (false, nil): EmptyView()
-            case (true, nil): Text("Archived")
-            case (false, let people?): Text("\(people) people")
-            case (true, let people?): Text("Archived · \(people) people")
+            switch (status, people) {
+            case (.active, nil), (nil, nil): EmptyView()
+            case (.archived, nil): Text("Archived")
+            case (.active, let people?), (nil, let people?): Text("\(people) people")
+            case (.archived, let people?): Text("Archived · \(people) people")
             }
         }
         .font(.meta)
@@ -331,47 +321,26 @@ package struct SpacesPanel<List: View>: View {
     }
 }
 
-/// How what's in a space's column opens, as its app opens it: a conversation beside it; a page and a
-/// task's info over it, or each in a window of its own.
-package struct SpaceOpening {
-    package let conversation: (ConversationID) -> Void
-    package let page: PageOpening
-    package let task: TaskOpening
-
-    package init(
-        conversation: @escaping (ConversationID) -> Void, page: PageOpening, task: TaskOpening
-    ) {
-        self.conversation = conversation
-        self.page = page
-        self.task = task
-    }
-}
-
-/// The spaces' frame around `column`, the shown space's, as its app has it, and what it opens over
-/// them: asking before a space is archived or a conversation deleted, renaming one, adding a space, a
-/// space's invites, bots, integrations and settings, and every space to pick one.
+/// `content`, with what the spaces open over it: asking before a space is archived or a conversation
+/// deleted, renaming one, adding a space, a space's invites, bots, integrations and settings, and
+/// every space to pick one, zooming out of the space's heading in `zoom`.
 @ViewAction(for: SpacesFeature.self)
-package struct SpacesFrame<Column: View>: View {
+package struct SpacesSheets<Content: View>: View {
     @Bindable package var store: StoreOf<SpacesFeature>
-    /// Where every space zooms out of, where the app zooms it: the space's heading.
     let zoom: Namespace.ID
-    let frame: SpaceFrame
-    let column: Column
+    let content: Content
 
-    package init(
-        store: StoreOf<SpacesFeature>, zoom: Namespace.ID, frame: SpaceFrame, @ViewBuilder column: () -> Column
-    ) {
+    package init(store: StoreOf<SpacesFeature>, zoom: Namespace.ID, @ViewBuilder content: () -> Content) {
         self.store = store
         self.zoom = zoom
-        self.frame = frame
-        self.column = column()
+        self.content = content()
     }
 
     package var body: some View {
-        // What it opens over the column, a step each, so each is type-checked on its own. Asking
-        // before a space is archived or a conversation deleted; renaming one; adding a space.
+        // A step each, so each is type-checked on its own. Asking before a space is archived or a
+        // conversation deleted; renaming one; adding a space.
         let asked =
-            column
+            content
             .alert(dialogs.asking)
             .sheet(item: dialogs.renaming) { (renaming: StoreOf<SpacesFeature.Renaming>) in
                 RenameSheet(store: renaming, rename: told(.renameConfirmed), cancel: told(.dialogClosed))
@@ -397,71 +366,69 @@ package struct SpacesFrame<Column: View>: View {
                 }
             }
         // Every space, zooming out of the space's heading.
-        let chosen = configured.sheet(item: dialogs.choosingSpace) { (choosing: StoreOf<SpacesFeature.ChoosingSpace>) in
+        configured.sheet(item: dialogs.choosingSpace) { (choosing: StoreOf<SpacesFeature.ChoosingSpace>) in
             ClosingSheet(close: told(.dialogClosed)) {
                 SpacesChooser(
-                    store: choosing, sections: store.spaceSections, pick: picked, submit: told(.spacesSubmitted),
-                    add: told(.addSpaceTapped))
+                    store: choosing, sections: store.spaceSections, pick: { send(.spacePicked($0)) },
+                    submit: told(.spacesSubmitted), add: told(.addSpaceTapped))
             }
             .presentationDetents([.medium, .large])
             .zooming(from: SpacesChooser.zoomSource, in: zoom)
         }
-        switch frame {
-        case .screen(let account):
-            SpacesSide(
-                title: store.shownSpaceName,
-                bar: SpacesBar(
-                    header: store.header, choices: store.spaceChoices, configures: store.configuresShownSpace,
-                    initial: account.initial),
-                actions: SpacesBar.Actions(
-                    openSpaces: told(.spacesTapped), switchTo: { send(.spaceSwitched($0)) },
-                    addSpace: told(.addSpaceTapped), openSettings: told(.spaceMenuPicked(.settings)),
-                    openAccount: account.open),
-                spaces: zoom
-            ) {
-                chosen
-            }
-        case .window(let everySpace, let settings):
-            SpacesPanel(
-                choices: store.spaceChoices, heading: store.heading,
-                actions: .init(
-                    switchTo: { send(.spaceSwitched($0)) }, add: told(.addSpaceTapped), all: everySpace,
-                    pick: { picked($0, settings: settings) })
-            ) {
-                chosen
-            }
-        }
     }
 
-    /// The space's menu, in a window: its settings in a window of their own; the rest as the sidebar
-    /// does them.
-    private func picked(_ item: SpacesFeature.SpaceMenuItem, settings: (SpaceID) -> Void) {
-        switch item {
-        case .settings:
-            if let space = store.shownSpaceID { settings(space) }
-        case .invite, .bots, .integrations, .rename, .archive, .unarchive:
-            send(.spaceMenuPicked(item))
-        }
-    }
-
-    /// What the sidebar has open over the window.
+    /// What the spaces have open.
     private var dialogs: Binding<StoreOf<SpacesFeature.Destination>?> {
         $store.scope(\.$destination, action: \.destination)
     }
 
-    /// Tells the sidebar what the person did.
+    /// Tells the spaces what the person did.
     private func told(_ action: SpacesFeature.Action.View) -> () -> Void {
         { send(action) }
     }
-
-    /// A space picked from every space.
-    private var picked: (SpaceID) -> Void { { send(.spacePicked($0)) } }
 }
 
-/// The shown space's conversations, as a part of its column: why they can't be read, when they
-/// can't; why what was asked last didn't work, when it didn't. `open` opens one, as the app opens it.
+/// The sidebar, where the spaces and the conversation take turns or share a screen: the shown space's
+/// name heading `column`, and in its toolbar the space, which opens every space, its settings, and
+/// the person's account.
 @ViewAction(for: SpacesFeature.self)
-package struct SpaceConversations: View {
+package struct Sidebar<Column: View>: View {
+    package let store: StoreOf<SpacesFeature>
+    /// Where every space zooms out of: the space's heading.
+    let zoom: Namespace.ID
+    let account: AccountEntry
+    let column: Column
+
+    package init(
+        store: StoreOf<SpacesFeature>, zoom: Namespace.ID, account: AccountEntry, @ViewBuilder column: () -> Column
+    ) {
+        self.store = store
+        self.zoom = zoom
+        self.account = account
+        self.column = column()
+    }
+
+    package var body: some View {
+        SpacesSide(
+            title: store.shownSpaceName,
+            bar: SpacesBar(
+                header: store.header, choices: store.spaceChoices, settings: store.shownSpaceMenu,
+                initial: account.initial),
+            actions: SpacesBar.Actions(
+                openSpaces: { send(.spacesTapped) }, switchTo: { send(.spaceSwitched($0)) },
+                addSpace: { send(.addSpaceTapped) }, openSettings: { send(.spaceMenuPicked(.settings)) },
+                openAccount: account.open),
+            spaces: zoom
+        ) {
+            SpacesSheets(store: store, zoom: zoom) { column }
+        }
+    }
+}
+
+/// The shown space's conversations, as a part of its column, as far as they're read: each case its
+/// own view. `open` opens one, as the app opens it.
+@ViewAction(for: SpacesFeature.self)
+package struct ConversationList: View {
     package let store: StoreOf<SpacesFeature>
     let open: (ConversationID) -> Void
 
@@ -471,19 +438,110 @@ package struct SpaceConversations: View {
     }
 
     package var body: some View {
-        let column = store.column
-        if let failure = column.failure {
-            ErrorScreen("Your conversations can't be read", why: failure.words)
-        } else {
-            ConversationList(
-                presentation: column.conversations,
-                actions: .init(
-                    open: open, start: { send(.newConversationTapped) },
-                    menuPicked: { send(.conversationMenuPicked($0, $1)) }))
+        switch store.conversationList {
+        case .loading:
+            ConversationsLoading()
+        case .failed(let failure):
+            ConversationsFailed(why: failure.words)
+        case .empty:
+            // Nothing to list: no space to list them of; or none in the shown space, in use or archived.
+            switch store.shownSpace?.status {
+            case nil: NoSpaceYet()
+            case .active: ConversationsEmpty()
+            case .archived: ConversationsEmptyArchived()
+            }
+        case .loaded(let listed):
+            ConversationRows(presentation: listed, actions: rowActions)
         }
-        if let problem = column.problem { ProblemLine(problem) }
+        if let problem = store.problem { ProblemLine(problem) }
+    }
+
+    /// What a conversation's row does.
+    private var rowActions: ConversationListActions {
+        ConversationListActions(open: open, menuPicked: { send(.conversationMenuPicked($0, $1)) })
     }
 }
+
+/// The conversations' header, in the space's column: their title, and New Conversation while the
+/// shown space is in use; nothing with no space to show.
+@ViewAction(for: SpacesFeature.self)
+package struct ConversationListHeader: View {
+    package let store: StoreOf<SpacesFeature>
+
+    package init(store: StoreOf<SpacesFeature>) {
+        self.store = store
+    }
+
+    package var body: some View {
+        switch (store.conversationList, store.shownSpace) {
+        // No space to list them of: nothing to head.
+        case (.empty, nil):
+            EmptyView()
+        // New Conversation, while they're loaded and the shown space is in use.
+        case (.empty, let space?), (.loaded, let space?):
+            switch space.status {
+            case .active:
+                SectionTitle("Conversations") {
+                    NewConversationButton(space: space.name) { send(.newConversationTapped) }
+                }
+            case .archived:
+                SectionTitle("Conversations")
+            }
+        case (.loading, _), (.failed, _), (.loaded, nil):
+            SectionTitle("Conversations")
+        }
+    }
+}
+
+/// The conversations while they're read.
+private struct ConversationsLoading: View {
+    /// Rows standing in for the conversations to come: drawn as grey shapes, as the system redacts
+    /// a placeholder.
+    private static let placeholders = ["Planning the weekend", "Dinner on Friday", "The trip in June"].map {
+        SpacesFeature.Entry(id: ConversationID(rawValue: $0), title: $0, detail: nil, standing: .seen, menu: [])
+    }
+
+    var body: some View {
+        RowList(Self.placeholders, column: .atEdge) { (entry: SpacesFeature.Entry) in
+            ConversationLine(entry: entry, hue: SpaceHue(name: "")) {}
+        }
+        .redacted(reason: .placeholder)
+        .disabled(true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading conversations")
+    }
+}
+
+/// The conversations that can't be read, and why.
+private struct ConversationsFailed: View {
+    let why: String
+
+    var body: some View {
+        ProblemLine("Your conversations can't be read: \(why)")
+    }
+}
+
+/// No space to show conversations of: they're in none.
+private struct NoSpaceYet: View {
+    var body: some View {
+        EmptyScreen("No space yet", note: "Make one, or join one by an invite.")
+    }
+}
+
+/// A space in use with no conversation of theirs yet: one can be started.
+private struct ConversationsEmpty: View {
+    var body: some View {
+        EmptyScreen("No conversations yet", note: "Start one with the pencil above.")
+    }
+}
+
+/// An archived space with no conversation of theirs: nothing new is said in it.
+private struct ConversationsEmptyArchived: View {
+    var body: some View {
+        EmptyScreen("No conversations", note: "This space is archived: nothing new is said in it.")
+    }
+}
+
 
 /// What the shown space's column shows.
 /// A space column's head: its name and menu, ruled off from what scrolls under it.
@@ -497,32 +555,34 @@ private struct SpaceColumnHead: View {
     }
 }
 
-private struct SpaceColumnPresentation: Equatable {
-    let heading: SpaceHeading.Presentation
-    /// Why its conversations can't be read, when they can't.
-    let failure: ScreenFailure?
-    let conversations: ConversationListPresentation
-    /// Why what was asked of it last didn't work, when it didn't.
-    let problem: String?
-}
-
 /// What the shown space's column can do.
 
 // What the shown space's column shows, as the sidebar's state has it.
 extension SpacesFeature.State {
     /// The shown space's heading, at the head of a panel's column.
-    package var heading: SpaceHeading.Presentation { column.heading }
+    package var heading: SpaceHeading.Presentation {
+        SpaceHeading.Presentation(
+            name: shownSpaceName, status: shownSpace?.status, people: shownSpacePeople,
+            menu: shownSpaceMenu.isEmpty ? [] : [.settings] + shownSpaceMenu)
+    }
 
-    fileprivate var column: SpaceColumnPresentation {
-        let failure: ScreenFailure? = if case .failed(let failure) = lists { failure } else { nil }
-        return .init(
-            heading: .init(
-                name: shownSpaceName, archived: shownSpaceIsArchived, people: shownSpacePeople,
-                menu: shownSpaceMenu.isEmpty ? [] : [.settings] + shownSpaceMenu),
-            failure: failure,
-            conversations: .init(
-                headsConversations: headsConversations, spaceName: shownSpace?.name, canStart: canStartConversation,
-                entries: Array(entries), hue: shownSpaceHue),
-            problem: problem)
+    /// How far the shown space's conversations are loaded, as their list: empty with no space shown,
+    /// or none in it.
+    var conversationList: LoadingState<ConversationListPresentation> {
+        switch lists {
+        case .loading:
+            return .loading
+        case .failed(let failure):
+            return .failed(failure)
+        case .empty:
+            return .empty
+        case .loaded:
+            guard let space = shownSpace else { return .empty }
+            let entries = Array(entries)
+            guard !entries.isEmpty else { return .empty }
+            return .loaded(
+                ConversationListPresentation(
+                    status: space.status, spaceName: space.name, entries: entries, hue: shownSpaceHue))
+        }
     }
 }

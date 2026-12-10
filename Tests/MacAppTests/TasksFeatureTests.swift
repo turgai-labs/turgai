@@ -60,7 +60,8 @@ struct TasksFeatureTests {
             }
         }
 
-        await store.send(.follow(turgai))
+        #expect(store.state.tasks == .empty)
+        await store.send(.follow(turgai)) { $0.tasks = .loading }
         await store.receive(\.current) {
             $0.rows = [
                 .init(row: .init(news, in: turgai)), .init(row: .init(tea, in: turgai)),
@@ -71,9 +72,9 @@ struct TasksFeatureTests {
             store.state.rows.map(\.row.commands) == [
                 [.pause(schedule), .cancelSchedule(schedule)], [.cancelReminder(reminder)], [],
             ])
-        // Their heading folds them away, and shows them again.
-        await store.send(.view(.headingTapped)) { $0.collapsed = true }
-        await store.send(.view(.headingTapped)) { $0.collapsed = false }
+        // Their heading hides them under it, and shows them again.
+        await store.send(.view(.headingTapped)) { $0.disclosure = .collapsed }
+        await store.send(.view(.headingTapped)) { $0.disclosure = .expanded }
         // A task's info opens over the tasks, and closes.
         await store.send(.view(.infoOpened(news.id))) { $0.info = .init(row: .init(news, in: turgai)) }
         await store.send(.info(.dismiss)) { $0.info = nil }
@@ -103,8 +104,10 @@ struct TasksFeatureTests {
         await store.receive(\.rows[id: news.id].delegate.picked)
         await store.receive(\.delegate, .failed("No."))
 
-        let shown = await store.send(.follow(family)) { $0.rows = [] }
-        await store.receive(\.current)
+        let shown = await store.send(.follow(family)) {
+            $0.tasks = .loading
+        }
+        await store.receive(\.current) { $0.tasks = .empty }
         await shown.cancel()
         await store.finish()
         #expect(
@@ -118,5 +121,20 @@ struct TasksFeatureTests {
         #expect(asked.value.contains(.leave(.tasks(space: turgai))))
         #expect(asked.value.contains(.join(.tasks(space: family))))
         #expect(asked.value.contains(.leave(.tasks(space: family))))
+    }
+
+    /// Tasks that can't be read say why, where they'd be listed.
+    @Test
+    func tasksThatCantBeReadSayWhy() async {
+        let store = TestStore(initialState: TasksFeature.State()) {
+            TasksFeature()
+        } withDependencies: {
+            $0.chat.events = { AsyncStream { _ in } }
+            $0.chat.ask = { _ in .failed(ChatError(code: "refused", message: "Not yours.")) }
+        }
+        await store.send(.follow(SpaceID(rawValue: "turgai"))) { $0.tasks = .loading }
+        await store.receive(\.loadFailed) {
+            $0.tasks = .failed(.refused(ChatError(code: "refused", message: "Not yours.")))
+        }
     }
 }

@@ -15,16 +15,16 @@ package struct PageFeature {
 
     @ObservableState
     package struct State: Equatable {
-        /// What it is now, as it says: what it shows, or why it can't show anything now.
+        /// What it is now, as it says: what it shows; why it can't show anything now; or that its
+        /// object was removed, so wherever it's open, it closes.
         package enum Content: Equatable {
             case shown(PageShown)
             case notShown(String)
+            case removed
         }
 
         package let address: PageAddress
-        package var content: Screen<Content> = .loading
-        /// Its object was removed: wherever it's open, it closes.
-        package var isRemoved = false
+        package var content: LoadingState<Content> = .loading
         /// Why the last press wasn't taken, when it wasn't.
         package var pressRefused: String?
 
@@ -92,7 +92,7 @@ package struct PageFeature {
                 return .none
 
             case .removed:
-                state.isRemoved = true
+                state.content = .loaded(.removed)
                 return .cancel(id: CancelID.following)
 
             case .view(.acted(let path, let event)):

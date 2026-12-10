@@ -11,7 +11,7 @@ package struct SpaceHeader: View {
         /// Its stamp, once it's listed.
         let mark: SpacesFeature.SpaceChoice?
         let name: String
-        let archived: Bool
+        let status: SpaceSummary.Status?
         /// How many people are in it, when it's more than one.
         let people: Int?
     }
@@ -32,7 +32,7 @@ package struct SpaceHeader: View {
                 }
                 Column(.oneItem) {
                     MenuHeadingTitle(presentation.name)
-                    SpaceDetail(archived: presentation.archived, people: presentation.people)
+                    SpaceDetail(status: presentation.status, people: presentation.people)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -73,7 +73,7 @@ package struct SpaceTitleMenu: View {
             Button {
                 actions.switchTo(choice.id)
             } label: {
-                if choice.isShown {
+                if choice.showing == .shown {
                     Label(choice.space.name, systemImage: "checkmark")
                 } else {
                     Text(choice.space.name)
@@ -86,19 +86,20 @@ package struct SpaceTitleMenu: View {
     }
 }
 
-/// ⚙: the shown space's settings, while its person may open them.
+/// ⚙: the shown space's settings, while its person may open them: while they offer something.
 package struct SpaceSettingsButton: View {
-    let available: Bool
+    /// What its settings offer its person.
+    let offers: [SpacesFeature.SpaceMenuItem]
     let open: () -> Void
 
-    package init(available: Bool, open: @escaping () -> Void) {
-        self.available = available
+    package init(offers: [SpacesFeature.SpaceMenuItem], open: @escaping () -> Void) {
+        self.offers = offers
         self.open = open
     }
 
     package var body: some View {
         Button("Space Settings", systemImage: "gearshape", action: open)
-            .disabled(!available)
+            .disabled(offers.isEmpty)
     }
 }
 
@@ -106,7 +107,7 @@ package struct SpaceSettingsButton: View {
 extension SpacesFeature.State {
     package var header: SpaceHeader.Presentation {
         SpaceHeader.Presentation(
-            mark: spaceChoices.first(where: \.isShown), name: shownSpaceName, archived: shownSpaceIsArchived,
+            mark: spaceChoices.first { $0.showing == .shown }, name: shownSpaceName, status: shownSpace?.status,
             people: shownSpacePeople)
     }
 }

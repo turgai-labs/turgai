@@ -40,6 +40,9 @@ public enum LiveTopic: Hashable, Sendable {
     /// What waits for an answer in the space with this id that the person may give: what it is as
     /// it's joined, then again each time something is asked or answered.
     case requests(space: SpaceID)
+    /// One of the space's conversations: that it's ready and what was said in it, as it's joined,
+    /// then what happens in it. Several can be followed at once.
+    case conversation(space: SpaceID, id: ConversationID)
 
     /// What it is, as the socket names it.
     enum Name: String, Codable {
@@ -52,6 +55,7 @@ public enum LiveTopic: Hashable, Sendable {
         case pages
         case page
         case requests
+        case conversation
     }
 
     var name: Name {
@@ -65,6 +69,7 @@ public enum LiveTopic: Hashable, Sendable {
         case .pages: .pages
         case .page: .page
         case .requests: .requests
+        case .conversation: .conversation
         }
     }
 }

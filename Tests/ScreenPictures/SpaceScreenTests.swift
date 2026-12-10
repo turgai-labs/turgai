@@ -294,7 +294,7 @@ enum Sample {
                 conversations: [
                     .init(
                         id: ConversationID(rawValue: "tools"), title: "Creating tools", spaceID: inkling.id, people: 3,
-                        unread: true),
+                        news: .new),
                     .init(id: ConversationID(rawValue: "run"), title: "Weekend run", spaceID: inkling.id, people: 1),
                     .init(id: ConversationID(rawValue: "dinner"), title: "Dinner plan", spaceID: inkling.id, people: 2),
                 ]))

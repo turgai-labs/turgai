@@ -1,11 +1,13 @@
 import Foundation
 import TurgaiModels
 
-/// What a screen shows: what it waits for, what it has, or why it has nothing. One at a time: a
-/// screen that failed shows no old data, and one that's loaded shows no failure.
-package enum Screen<Loaded> {
+/// How far something asked for is loaded: being loaded; loaded, with what it has; loaded, with
+/// nothing in it; or failed, and why. One at a time: what failed shows no old data, and what's loaded
+/// shows no failure.
+package enum LoadingState<Loaded> {
     case loading
     case loaded(Loaded)
+    case empty
     case failed(ScreenFailure)
 
     /// What it has, once it's loaded.
@@ -14,8 +16,8 @@ package enum Screen<Loaded> {
     }
 }
 
-extension Screen: Equatable where Loaded: Equatable {}
-extension Screen: Sendable where Loaded: Sendable {}
+extension LoadingState: Equatable where Loaded: Equatable {}
+extension LoadingState: Sendable where Loaded: Sendable {}
 
 /// Why a screen has nothing to show: what the server said instead, or what it answered that the app
 /// couldn't read, as from a server newer than the app.

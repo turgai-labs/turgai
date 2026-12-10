@@ -9,12 +9,19 @@ extension SpacesFeature {
     package struct IntegrationForm {
         package init() {}
 
+        /// Whether an integration is to run.
+        package enum Power: Equatable, Sendable {
+            case on
+            case off
+        }
+
         @ObservableState
         package struct State: Equatable {
             /// The integration it changes, when it changes one.
             package let saved: SpaceIntegration?
             package var label = ""
-            package var enabled = false
+            /// Whether it's to run: on, or off.
+            package var power = Power.off
             /// The chats that reach it, comma-separated: empty is every chat.
             package var chatIDs = ""
             /// A token typed now: empty keeps the saved one.
@@ -24,7 +31,7 @@ extension SpacesFeature {
                 self.saved = saved
                 guard let saved else { return }
                 label = saved.label
-                enabled = saved.enabled
+                power = saved.enabled ? .on : .off
                 switch saved.platform {
                 case .telegram(let chats): chatIDs = chats.map(String.init).joined(separator: ", ")
                 }
@@ -44,7 +51,7 @@ extension SpacesFeature {
             /// The integration, as it's written.
             package var settings: IntegrationSettings {
                 IntegrationSettings(
-                    label: label.trimmingCharacters(in: .whitespaces), enabled: enabled,
+                    label: label.trimmingCharacters(in: .whitespaces), enabled: power == .on,
                     platform: .telegram(chatIDs: chats ?? []),
                     token: token.trimmingCharacters(in: .whitespaces).isEmpty ? nil : token)
             }
@@ -71,11 +78,15 @@ extension SpacesFeature {
             package var integrations: [SpaceIntegration] = []
             /// The integration being written, while one is.
             @Presents package var editing: IntegrationForm.State?
-            package var saving = false
+            /// Whether an integration's written, or being saved.
+            package var progress = Progress.editing
             /// What went wrong, when something did.
             package var error: String?
 
-            package var canSave: Bool { !saving && editing?.canSave == true }
+            /// Whether what's written can be saved: once it's written, while nothing's being saved.
+            package var readiness: Readiness {
+                progress == .editing && editing?.canSave == true ? .ready : .notYet
+            }
             package var formTitle: String { editing?.saved == nil ? "New Telegram Integration" : "Change Integration" }
             /// What its sheet is called: the integration being written, or the space's integrations.
             package var title: String { "Integrations" }
@@ -112,7 +123,7 @@ extension SpacesFeature {
 
                 case .shown, .saved:
                     state.editing = nil
-                    state.saving = false
+                    state.progress = .editing
                     return read(state)
 
                 case .read(let integrations):
@@ -130,8 +141,8 @@ extension SpacesFeature {
                     return .none
 
                 case .view(.saveTapped):
-                    guard state.canSave, let form = state.editing else { return .none }
-                    state.saving = true
+                    guard state.readiness == .ready, let form = state.editing else { return .none }
+                    state.progress = .sending
                     state.error = nil
                     let settings = form.settings
                     return run(state, otherwise: "Couldn't save the integration.") { space in
@@ -150,7 +161,7 @@ extension SpacesFeature {
 
                 case .failed(let why):
                     state.error = why
-                    state.saving = false
+                    state.progress = .editing
                     return .none
                 }
             }

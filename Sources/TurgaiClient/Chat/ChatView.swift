@@ -3,66 +3,89 @@ import SwiftUI
 import TurgaiDesign
 import TurgaiModels
 
-/// The open conversation, its name in the window's toolbar, shown in `place`: its field there has
-/// the keyboard while the chat's focus is there.
+/// The conversation opened from the spaces, on its own page: its name in the bar, and under it
+/// who's in it; what was said; its field, with the keyboard while they write there.
 @ViewAction(for: ChatFeature.self)
-package struct ChatView: View {
+package struct ConversationPage: View {
     /// What it's called.
     let title: String
-    /// Where it's shown.
-    let place: ChatFeature.Place
-    /// The field with the keyboard, as whoever shows the conversation keeps it: one for every place
-    /// it's shown, so no two fields claim it.
+    /// The field with the keyboard, as whoever shows the conversation keeps it.
     let focus: FocusState<ChatFeature.Place?>.Binding
     @Bindable package var store: StoreOf<ChatFeature>
 
-    package init(
-        title: String, place: ChatFeature.Place, focus: FocusState<ChatFeature.Place?>.Binding,
-        store: StoreOf<ChatFeature>
-    ) {
+    package init(title: String, focus: FocusState<ChatFeature.Place?>.Binding, store: StoreOf<ChatFeature>) {
         self.title = title
-        self.place = place
         self.focus = focus
         self.store = store
     }
 
     package var body: some View {
-        let pane = ChatPane(pane: store.pane) {
+        ChatPane(pane: store.pane) {
             Messages(presentation: store.messageList) { send(.turnTapped($0)) }
         } foot: {
             ChatFoot(
-                presentation: .init(
-                    writing: store.writing, error: store.error?.message, suggesting: store.suggesting,
-                    button: store.fieldButton, call: store.call,
-                    talk: TalkButton(store.mode, talkingIn: store.talkingIn), writingIn: store.writingIn),
-                draft: $store.draft, selection: $store.draftSelection, focus: focus, place: place,
-                actions: composerActions)
+                presentation: store.foot, draft: $store.draft, selection: $store.draftSelection, focus: focus,
+                place: .column, actions: actions)
         }
-        switch place {
-        case .column:
-            // Its name, and under it who's in it, or what's wrong with the connection while something
-            // is, in the bar of the column it's in.
-            pane
-                .navigationTitle(title)
-                .navigationSubtitle(store.integrationNotice ?? store.participantsLine)
-                .toolbar {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button("New Conversation", systemImage: "plus") { send(.newConversationTapped) }
-                    }
-                }
-        case .keySheet:
-            // In the key's sheet, nothing in a bar: the sheet has none, and what's under it isn't its.
-            pane
+        // Its name, and under it who's in it, or what's wrong with the connection while something is.
+        .navigationTitle(title)
+        .navigationSubtitle(store.integrationNotice ?? store.participantsLine)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("New Conversation", systemImage: "plus") { send(.newConversationTapped) }
+            }
         }
     }
 
     /// What writing a message does.
-    private var composerActions: Composer.Actions {
+    private var actions: Composer.Actions {
         Composer.Actions(
             submit: { send(.submitted) }, newLine: { send(.newLineTyped) },
             moveMark: { send(.markMoved(by: $0)) }, send: { send(.sendTapped) },
             stop: { send(.stopTapped) }, call: { send(store.mode == .speaking ? .read : .speak) },
             mention: { send(.mentioned($0)) })
+    }
+}
+
+/// The conversation in the key's sheet, over the spaces: what was said, and its field to write in.
+/// No bar: the sheet has none. Its call button is the way back to speaking.
+@ViewAction(for: ChatFeature.self)
+package struct PopupConversation: View {
+    /// The field with the keyboard, as whoever shows the conversation keeps it.
+    let focus: FocusState<ChatFeature.Place?>.Binding
+    @Bindable package var store: StoreOf<ChatFeature>
+
+    package init(focus: FocusState<ChatFeature.Place?>.Binding, store: StoreOf<ChatFeature>) {
+        self.focus = focus
+        self.store = store
+    }
+
+    package var body: some View {
+        ChatPane(pane: store.pane) {
+            Messages(presentation: store.messageList) { send(.turnTapped($0)) }
+        } foot: {
+            ChatFoot(
+                presentation: store.foot, draft: $store.draft, selection: $store.draftSelection, focus: focus,
+                place: .popup, actions: actions)
+        }
+    }
+
+    /// What writing a message does: its call button speaks again, the voice back above the key.
+    private var actions: Composer.Actions {
+        Composer.Actions(
+            submit: { send(.submitted) }, newLine: { send(.newLineTyped) },
+            moveMark: { send(.markMoved(by: $0)) }, send: { send(.sendTapped) },
+            stop: { send(.stopTapped) }, call: { send(.speak, animation: .default) },
+            mention: { send(.mentioned($0)) })
+    }
+}
+
+extension ChatFeature.State {
+    /// What the conversation's foot shows.
+    fileprivate var foot: ChatFoot.Presentation {
+        ChatFoot.Presentation(
+            writing: writing, error: error?.message, suggesting: suggesting, button: fieldButton, call: call,
+            talk: TalkButton(mode, talkingIn: talkingIn), writingIn: writingIn)
     }
 }
 
@@ -79,7 +102,7 @@ private struct ChatPane<Said: View, Foot: View>: View {
             case .opening: LoadingScreen()
             case .refused(let failure): ErrorScreen("This conversation can't be opened", why: failure.words)
             case .empty: EmptyScreen("No messages yet")
-            case .nothingOpen, .messages: said
+            case .messages: said
             }
         }
         // The field at the foot, the messages running under it; with no conversation open, or one
