@@ -16,12 +16,15 @@ extension SpacesFeature {
             package var bots: [SpaceBot] = []
             /// The bot being written, while one is: new, or one of its bots changed.
             @Presents package var editing: BotForm.State?
-            /// While a bot is saved.
-            package var saving = false
+            /// Whether a bot's written, or being saved.
+            package var progress = Progress.editing
             /// What went wrong, when something did.
             package var error: String?
 
-            package var canSave: Bool { !saving && editing?.canSave == true }
+            /// Whether what's written can be saved: once it's written, while nothing's being saved.
+            package var readiness: Readiness {
+                progress == .editing && editing?.canSave == true ? .ready : .notYet
+            }
             /// What the form saves: a new bot, or the one it changes.
             package var formTitle: String { editing?.saved == nil ? "New Bot" : "Change Bot" }
             /// What its sheet is called: the bot being written, or the space's bots.
@@ -54,7 +57,7 @@ extension SpacesFeature {
                 switch action {
                 case .shown, .saved:
                     state.editing = nil
-                    state.saving = false
+                    state.progress = .editing
                     return read(state)
 
                 case .read(let bots):
@@ -79,8 +82,8 @@ extension SpacesFeature {
                     return .none
 
                 case .view(.saveTapped):
-                    guard state.canSave, let form = state.editing else { return .none }
-                    state.saving = true
+                    guard state.readiness == .ready, let form = state.editing else { return .none }
+                    state.progress = .sending
                     state.error = nil
                     let bot = form.configuration
                     return run(state, otherwise: "Couldn't save the bot.") { space in
@@ -105,7 +108,7 @@ extension SpacesFeature {
 
                 case .failed(let why):
                     state.error = why
-                    state.saving = false
+                    state.progress = .editing
                     return .none
                 }
             }

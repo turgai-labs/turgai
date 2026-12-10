@@ -99,8 +99,8 @@ extension SpacesFeature {
             package var text = ""
             /// A new space's first bot, once its name is confirmed.
             @Presents package var bot: BotForm.State?
-            /// While the space is being made or joined.
-            package var adding = false
+            /// Whether it's written, or the space is being made or joined.
+            package var progress = Progress.editing
             /// Why adding it failed, when it did.
             package var error: String?
 
@@ -125,8 +125,11 @@ extension SpacesFeature {
                 case nil: "This link isn't an invite to a space."
                 }
             }
-            package var canConfirm: Bool { !adding && intent != nil }
-            package var canMake: Bool { !adding && bot?.canSave == true }
+            package var canConfirm: Bool { progress == .editing && intent != nil }
+            /// Whether the space, with its bot, can be made: once the bot's written, while nothing's sent.
+            package var makeReadiness: Readiness {
+                progress == .editing && bot?.canSave == true ? .ready : .notYet
+            }
         }
 
         package enum Action: BindableAction, ViewAction {
@@ -169,7 +172,7 @@ extension SpacesFeature {
                         state.bot = BotForm.State(name: name)
                         return .send(.bot(.presented(.shown)))
                     case .join(let invite):
-                        state.adding = true
+                        state.progress = .sending
                         state.error = nil
                         return .run { send in
                             do {
@@ -180,9 +183,9 @@ extension SpacesFeature {
                         }
                     }
                 case .view(.makeTapped):
-                    guard state.canMake, case .make(let name) = state.intent, let bot = state.bot?.configuration
+                    guard state.makeReadiness == .ready, case .make(let name) = state.intent, let bot = state.bot?.configuration
                     else { return .none }
-                    state.adding = true
+                    state.progress = .sending
                     state.error = nil
                     return .run { send in
                         do {
@@ -195,7 +198,7 @@ extension SpacesFeature {
                     }
                 case .failed(let why):
                     state.error = why
-                    state.adding = false
+                    state.progress = .editing
                     return .none
                 }
             }

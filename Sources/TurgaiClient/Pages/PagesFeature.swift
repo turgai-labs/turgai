@@ -16,7 +16,7 @@ package struct PagesFeature {
     @ObservableState
     package struct State: Equatable {
         package var space: SpaceID?
-        package var listing: Screen<IdentifiedArrayOf<PageListing>> = .loading
+        package var listing: LoadingState<IdentifiedArrayOf<PageListing>> = .loading
 
         /// The pages listed so far: none while they're read, or when they can't be.
         package var listed: IdentifiedArrayOf<PageListing> { listing.loaded ?? [] }
@@ -33,6 +33,18 @@ package struct PagesFeature {
         package var order: [MadeObjectID] { space.flatMap { preferences.pageOrder?[$0] } ?? [] }
 
         /// Where a page's window opens: its space, and the page.
+        /// How far the shown space's pages are loaded, as their tiles: empty with no space shown,
+        /// or none in it.
+        package var loadingState: LoadingState<[Tile]> {
+            guard space != nil else { return .empty }
+            switch listing {
+            case .loading: return .loading
+            case .failed(let failure): return .failed(failure)
+            case .empty: return .empty
+            case .loaded: return tiles.isEmpty ? .empty : .loaded(tiles)
+            }
+        }
+
         package func address(of page: PageListing) -> PageAddress? {
             space.map { PageAddress(space: $0, page: page.id) }
         }

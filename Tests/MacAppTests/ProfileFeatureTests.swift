@@ -122,12 +122,12 @@ struct ProfileFeatureTests {
         }
         #expect(store.state.remembers)
 
-        await store.send(.view(.rememberingToggled(false))) {
+        await store.send(.view(.rememberingSwitched(.off))) {
             $0.memory = .read(MemorySummary(nodes: self.remembered.nodes, remembering: .off))
         }
         #expect(!store.state.remembers)
-        await store.send(.view(.rememberingToggled(false)))
-        await store.send(.view(.rememberingToggled(true))) { $0.memory = .read(self.remembered) }
+        await store.send(.view(.rememberingSwitched(.off)))
+        await store.send(.view(.rememberingSwitched(.on))) { $0.memory = .read(self.remembered) }
         await store.receive(\.rememberingFailed) {
             $0.memory = .read(MemorySummary(nodes: self.remembered.nodes, remembering: .off))
             $0.problem = "It wasn't changed: No"

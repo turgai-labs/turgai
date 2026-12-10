@@ -43,8 +43,6 @@ struct AppFeatureTests {
         } withDependencies: {
             $0.auth.signIn = { _, _, _ in SignedIn(notKept: nil) }
             $0.auth.signOut = { signedOut.withValue { $0 += 1 } }
-            $0.chat.connect = { AsyncThrowingStream { _ in } }
-            $0.chat.disconnect = {}
             signedInWithNothingYet(&$0)
             // The connection, closed as they sign out, would be opened again after a pause.
             $0.continuousClock = TestClock()
@@ -55,10 +53,8 @@ struct AppFeatureTests {
         await store.receive(\.session.signIn.delegate.signedIn)
         #expect(store.state.session.signedIn != nil)
         await store.receive(\.session.signedIn.spaces.signedIn)
-        await store.receive(\.session.signedIn.chat.connect)
 
         await store.send(.sessionEnded)
-        await store.receive(\.session.signedIn.chat.disconnect)
         await store.receive(\.session.signedIn.delegate.signedOut)
         #expect(store.state.session.signIn?.notice == .sessionEnded)
         await store.receive(\.server.held) { $0.server.hold = .free }
@@ -91,28 +87,31 @@ struct AppFeatureTests {
         await store.receive(\.sessionEnded)
     }
 
-    /// A connection the server closes because it doesn't take the session isn't opened again: the
-    /// session is let go of where it's held, and the app asks them to sign in again from there.
+    /// The chat hears how the connection stands: connecting, then closed, and why, until it's open
+    /// again. It opens nothing itself.
     @Test
-    func aRefusedConnectionIsntOpenedAgain() async {
-        let clock = TestClock()
-        let (events, refusing) = AsyncThrowingStream.makeStream(of: LiveEvent.self)
-        let connects = LockIsolated(0)
-        let store = TestStore(initialState: ChatFeature.State()) {
+    func theChatHearsHowTheConnectionStands() async {
+        let (statuses, standing) = AsyncStream.makeStream(of: LiveStatus.self)
+        var state = ChatFeature.State()
+        state.connection = .connected(botID: nil)
+        let store = TestStore(initialState: state) {
             ChatFeature()
         } withDependencies: {
-            $0.chat.connect = {
-                connects.withValue { $0 += 1 }
-                return events
-            }
-            $0.continuousClock = clock
+            $0.chat.status = { statuses }
+            $0.chat.events = { AsyncStream { _ in } }
+            $0.chat.ask = { _ in .ok }
+            $0.server.participants = { _, _ in [] }
+            $0.server.people = { _ in [] }
         }
+        store.exhaustivity = .off
 
-        await store.send(.connect)
-        refusing.finish(throwing: SessionRefused())
-        await clock.advance(by: .seconds(60))
-        await store.finish()
-        #expect(connects.value == 1)
+        let listening = await store.send(.start)
+        standing.yield(.closed(why: "The server closed the connection."))
+        await store.receive(\.connectionIs)
+        await store.receive(\.closed) { $0.connection = .disconnected(why: "The server closed the connection.") }
+        standing.yield(.connecting)
+        await store.receive(\.connectionIs) { $0.connection = .connecting }
+        await listening.cancel()
     }
 
     /// Signed in from a kept session, the app's one connection opens and the server's held; Sign
@@ -125,8 +124,6 @@ struct AppFeatureTests {
         } withDependencies: {
             $0.auth.signOut = { signedOut.withValue { $0 += 1 } }
             // Open until it's closed.
-            $0.chat.connect = { AsyncThrowingStream { _ in } }
-            $0.chat.disconnect = {}
             signedInWithNothingYet(&$0)
             // The connection, closed as they sign out, would be opened again after a pause.
             $0.continuousClock = TestClock()
@@ -137,10 +134,8 @@ struct AppFeatureTests {
         #expect(store.state.session.signedIn != nil)
         await store.receive(\.server.held) { $0.server.hold = .signedIn }
         await store.receive(\.session.signedIn.spaces.signedIn)
-        await store.receive(\.session.signedIn.chat.connect)
 
         await store.send(.session(.signedIn(.profile(.view(.signOutTapped)))))
-        await store.receive(\.session.signedIn.chat.disconnect)
         await store.receive(\.session.signedIn.delegate.signedOut)
         #expect(store.state.session.signIn != nil)
         await store.finish()
@@ -177,8 +172,6 @@ struct AppFeatureTests {
         } withDependencies: {
             $0.auth.signIn = { _, _, _ in SignedIn(notKept: "the disk is full") }
             $0.auth.signOut = { throw Unwritable() }
-            $0.chat.connect = { AsyncThrowingStream { _ in } }
-            $0.chat.disconnect = {}
             signedInWithNothingYet(&$0)
             // The connection, closed as they sign out, would be opened again after a pause.
             $0.continuousClock = TestClock()
@@ -385,8 +378,8 @@ struct ChatFeatureTests {
         await store.send(
             .received(LiveEvent(payload: .history(conversationID: ConversationID(rawValue: "c"), messages: [taken])))
         ) {
-            $0.open?.history = .loaded(ChatFeature.History(messages: [taken], today: Date(timeIntervalSince1970: 2)))
-            $0.open?.pending = []
+            $0.open.history = .loaded(ChatFeature.History(messages: [taken], today: Date(timeIntervalSince1970: 2)))
+            $0.open.pending = []
         }
     }
 
@@ -408,9 +401,9 @@ struct ChatFeatureTests {
         let request = SendMessageRequest(id: MessageID(rawValue: UUID(0)), text: "hi")
         await store.send(.view(.sendTapped)) {
             $0.draft = ""
-            $0.open?.pending = [request]
+            $0.open.pending = [request]
         }
-        #expect(sent.value == [.message(request)])
+        #expect(sent.value == [.message(request, in: store.state.open.id)])
 
         let accepted = Message(id: request.id, role: .user, text: "hi", at: Date(timeIntervalSince1970: 1))
         await store.send(
@@ -420,8 +413,8 @@ struct ChatFeatureTests {
                         conversationID: ConversationID(rawValue: "c"), turnID: nil, message: accepted))
             )
         ) {
-            $0.open?.pending = []
-            $0.open?.history = .loaded(ChatFeature.History(messages: [accepted], today: Date(timeIntervalSince1970: 2)))
+            $0.open.pending = []
+            $0.open.history = .loaded(ChatFeature.History(messages: [accepted], today: Date(timeIntervalSince1970: 2)))
         }
     }
 
@@ -557,8 +550,8 @@ struct ShownMessageTests {
         #expect(state.said.map(\.turn) == [.none, .none, .shown])
 
         // Only you and the agent: no one's named.
-        state.open?.participants = [ann, turgai]
-        state.open?.told.remove(at: 1)
+        state.open.participants = [ann, turgai]
+        state.open.told.remove(at: 1)
         #expect(state.said.map(\.caption) == [time, time])
     }
 
@@ -643,7 +636,7 @@ struct ShownMessageTests {
         #expect(state.sending.map(\.caption) == ["sending…"])
 
         let said = on(hour: 14)
-        state.open?.told = [Message(id: request.id, role: .user, text: "hi", at: said)]
+        state.open.told = [Message(id: request.id, role: .user, text: "hi", at: said)]
         #expect(state.sending.isEmpty)
         #expect(state.said.map(\.id) == [request.id])
         #expect(state.said.map(\.delivery) == [.said])
@@ -679,10 +672,10 @@ struct ShownMessageTests {
         var state = ChatFeature.State(
             open: .told(ConversationID(rawValue: "dinner"), [question], turn: ChatFeature.Turn(), today: on(hour: 18)))
         #expect(state.working == "Thinking…")
-        state.open?.turn = ChatFeature.Turn(activity: "Using search…")
+        state.open.turn = ChatFeature.Turn(activity: "Using search…")
         #expect(state.working == "Using search…")
 
-        state.open?.turn = ChatFeature.Turn(phase: .typing, partial: ReplySoFar(id: reply, text: "Here"))
+        state.open.turn = ChatFeature.Turn(phase: .typing, partial: ReplySoFar(id: reply, text: "Here"))
         #expect(state.said.map(\.id) == [question.id])
         #expect(state.typing?.id == reply)
         #expect(state.typing?.text == "Here")
@@ -690,7 +683,7 @@ struct ShownMessageTests {
         #expect(state.working == nil)
 
         let said = on(hour: 14, minute: 1)
-        state.open?.told.append(Message(id: reply, role: .assistant, text: "Here's one.", at: said))
+        state.open.told.append(Message(id: reply, role: .assistant, text: "Here's one.", at: said))
         #expect(state.said.map(\.id) == [question.id, reply])
         #expect(state.typing == nil)
         #expect(state.said.last?.text == "Here's one.")

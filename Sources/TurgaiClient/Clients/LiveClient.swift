@@ -7,24 +7,29 @@ import TurgaiModels
 /// and how it ends.
 private let log = Logger(subsystem: "Turgai", category: "live")
 
-/// The app's one connection, `/api/v1/live`, open while someone's signed in: it shows one
-/// conversation at a time, and whatever the app's windows ask and join.
+/// The app's one connection, `/api/v1/live`. It keeps itself: open while someone's signed in, as
+/// ``AuthClient`` says, made again when it drops, closed as they sign out. No one who uses it opens
+/// it, or needs it open first: what's sent or asked before it's open waits until it is.
 @DependencyClient
 package struct LiveClient: Sendable {
-    /// Opens the signed-in account's one connection, as whoever ``AuthClient`` says is signed in,
-    /// showing no conversation until one is opened on it. The stream ends when the socket closes,
-    /// refused with no one signed in; replies never come in it.
-    package var connect: @Sendable () async -> AsyncThrowingStream<LiveEvent, any Error> = { .finished() }
+    /// How the connection stands, now and as it changes, until the one listening stops.
+    package var status: @Sendable () async -> AsyncStream<LiveStatus> = { .finished }
     /// What the connection hears, but replies, from whichever connection is open, until the one
     /// listening stops: a connection made again doesn't end it.
     package var events: @Sendable () async -> AsyncStream<LiveEvent> = { .finished }
-    /// Sends what the window asks on the open connection: a conversation to show, a message to it,
-    /// or an answer to an access request.
+    /// Sends what the window asks on the connection: a conversation to show, a message to it, or an
+    /// answer to an access request. Before it's open, it waits until it is.
     package var send: @Sendable (LiveCommand) async throws -> Void
-    /// Pushes `ask` and waits for its reply: throws when there's no connection, it closes first, or
-    /// no reply comes in time.
+    /// Pushes `ask` and waits for its reply: throws when the connection closes first, or no reply
+    /// comes in time.
     package var ask: @Sendable (LiveAsk) async throws -> LiveReply
-    package var disconnect: @Sendable () async -> Void
+}
+
+/// How the app's connection stands: being opened; open; or closed, and why, until it's opened again.
+package enum LiveStatus: Equatable, Sendable {
+    case connecting
+    case open
+    case closed(why: String)
 }
 
 /// Why a push got no reply.
@@ -144,20 +149,18 @@ extension LiveClient: DependencyKey {
         @Dependency(\.auth) var auth
         let socket = LiveSocket(auth: auth)
         return LiveClient(
-            connect: { await socket.connect() },
+            status: { await socket.statuses() },
             events: { await socket.events() },
             send: { try await socket.send($0) },
-            ask: { try await socket.ask($0) },
-            disconnect: { await socket.disconnect() }
+            ask: { try await socket.ask($0) }
         )
     }()
 
     /// No connection: a test that uses it says how it answers.
     package static let testValue = LiveClient(
-        connect: { .finished() }, events: { .finished },
+        status: { .finished }, events: { .finished },
         send: unimplemented("LiveClient.send"),
-        ask: unimplemented("LiveClient.ask"),
-        disconnect: unimplemented("LiveClient.disconnect")
+        ask: unimplemented("LiveClient.ask")
     )
 }
 
@@ -182,23 +185,95 @@ private actor LiveSocket {
     private var joined: [LiveTopic: Int] = [:]
     /// Who listens to what's heard, while they listen.
     private var listeners: [UUID: AsyncStream<LiveEvent>.Continuation] = [:]
-    /// Whether the socket's open: until it is, what's sent waits, as Phoenix's client buffers it.
-    private var isOpen = false
-    /// What's sent before the socket opens, sent as it does, in the order it was sent.
-    private var unsent: [LiveCommand] = []
-    /// The conversation the connection shows, shown again on each new connection, as the topics are
-    /// joined again; none until one's opened.
-    private var shown: LiveCommand?
+    /// The socket: opening, what's sent waiting until it's open, in the order it was sent, as
+    /// Phoenix's client buffers it; or open, what's sent going at once.
+    private var socket = Socket.opening(waiting: [])
+
+    private enum Socket {
+        case opening(waiting: [LiveCommand])
+        case open
+    }
     /// Who's signed in, which the connection is opened as.
     private let auth: AuthClient
     /// How long a push waits for its reply.
     private static let replyTimeout: Duration = .seconds(10)
+    /// How long it waits before opening a connection that dropped again.
+    private static let reconnectPause: Duration = .seconds(2)
+    /// What keeps it connected while someone's signed in: started as it's first used.
+    private var keeping: Task<Void, Never>?
+    /// How it stands, and who's told as that changes.
+    private var status = LiveStatus.connecting
+    private var statusListeners: [UUID: AsyncStream<LiveStatus>.Continuation] = [:]
 
     init(auth: AuthClient) {
         self.auth = auth
     }
 
-    package func connect() async -> AsyncThrowingStream<LiveEvent, any Error> {
+    /// Kept connected from its first use on: a connection for each session, made again when it
+    /// drops, closed as they sign out.
+    private func keepConnected() {
+        guard keeping == nil else { return }
+        keeping = Task {
+            var connection: Task<Void, Never>?
+            for await session in await auth.sessions() {
+                // Another session's, or none: the connection before it closed, and what was joined
+                // on it forgotten. What waits for the first connection still waits.
+                if let connection {
+                    connection.cancel()
+                    self.disconnect()
+                }
+                connection = nil
+                guard session != nil else {
+                    self.disconnect()
+                    continue
+                }
+                connection = Task {
+                    while !Task.isCancelled {
+                        self.stand(.connecting)
+                        let why: String
+                        do {
+                            for try await _ in await self.connect() {}
+                            why = "The server closed the connection."
+                        } catch is SessionRefused {
+                            // Not connected again: who's signed in let it go, and they sign in again.
+                            return
+                        } catch is NotSignedIn {
+                            return
+                        } catch {
+                            why = error.localizedDescription
+                        }
+                        guard !Task.isCancelled else { return }
+                        self.stand(.closed(why: why))
+                        do { try await Task.sleep(for: Self.reconnectPause) } catch { return }
+                    }
+                }
+            }
+            connection?.cancel()
+        }
+    }
+
+    /// It stands as `status` says now: whoever listens is told.
+    private func stand(_ status: LiveStatus) {
+        self.status = status
+        for listener in statusListeners.values { listener.yield(status) }
+    }
+
+    /// How it stands, now and as it changes, until the stream's dropped.
+    package func statuses() -> AsyncStream<LiveStatus> {
+        keepConnected()
+        let (statuses, continuation) = AsyncStream.makeStream(of: LiveStatus.self)
+        let listener = UUID()
+        statusListeners[listener] = continuation
+        continuation.onTermination = { _ in Task { await self.stopListeningToStatus(listener) } }
+        continuation.yield(status)
+        return statuses
+    }
+
+    private func stopListeningToStatus(_ listener: UUID) {
+        statusListeners[listener] = nil
+    }
+
+    private func connect() async -> AsyncThrowingStream<LiveEvent, any Error> {
         task?.cancel(with: .goingAway, reason: nil)
         guard let account = await auth.session() else {
             return AsyncThrowingStream { $0.finish(throwing: NotSignedIn()) }
@@ -213,14 +288,18 @@ private actor LiveSocket {
         let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
         let task = session.webSocketTask(with: request)
         self.task = task
-        isOpen = false
-        unsent = []
+        // What was sent before there was a connection still waits; nothing does from one that closed.
+        let waiting: [LiveCommand] = if case .opening(let waiting) = socket { waiting } else { [] }
+        socket = .opening(waiting: waiting)
         task.resume()
         log.info("Connecting, joining \(self.joined.count, privacy: .public) topics again")
+        // The joins that wait to be sent are sent as it opens: only the rest are joined again.
+        var waitingJoins: [LiveTopic: Int] = [:]
+        for case .push(_, .join(let topic)) in waiting { waitingJoins[topic, default: 0] += 1 }
         for (topic, joins) in joined {
             // As often as it was joined, so each leave still finds one. Its answer, what it is now,
             // is heard as its other events are.
-            for _ in 0..<joins {
+            for _ in 0..<max(0, joins - (waitingJoins[topic] ?? 0)) {
                 let ref = PushRef()
                 rejoins.insert(ref)
                 do {
@@ -233,8 +312,6 @@ private actor LiveSocket {
                 }
             }
         }
-        // What it showed before, shown again once it's open.
-        if let shown { unsent.append(shown) }
 
         return AsyncThrowingStream { continuation in
             let connection = Task {
@@ -363,6 +440,7 @@ private actor LiveSocket {
 
     /// What's heard from now on, until the stream's dropped.
     package func events() -> AsyncStream<LiveEvent> {
+        keepConnected()
         let (events, continuation) = AsyncStream.makeStream(of: LiveEvent.self)
         let listener = UUID()
         listeners[listener] = continuation
@@ -381,13 +459,18 @@ private actor LiveSocket {
     /// `command` sent: now, while the socket's open; as it opens, while it's opening. A
     /// conversation opened is the one each new connection shows, also when none is made yet.
     package func send(_ command: LiveCommand) async throws {
-        if case .open = command { shown = command }
-        guard let task else { throw URLError(.notConnectedToInternet) }
-        guard isOpen else {
-            unsent.append(command)
-            return
+        keepConnected()
+        switch socket {
+        // Before it's open, with a connection being opened or none yet: it waits until it is.
+        case .opening(let waiting):
+            socket = .opening(waiting: waiting + [command])
+        case .open:
+            guard let task else {
+                socket = .opening(waiting: [command])
+                return
+            }
+            try await write(command, on: task)
         }
-        try await write(command, on: task)
     }
 
     private func write(_ command: LiveCommand, on task: URLSessionWebSocketTask) async throws {
@@ -400,9 +483,11 @@ private actor LiveSocket {
     /// next one joins and shows again.
     private func opened(_ opened: URLSessionWebSocketTask) async {
         guard opened === task else { return }
-        log.info("Open, sending \(self.unsent.count, privacy: .public) waiting")
-        while !unsent.isEmpty {
-            let command = unsent.removeFirst()
+        log.info("Open, sending what's waiting")
+        // What's sent while this is sent waits after it, and goes in turn.
+        while case .opening(var waiting) = socket, !waiting.isEmpty {
+            let command = waiting.removeFirst()
+            socket = .opening(waiting: waiting)
             do {
                 try await write(command, on: opened)
             } catch {
@@ -413,7 +498,8 @@ private actor LiveSocket {
                 }
             }
         }
-        isOpen = true
+        socket = .open
+        stand(.open)
     }
 
     package func ask(_ ask: LiveAsk) async throws -> LiveReply {
@@ -485,8 +571,7 @@ private actor LiveSocket {
     /// `ended` closed: what's still waiting fails, unless a new connection has taken its place.
     private func ended(_ ended: URLSessionWebSocketTask) {
         guard ended === task else { return }
-        isOpen = false
-        unsent = []
+        socket = .opening(waiting: [])
         failWaiting()
     }
 
@@ -498,13 +583,12 @@ private actor LiveSocket {
         asked = [:]
     }
 
-    package func disconnect() {
+    /// No connection, and nothing joined or shown: as they sign out, or before another session's.
+    private func disconnect() {
         task?.cancel(with: .goingAway, reason: nil)
         task = nil
         joined = [:]
-        isOpen = false
-        unsent = []
-        shown = nil
+        socket = .opening(waiting: [])
         failWaiting()
     }
 }

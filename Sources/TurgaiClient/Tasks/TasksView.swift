@@ -13,7 +13,7 @@ package enum TaskOpening {
 /// The shown space's tasks under its conversations, while it has some: their heading, which folds
 /// them away, and each task, its info opening as it's tapped, its menu changing it.
 @ViewAction(for: TasksFeature.self)
-package struct TasksSection: View {
+package struct TaskList: View {
     package let store: StoreOf<TasksFeature>
     /// Where a task's info opens.
     let opening: TaskOpening
@@ -25,18 +25,23 @@ package struct TasksSection: View {
 
     package var body: some View {
         Group {
-            if !store.rows.isEmpty {
-                SectionTitle("Tasks") {
-                    FoldButton(collapsed: store.collapsed) {
-                        withAnimation(.smooth(duration: 0.25)) { _ = send(.headingTapped) }
-                    }
-                }
-                .transition(.opacity)
-                if !store.collapsed {
+            switch store.tasks {
+            case .loading:
+                TasksLoading()
+            case .failed(let failure):
+                TasksFailed(why: failure.words)
+            case .empty:
+                // A space with no tasks shows none.
+                EmptyView()
+            case .loaded:
+                switch store.disclosure {
+                case .expanded:
                     // Each a row of the column's own lazy stack: only those in view are built.
                     RowList(store.scope(\.rows, action: \.rows), column: .atEdge) { item in
                         TaskItemView(store: item) { open(item.id) }
                     }
+                case .collapsed:
+                    EmptyView()
                 }
             }
         }
@@ -68,6 +73,62 @@ package struct TaskInfoSheet<Content: View>: View {
         content.sheet(item: $store.scope(\.info, action: \.info)) { (info: StoreOf<TaskInfo>) in
             ClosingSheet(close: { store.send(.info(.dismiss)) }) { TaskInfoPage(store: info) }
         }
+    }
+}
+
+/// The tasks' header, in the space's column: their title, and, while they're listed, what shows and
+/// hides them; nothing while there are none.
+@ViewAction(for: TasksFeature.self)
+package struct TaskListHeader: View {
+    package let store: StoreOf<TasksFeature>
+
+    package init(store: StoreOf<TasksFeature>) {
+        self.store = store
+    }
+
+    package var body: some View {
+        switch store.tasks {
+        case .empty:
+            EmptyView()
+        case .loading, .failed:
+            SectionTitle("Tasks")
+        case .loaded:
+            SectionTitle("Tasks") {
+                DisclosureButton(disclosure: store.disclosure) {
+                    withAnimation(.smooth(duration: 0.25)) { _ = send(.headingTapped) }
+                }
+            }
+        }
+    }
+}
+
+/// The tasks while they're read.
+private struct TasksLoading: View {
+    /// Rows standing in for the tasks to come: drawn as grey shapes, as the system redacts a
+    /// placeholder.
+    private static let placeholders = ["morning-news", "water-the-plants"].map {
+        TasksFeature.Row(
+            id: TaskListing.ID(rawValue: $0), title: $0, does: nil, when: .repeating("every day at 08:00"),
+            run: .running, owner: .object)
+    }
+
+    var body: some View {
+        RowList(Self.placeholders, column: .atEdge) { (task: TasksFeature.Row) in
+            TaskLine(task: task) {}
+        }
+        .redacted(reason: .placeholder)
+        .disabled(true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading tasks")
+    }
+}
+
+/// The tasks that can't be read, and why.
+private struct TasksFailed: View {
+    let why: String
+
+    var body: some View {
+        ProblemLine("The space's tasks can't be read: \(why)")
     }
 }
 
@@ -176,17 +237,33 @@ private struct TaskMenuButton: View {
 
 /// The tasks' fold, at the end of their title: its arrow down while they show, to the side while
 /// they're folded away.
-private struct FoldButton: View {
-    let collapsed: Bool
+private struct DisclosureButton: View {
+    let disclosure: TasksFeature.Disclosure
     let toggle: () -> Void
 
     var body: some View {
         Button(action: toggle) {
-            Image(systemName: "chevron.right").rotationEffect(.degrees(collapsed ? 0 : 90))
+            Image(systemName: "chevron.right").rotationEffect(.degrees(degrees))
         }
         .buttonStyle(.plain)
-        .help(collapsed ? "Show tasks" : "Hide tasks")
-        .accessibilityLabel(collapsed ? "Show tasks" : "Hide tasks")
+        .help(words)
+        .accessibilityLabel(words)
+    }
+
+    /// How far its arrow turns: down while they show; to the side while they're folded away.
+    private var degrees: Double {
+        switch disclosure {
+        case .expanded: 90
+        case .collapsed: 0
+        }
+    }
+
+    /// What tapping it does, in words.
+    private var words: String {
+        switch disclosure {
+        case .expanded: "Hide tasks"
+        case .collapsed: "Show tasks"
+        }
     }
 }
 

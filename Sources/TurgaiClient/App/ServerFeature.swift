@@ -104,7 +104,9 @@ package struct ServerFeature {
         }
 
         /// Whether something's written to connect to.
-        package var canConnect: Bool { !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        package var addressReadiness: Readiness {
+            address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .notYet : .ready
+        }
 
         /// The server it talks to, once it answers and is set up: none until then.
         package var ready: ServerAddress? {

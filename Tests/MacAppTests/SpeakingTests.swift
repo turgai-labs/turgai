@@ -11,10 +11,10 @@ import TurgaiModels
 struct ChatModeTests {
     private let dinner = ConversationID(rawValue: "dinner")
 
-    private func store(open: Bool = true) -> TestStoreOf<ChatFeature> {
+    private func store() -> TestStoreOf<ChatFeature> {
         TestStore(
             initialState: ChatFeature.State(
-                connection: .connected(botID: BotID(rawValue: "conversation")), open: open ? .told(dinner) : nil)
+                connection: .connected(botID: BotID(rawValue: "conversation")), open: .told(dinner))
         ) {
             ChatFeature()
         }
@@ -25,16 +25,9 @@ struct ChatModeTests {
         let store = store()
         await store.send(.view(.speak)) { $0.mode = .speaking }
         await store.receive(\.delegate, .startSpeaking)
-        await store.send(.view(.write(.keySheet))) { $0.mode = .writing(.keySheet) }
+        await store.send(.view(.write(.popup))) { $0.mode = .writing(.popup) }
         await store.receive(\.delegate, .stopSpeaking)
         await store.send(.view(.read)) { $0.mode = .reading }
-    }
-
-    @Test("writing with no conversation open asks for one")
-    func writingWithNoneOpen() async {
-        let store = store(open: false)
-        await store.send(.view(.write(.keySheet))) { $0.mode = .writing(.keySheet) }
-        await store.receive(\.delegate, .wantsAConversation)
     }
 
     @Test("the field's keyboard is where they write: taken, they write there; let go, they read, unless they speak")
@@ -58,8 +51,8 @@ struct ChatModeTests {
     }
 }
 
-/// Speaking in the workspace: what the chat asks for is done, a call started or ended, and the
-/// conversation that's spoken in opened when none is.
+/// Speaking in the workspace: what the speak button and the conversation ask for is done, a call
+/// started or ended, and the conversation that's spoken in opened, as its own state, when none is.
 @MainActor
 struct SpeakingTests {
     private let dinner = ConversationID(rawValue: "dinner")
@@ -86,6 +79,9 @@ struct SpeakingTests {
             $0.continuousClock = ImmediateClock()
             $0.date = .constant(Date(timeIntervalSince1970: 1))
             $0.chat.send = { _ in }
+            // A conversation opened is followed on the connection: joined, and nothing heard yet.
+            $0.chat.ask = { _ in .ok }
+            $0.chat.events = { AsyncStream { _ in } }
             $0.server.participants = { _, _ in [] }
             $0.server.people = { _ in [] }
         }
@@ -116,9 +112,9 @@ struct SpeakingTests {
 
         await store.send(.chat(.view(.speak)))
         await store.receive(\.call.started)
-        await store.send(.chat(.view(.write(.keySheet))))
+        await store.send(.chat(.view(.write(.popup))))
         await store.receive(\.call.end)
-        #expect(store.state.chat.mode == .writing(.keySheet))
+        #expect(store.state.chat?.mode == .writing(.popup))
 
         await store.send(.chat(.view(.speak)))
         await store.receive(\.call.started)
@@ -128,20 +124,81 @@ struct SpeakingTests {
         #expect(ended.value == 2)
     }
 
-    @Test("speaking with no conversation open opens the latest where they are, and the call starts as it opens")
+    @Test("the speak button with no conversation open opens the latest where they are, and the call starts as it can be talked in")
     func speakingWithNothingOpen() async {
-        var state = Workspace.State()
-        state.chat = ChatFeature.State(connection: .connected(botID: BotID(rawValue: "conversation")))
-        let store = store(state, ended: LockIsolated(0))
+        let store = store(Workspace.State(), ended: LockIsolated(0))
+        #expect(store.state.chat == nil)
 
-        await store.send(.chat(.view(.speak)))
+        await store.send(.view(.speakButtonTapped))
         await store.receive(\.spaces.openLatest)
+        #expect(store.state.mode == .speaking)
         #expect(store.state.compactColumn == .sidebar)
 
-        // Open, its messages not read yet: they still speak, so the call starts.
-        await store.send(.chat(.open(dinner, in: Self.space)))
+        // Opened: a conversation of its own, spoken in as they asked; ready, its call starts.
+        await store.send(.spaces(.delegate(.open(dinner, in: Self.space))))
+        #expect(store.state.chat?.id == dinner)
+        #expect(store.state.chat?.mode == .speaking)
+        #expect(store.state.wanted == nil)
+        await store.send(.chat(.received(Self.ready(dinner))))
         await store.receive(\.call.started)
         await store.skipInFlightEffects()
+    }
+
+    @Test("the speak button tapped again before a conversation opened: they no longer ask to speak")
+    func speakingTakenBackWithNothingOpen() async {
+        let store = store(Workspace.State(), ended: LockIsolated(0))
+        await store.send(.view(.speakButtonTapped))
+        await store.send(.view(.speakButtonTapped))
+        #expect(store.state.mode == .reading)
+    }
+
+    @Test("slid up with no conversation open: the latest opens in the popup, its field to write in")
+    func writingWithNothingOpen() async {
+        let store = store(Workspace.State(), ended: LockIsolated(0))
+        await store.send(.view(.writeSlid))
+        await store.receive(\.spaces.openLatest)
+        await store.send(.spaces(.delegate(.open(dinner, in: Self.space))))
+        #expect(store.state.chat?.mode == .writing(.popup))
+        #expect(store.state.writingIn == .popup)
+        await store.skipInFlightEffects()
+    }
+
+    @Test("speaking in a space with no conversations starts one for them where they are: the spaces stay on top, and it's spoken in")
+    func speakingInAnEmptySpace() async {
+        var state = Workspace.State()
+        state.spaces.lists = .loaded(SpacesFeature.Lists(spaces: [Self.space], conversations: []))
+        state.spaces.shownSpaceID = Self.space.id
+        let new = Conversation(
+            id: dinner, botID: BotID(rawValue: "conversation"), title: nil, spaceID: Self.space.id, people: 1)
+        let store = store(state, ended: LockIsolated(0))
+        store.dependencies.server.startConversation = { _ in new }
+
+        await store.send(.view(.speakButtonTapped))
+        await store.receive(\.spaces.started)
+        await store.receive(\.chat.start)
+        #expect(store.state.compactColumn == .sidebar)
+        #expect(store.state.chat?.mode == .speaking)
+        #expect(store.state.chat?.id == dinner)
+        await store.skipInFlightEffects()
+    }
+
+    @Test("another conversation opened is another state: nothing of the one before is in it")
+    func anotherConversationIsAnotherState() async {
+        var state = withDinnerOpen
+        state.chat?.draft = "half a thought"
+        let store = store(state, ended: LockIsolated(0))
+        let trip = ConversationID(rawValue: "trip")
+
+        await store.send(.spaces(.delegate(.open(trip, in: Self.space))))
+        #expect(store.state.chat == ChatFeature.State(id: trip, in: Self.space))
+        await store.skipInFlightEffects()
+    }
+
+    @Test("the space has no conversation to show: none is open")
+    func noConversationToShow() async {
+        let store = store(withDinnerOpen, ended: LockIsolated(0))
+        await store.send(.spaces(.delegate(.close(Self.space))))
+        #expect(store.state.chat == nil)
     }
 
     @Test("a conversation chosen in the list opens over the spaces with its field to write in, and what was spoken ends")
@@ -154,7 +211,7 @@ struct SpeakingTests {
         await store.send(.spaces(.delegate(.chosen)))
         await store.receive(\.chat.broughtUp)
         #expect(store.state.compactColumn == .detail)
-        #expect(store.state.chat.mode == .writing(.column))
+        #expect(store.state.chat?.mode == .writing(.column))
         await store.receive(\.call.end)
         await store.finish()
         #expect(ended.value == 1)
@@ -172,6 +229,12 @@ struct SpeakingTests {
         #expect(!store.state.call.line.isHeld)
         await store.finish()
         #expect(ended.value == 1)
+    }
+
+    /// The conversation says it's ready, as it's joined.
+    private static func ready(_ id: ConversationID) -> LiveEvent {
+        LiveEvent(
+            payload: .ready(conversationID: id, botID: BotID(rawValue: "conversation"), status: .idle, you: "ann"))
     }
 
     private static let space = SpaceSummary(

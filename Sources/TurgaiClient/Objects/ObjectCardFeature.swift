@@ -16,21 +16,22 @@ package struct ObjectCardFeature {
     @ObservableState
     package struct State: Equatable {
         package let address: ObjectCardAddress
-        package var content: Screen<[CardBlock]> = .loading
+        package var content: LoadingState<[CardBlock]> = .loading
 
         package init(address: ObjectCardAddress) {
             self.address = address
         }
 
         /// Its blocks as a page reads them, once they're read.
-        package var shown: Screen<[ShownBlock]> {
+        package var shown: LoadingState<[ShownBlock]> {
             switch content {
             case .loading: .loading
+            case .empty: .empty
             case .failed(let failure): .failed(failure)
             case .loaded(let blocks):
                 .loaded(
                     blocks.enumerated().map { index, block in
-                        ShownBlock(id: index, block: block, place: ShownBlock.place(of: block, first: index == 0))
+                        ShownBlock(id: index, block: block, place: ShownBlock.place(of: block, at: index))
                     })
             }
         }
@@ -49,8 +50,9 @@ package struct ObjectCardFeature {
         package let block: CardBlock
         package let place: Place
 
-        static func place(of block: CardBlock, first: Bool) -> Place {
-            if first { return .first }
+        /// Where `block`, at `index` among the card's, stands in it.
+        static func place(of block: CardBlock, at index: Int) -> Place {
+            if index == 0 { return .first }
             if case .heading = block { return .startsPart }
             return .goesOn
         }

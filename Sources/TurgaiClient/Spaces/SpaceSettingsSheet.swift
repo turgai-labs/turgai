@@ -105,7 +105,7 @@ private struct SpaceSettingsHead: View {
             SpaceMark(initial: mark.initial, hue: mark.hue, lean: mark.lean, fill: .filled, scale: .heading)
             Column(.oneItem) {
                 Text(mark.space.name).font(.heading)
-                SpaceDetail(archived: mark.space.status == .archived, people: people)
+                SpaceDetail(status: mark.space.status, people: people)
             }
         }
     }

@@ -111,9 +111,11 @@ struct OpenPageTests {
     func aConversationOpenedClosesThePage() async {
         let store = store(open: menu)
         let space = SpaceSummary(id: family, name: "Family", permissions: permissions, status: .active)
-        await store.send(.spaces(.delegate(.open(dinner.id, in: space))))
+        await store.send(.spaces(.delegate(.open(dinner.id, in: space)))) {
+            $0.chat = ChatFeature.State(id: dinner.id, in: space)
+        }
         await store.receive(\.pages.open.dismiss) { $0.pages.open = nil }
-        await store.receive(\.chat.open)
+        await store.receive(\.chat.start)
     }
 
     /// Another space shown: its conversation is open, not the last one's page.

@@ -2,15 +2,6 @@ import SwiftUI
 import TurgaiDesign
 import TurgaiModels
 
-/// What frames a space's column, as its app has it: on a screen, its side, the space's name heading
-/// it and the space, its settings and the person's account in its bar; in a window, its sidebar, the
-/// spaces on a rail and the space's menu heading the column, every space and a space's settings each
-/// in a window of their own.
-package enum SpaceFrame {
-    case screen(AccountEntry)
-    case window(everySpace: () -> Void, settings: (SpaceID) -> Void)
-}
-
 /// The person's account, as the spaces' bar has it: their initial, and what opens it.
 package struct AccountEntry {
     let initial: String
@@ -35,7 +26,8 @@ struct SpacesBar: Equatable {
 
     let header: SpaceHeader.Presentation
     let choices: [SpacesFeature.SpaceChoice]
-    let configures: Bool
+    /// What the shown space's settings offer its person.
+    let settings: [SpacesFeature.SpaceMenuItem]
     let initial: String
 }
 
@@ -79,7 +71,7 @@ private struct SpacesToolbar: ToolbarContent {
                 .matchedTransitionSource(id: SpacesChooser.zoomSource, in: spaces)
         }
         ToolbarItem(placement: .primaryAction) {
-            SpaceSettingsButton(available: bar.configures, open: actions.openSettings)
+            SpaceSettingsButton(offers: bar.settings, open: actions.openSettings)
         }
         ToolbarItem(placement: .primaryAction) { AccountButton(initial: bar.initial, open: actions.openAccount) }
             // A person's picture, as the system has it: not on the bar's glass.

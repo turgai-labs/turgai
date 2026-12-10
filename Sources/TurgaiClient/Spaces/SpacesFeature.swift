@@ -23,42 +23,78 @@ package struct SpacesFeature {
         package let spaceID: SpaceID
         /// How many people are in it.
         package var people: Int
-        /// Something was said in it since it was last open.
-        package var unread = false
+        /// Whether something was said in it since it was last open.
+        package var news = News.seen
 
         /// `conversation`, as it's listed.
-        package init(_ conversation: Conversation, unread: Bool = false) {
+        package init(_ conversation: Conversation, news: News = .seen) {
             self.init(
                 id: conversation.id, title: conversation.title, spaceID: conversation.spaceID,
-                people: conversation.people, unread: unread)
+                people: conversation.people, news: news)
         }
 
-        package init(id: ConversationID, title: String? = nil, spaceID: SpaceID, people: Int, unread: Bool = false) {
+        package init(id: ConversationID, title: String? = nil, spaceID: SpaceID, people: Int, news: News = .seen) {
             self.id = id
             self.title = title
             self.spaceID = spaceID
             self.people = people
-            self.unread = unread
+            self.news = news
         }
 
         /// What it's called where it's shown: its title, or else that it's new.
         package var shownTitle: String { title ?? "New conversation" }
     }
 
-    /// A conversation as a line in the sidebar: what it's called, whether something's new in it,
-    /// and whether it's the one open.
+    /// Where one of the spaces' forms is: being written, or what's written being sent.
+    package enum Progress: Equatable, Sendable {
+        case editing
+        case sending
+    }
+
+    /// Why a conversation is started: they asked for one, and it comes on top; or one's started for
+    /// them, where a space has none, and it opens where they are.
+    package enum Start: Equatable, Sendable {
+        case asked
+        case forThem
+    }
+
+    /// Whether something was said in a conversation, or a space's, since it was last open.
+    package enum News: Equatable, Sendable {
+        case seen
+        case new
+    }
+
+    /// How a conversation stands in the list: the one open; one with something new in it; or one
+    /// seen as it is.
+    package enum Standing: Equatable, Sendable {
+        case open
+        case new
+        case seen
+    }
+
+    /// Whether a space on the rail is the one shown, or another.
+    package enum Showing: Equatable, Sendable {
+        case shown
+        case other
+    }
+
+    /// A conversation as a line in the list: what it's called, and how it stands.
     package struct Entry: Equatable, Identifiable {
         package let id: ConversationID
         package let title: String
         /// What's said under its title: who's in it, when it's more than one.
         package let detail: String?
-        package let unread: Bool
-        package let isOpen: Bool
+        package let standing: Standing
         /// What its menu offers.
         package let menu: [ConversationMenuItem]
 
         /// Whether it stands out of the list: open, or with something new in it. The rest recede.
-        package var standsOut: Bool { unread || isOpen }
+        package var standsOut: Bool {
+            switch standing {
+            case .open, .new: true
+            case .seen: false
+            }
+        }
 
         /// How its stamp leans while it's open.
         package var lean: Lean { Lean(seed: id.rawValue) }
@@ -67,13 +103,18 @@ package struct SpacesFeature {
     /// A space on the rail: whether it's the one shown, and whether something's new in it.
     package struct SpaceChoice: Equatable, Identifiable {
         package let space: SpaceSummary
-        package let isShown: Bool
-        package let unread: Bool
+        package let showing: Showing
+        package let news: News
 
         package var id: SpaceID { space.id }
         /// How its tile is drawn: filled in while it's shown, as the open conversation's row is;
         /// an outline otherwise.
-        package var fill: StampFill { isShown ? .filled : .outlined }
+        package var fill: StampFill {
+            switch showing {
+            case .shown: .filled
+            case .other: .outlined
+            }
+        }
         /// What its tile says: the first letter of its name.
         package var initial: String { space.name.prefix(1).uppercased() }
         package var hue: SpaceHue { SpaceHue(name: space.name) }
@@ -111,8 +152,6 @@ package struct SpacesFeature {
     package struct SpaceSection: Equatable, Identifiable {
         package let status: SpaceSummary.Status
         package let choices: [SpaceChoice]
-        /// It's the first listed: nothing above it to stand apart from.
-        package let leads: Bool
 
         package var id: SpaceSummary.Status { status }
         /// What its section is headed.
@@ -133,7 +172,7 @@ package struct SpacesFeature {
     @ObservableState
     package struct State: Equatable {
         /// Their spaces and conversations, as they're read.
-        package var lists: Screen<Lists> = .loading
+        package var lists: LoadingState<Lists> = .loading
         package var selected: ConversationID?
         /// The space shown: the open conversation's, or the one picked; the first listed before
         /// either, and in place of one no longer listed. None only while none is.
@@ -201,7 +240,7 @@ package struct SpacesFeature {
             return conversations.filter { $0.spaceID == space?.id }.map { row in
                 Entry(
                     id: row.id, title: row.shownTitle, detail: row.people > 1 ? "\(row.people) people" : nil,
-                    unread: row.unread, isOpen: row.id == selected,
+                    standing: row.id == selected ? .open : row.news == .new ? .new : .seen,
                     menu: Self.menu(of: row, in: space))
             }
         }
@@ -238,9 +277,7 @@ package struct SpacesFeature {
             let listed = [SpaceSummary.Status.active, .archived]
                 .map { status in (status, choices(of: found.filter { $0.status == status })) }
                 .filter { !$0.1.isEmpty }
-            return listed.enumerated().map { index, section in
-                SpaceSection(status: section.0, choices: section.1, leads: index == 0)
-            }
+            return listed.map { SpaceSection(status: $0.0, choices: $0.1) }
         }
 
         /// The spaces, the one something was last said in first; those with nothing in them last,
@@ -257,8 +294,8 @@ package struct SpacesFeature {
         private func choices(of spaces: [SpaceSummary]) -> [SpaceChoice] {
             spaces.map { space in
                 SpaceChoice(
-                    space: space, isShown: space.id == shownSpace?.id,
-                    unread: conversations.contains { $0.spaceID == space.id && $0.unread })
+                    space: space, showing: space.id == shownSpace?.id ? .shown : .other,
+                    news: conversations.contains { $0.spaceID == space.id && $0.news == .new } ? .new : .seen)
             }
         }
 
@@ -266,8 +303,6 @@ package struct SpacesFeature {
         /// and renaming and archiving when they may configure it.
         package var shownSpaceMenu: [SpaceMenuItem] { shownSpace.map(menu(of:)) ?? [] }
 
-        /// Whether the shown space has settings its person may open.
-        package var configuresShownSpace: Bool { !shownSpaceMenu.isEmpty }
 
         /// What `space`'s menu offers, as its permissions and whether it's in use say.
         package func menu(of space: SpaceSummary) -> [SpaceMenuItem] {
@@ -284,8 +319,6 @@ package struct SpacesFeature {
         /// Whether New conversation is offered: not while the shown space is archived.
         package var canStartConversation: Bool { !shownSpaceIsArchived }
 
-        /// Whether the conversations are headed: while there are some, or one can be started.
-        package var headsConversations: Bool { !entries.isEmpty || canStartConversation }
     }
 
     package enum Action: ViewAction {
@@ -311,7 +344,8 @@ package struct SpacesFeature {
         case listsFailed(Failure)
         /// `count` people are in the space `spaceID`.
         case peopleCounted(SpaceID, Int)
-        case started(Conversation)
+        /// A conversation started, and why: only one they asked for comes on top.
+        case started(Conversation, Start)
         /// They're in `conversation` now.
         case conversationJoined(Conversation)
         /// Something was said in `conversation`.
@@ -417,15 +451,15 @@ package struct SpacesFeature {
                 state.changing { $0.conversations[id: conversation.id]?.title = conversation.title }
                 return .none
             }
-            state.changing { $0.conversations.insert(Row(conversation, unread: true), at: 0) }
+            state.changing { $0.conversations.insert(Row(conversation, news: .new), at: 0) }
             return .none
 
         case .conversationSaid(let conversation):
             // To the top, as the latest; marked when it isn't the one open.
-            let unread = conversation.id != state.selected
+            let news: News = conversation.id == state.selected ? .seen : .new
             state.changing {
                 $0.conversations.remove(id: conversation.id)
-                $0.conversations.insert(Row(conversation, unread: unread), at: 0)
+                $0.conversations.insert(Row(conversation, news: news), at: 0)
             }
             return .none
 
@@ -506,7 +540,7 @@ package struct SpacesFeature {
                 return select(latest.id, &state)
             }
             guard let space = state.shownSpace else { return .none }
-            return start(in: space.id)
+            return start(in: space.id, .forThem)
 
         case .spacesRead(let spaces):
             // Joined again as the integration came back, before they were read: its conversations
@@ -537,17 +571,20 @@ package struct SpacesFeature {
             return .none
 
         case .startConversation:
-            return startInShownSpace(&state)
+            return startInShownSpace(&state, .asked)
 
-        case .started(let conversation):
+        case .started(let conversation, let start):
             state.changing { $0.conversations.insert(Row(conversation), at: 0) }
-            return .merge(select(conversation.id, &state), .send(.delegate(.chosen)))
+            switch start {
+            case .asked: return .merge(select(conversation.id, &state), .send(.delegate(.chosen)))
+            case .forThem: return select(conversation.id, &state)
+            }
 
         case .open(let id):
             return .merge(select(id, &state), .send(.delegate(.chosen)))
 
         case .openLatest:
-            guard let latest = state.entries.first else { return startInShownSpace(&state) }
+            guard let latest = state.entries.first else { return startInShownSpace(&state, .forThem) }
             return select(latest.id, &state)
 
         // What the integration says of their conversations and spaces.
@@ -609,7 +646,7 @@ package struct SpacesFeature {
             return .merge(switchSpace(to: id, &state), .send(.delegate(.switchedSpace)))
 
         case .newConversationTapped:
-            return startInShownSpace(&state)
+            return startInShownSpace(&state, .asked)
 
         case .conversationMenuPicked(let id, let item):
             return conversationMenuPicked(id, item, &state)
@@ -662,9 +699,9 @@ package struct SpacesFeature {
     }
 
     /// A new conversation in the space shown, where one can be started.
-    private func startInShownSpace(_ state: inout State) -> Effect<Action> {
+    private func startInShownSpace(_ state: inout State, _ why: Start) -> Effect<Action> {
         guard state.canStartConversation, let space = state.shownSpace else { return .none }
-        return start(in: space.id)
+        return start(in: space.id, why)
     }
 
     /// Their conversations as `conversations` lists them now, each still marked when it was; the
@@ -673,7 +710,7 @@ package struct SpacesFeature {
         let before = state.conversations
         var rows = IdentifiedArrayOf<Row>()
         for conversation in conversations {
-            rows.append(Row(conversation, unread: before[id: conversation.id]?.unread ?? false))
+            rows.append(Row(conversation, news: before[id: conversation.id]?.news ?? .seen))
         }
         state.changing { $0.conversations = rows }
         guard let open = state.selected, rows[id: open] == nil, let gone = before[id: open] else { return .none }
@@ -694,46 +731,57 @@ package struct SpacesFeature {
     /// integration says of them heard, until it's cancelled: then they're left.
     private func hear() -> Effect<Action> {
         .run { send in
-            // Listened to before they're joined, so nothing said in between goes unheard.
-            let heard = await chat.events()
-            var joined: [LiveTopic] = []
-            do {
-                let spaces = try await chat.join(.spaces)
-                joined.append(.spaces)
-                let conversations = try await chat.join(.conversations)
-                joined.append(.conversations)
-                guard case .spaces(let spaces)? = spaces?.payload,
-                    case .conversations(let conversations)? = conversations?.payload
-                else { throw LiveSocketError.refused }
-                await send(.loaded(spaces, conversations))
-            } catch {
-                await send(.listsFailed(Failure(error)))
-            }
-            for await event in heard {
-                switch event.payload {
-                case .spaces(let spaces): await send(.spacesRead(spaces))
-                case .conversations(let conversations): await send(.conversationsRead(conversations))
-                case .conversationJoined(let conversation): await send(.conversationJoined(conversation))
-                case .conversationSaid(let conversation): await send(.conversationSaid(conversation))
-                case .conversationTitled(let conversation): await send(.conversationTitled(conversation))
-                case .conversationLeft(let id), .conversationDeleted(let id): await send(.conversationLeft(id))
-                case .spaceJoined(let space): await send(.spaceJoined(space))
-                case .spaceListed(let space): await send(.spaceListed(space))
-                case .spaceLeft(let id): await send(.spaceLeft(id))
-                default: break
-                }
-            }
-            // Cancelled: left, though what's cancelled can't wait for it itself.
-            let left = joined
-            await Task {
-                for topic in left {
-                    do {
-                        try await chat.perform(.leave(topic))
+            // Each list followed on its own; what each is, as it's first told, kept until both are,
+            // and then they're loaded together.
+            let first = LockIsolated(FirstLists())
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    do throws(ScreenFailure) {
+                        try await chat.following(.spaces) { told in
+                            for await event in told {
+                                switch event.payload {
+                                case .spaces(let spaces):
+                                    switch first.withValue({ $0.told(spaces: spaces) }) {
+                                    case .both(let spaces, let conversations): await send(.loaded(spaces, conversations))
+                                    case .again: await send(.spacesRead(spaces))
+                                    case .waiting: break
+                                    }
+                                case .spaceJoined(let space): await send(.spaceJoined(space))
+                                case .spaceListed(let space): await send(.spaceListed(space))
+                                case .spaceLeft(let id): await send(.spaceLeft(id))
+                                default: break
+                                }
+                            }
+                        }
                     } catch {
-                        log.info("Not left \(String(describing: topic), privacy: .public): \(error, privacy: .public)")
+                        await send(.listsFailed(.screen(error)))
                     }
                 }
-            }.value
+                group.addTask {
+                    do throws(ScreenFailure) {
+                        try await chat.following(.conversations) { told in
+                            for await event in told {
+                                switch event.payload {
+                                case .conversations(let conversations):
+                                    switch first.withValue({ $0.told(conversations: conversations) }) {
+                                    case .both(let spaces, let conversations): await send(.loaded(spaces, conversations))
+                                    case .again: await send(.conversationsRead(conversations))
+                                    case .waiting: break
+                                    }
+                                case .conversationJoined(let conversation): await send(.conversationJoined(conversation))
+                                case .conversationSaid(let conversation): await send(.conversationSaid(conversation))
+                                case .conversationTitled(let conversation): await send(.conversationTitled(conversation))
+                                case .conversationLeft(let id), .conversationDeleted(let id):
+                                    await send(.conversationLeft(id))
+                                default: break
+                                }
+                            }
+                        }
+                    } catch {
+                        await send(.listsFailed(.screen(error)))
+                    }
+                }
+            }
         }
     }
 
@@ -741,7 +789,7 @@ package struct SpacesFeature {
     private func select(_ id: ConversationID, _ state: inout State) -> Effect<Action> {
         state.selected = id
         state.shownSpaceID = state.conversations[id: id]?.spaceID ?? state.shownSpaceID
-        state.changing { $0.conversations[id: id]?.unread = false }
+        state.changing { $0.conversations[id: id]?.news = .seen }
         state.problem = nil
         let opening = state.space(of: id).map { Effect<Action>.send(.delegate(.open(id, in: $0))) } ?? .none
         return .merge(opening, countPeople(in: state.shownSpace, of: state))
@@ -855,7 +903,7 @@ package struct SpacesFeature {
     private func openNothing(in space: SpaceSummary, _ state: inout State) -> Effect<Action> {
         switch space.status {
         case .active:
-            return start(in: space.id)
+            return start(in: space.id, .forThem)
         case .archived:
             state.selected = nil
             return .send(.delegate(.close(space)))
@@ -878,13 +926,52 @@ package struct SpacesFeature {
     }
 
     /// A new conversation in `space`, started for whoever's signed in.
-    private func start(in space: SpaceID) -> Effect<Action> {
+    private func start(in space: SpaceID, _ why: Start) -> Effect<Action> {
         .run { send in
             do {
-                await send(.started(try await server.startConversation(space)))
+                await send(.started(try await server.startConversation(space), why))
             } catch {
                 await send(.failed("Couldn't start a conversation."))
             }
         }
+    }
+}
+
+/// The person's two lists as each is first told, on a connection that tells them apart: both told,
+/// they're loaded together; told again after that, each is read on its own.
+private struct FirstLists: Sendable {
+    enum Told: Sendable {
+        /// The other isn't told yet.
+        case waiting
+        /// Both are told now: loaded together.
+        case both([SpaceSummary], [Conversation])
+        /// They were loaded already: this one's read again.
+        case again
+    }
+
+    private enum Progress: Sendable {
+        case waiting(spaces: [SpaceSummary]?, conversations: [Conversation]?)
+        case loaded
+    }
+
+    private var progress = Progress.waiting(spaces: nil, conversations: nil)
+
+    mutating func told(spaces: [SpaceSummary]) -> Told {
+        guard case .waiting(_, let conversations) = progress else { return .again }
+        return both(spaces, conversations)
+    }
+
+    mutating func told(conversations: [Conversation]) -> Told {
+        guard case .waiting(let spaces, _) = progress else { return .again }
+        return both(spaces, conversations)
+    }
+
+    private mutating func both(_ spaces: [SpaceSummary]?, _ conversations: [Conversation]?) -> Told {
+        guard let spaces, let conversations else {
+            progress = .waiting(spaces: spaces, conversations: conversations)
+            return .waiting
+        }
+        progress = .loaded
+        return .both(spaces, conversations)
     }
 }

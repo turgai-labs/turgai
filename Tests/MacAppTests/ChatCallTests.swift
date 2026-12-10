@@ -78,11 +78,8 @@ struct ChatCallTests {
     /// What the key shows of each, the agent at work while its reply is worked on.
     @Test
     func theKeyShowsEach() {
-        func shows(_ call: ChatFeature.Call, working: ChatFeature.Turn? = nil) -> ConversationKey.Shows {
-            var state = ChatFeature.State(open: .told(ConversationID(rawValue: "c")))
-            state.call = call
-            state.open?.turn = working
-            return state.keyShows
+        func shows(_ call: ChatFeature.Call, working: ChatFeature.Turn? = nil) -> SpeakButton.Shows {
+            SpeakButton.Shows(call: call, turn: working)
         }
         #expect(shows(.none) == .idle)
         #expect(shows(.gettingReady) == .thinking)

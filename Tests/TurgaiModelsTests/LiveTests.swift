@@ -19,21 +19,32 @@ struct LiveTests {
         #expect(decoded == request)
     }
 
-    /// A message said in a call tells so over the connection, and one that tells nothing, as an
-    /// older app's, reads as telling nothing.
+    /// A message says which conversation it's said in, and what was so when it was said: one that
+    /// tells nothing reads as telling nothing.
     @Test
     func aMessageTellsWhatWasSoWhenItWasSaid() throws {
+        let dinner = ConversationID(rawValue: "dinner")
         let spoken = LiveCommand.message(
-            SendMessageRequest(id: MessageID(), text: "Hello", context: MessageContext(facts: [.spoken])))
+            SendMessageRequest(id: MessageID(), text: "Hello", context: MessageContext(facts: [.spoken])),
+            in: dinner)
         let sent = try JSONEncoder().encode(spoken)
         #expect(try JSONDecoder().decode(LiveCommand.self, from: sent) == spoken)
 
-        let older = #"{"type":"message","id":"AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE","text":"Hello"}"#
-        guard case .message(let request) = try JSONDecoder().decode(LiveCommand.self, from: Data(older.utf8)) else {
+        let plain =
+            #"{"type":"message","id":"AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE","text":"Hello","conversationID":"dinner"}"#
+        guard case .message(let request, let conversation) = try JSONDecoder().decode(
+            LiveCommand.self, from: Data(plain.utf8))
+        else {
             Issue.record("It isn't a message")
             return
         }
         #expect(request.context == .none)
+        #expect(conversation == dinner)
+
+        // A conversation is joined as a topic of the connection, by its space and its id.
+        let join = LiveCommand.push(
+            ref: PushRef(), ask: .join(.conversation(space: SpaceID(rawValue: "family"), id: dinner)))
+        #expect(try JSONDecoder().decode(LiveCommand.self, from: try JSONEncoder().encode(join)) == join)
     }
 
     @Test

@@ -79,19 +79,20 @@ private struct BotModelFields: View {
                 TextField(form.modelFieldLabel, text: $model, prompt: Text("Its name")).typedVerbatim()
             }
         }
-        ModelsStatus(asking: form.isAskingModels, note: form.modelsNote)
+        ModelsStatus(models: form.models, note: form.modelsNote)
     }
 }
 
 /// What asking the provider for its models says: a moment while it's asked, or why it couldn't be.
 private struct ModelsStatus: View {
-    let asking: Bool
+    /// The provider's models, as they're asked for.
+    let models: BotForm.Models
     let note: String?
 
     var body: some View {
         if let note {
             Inline(.labelled) {
-                if asking { ProgressView().controlSize(.small) }
+                if case .asking = models { ProgressView().controlSize(.small) }
                 Text(note).font(.support).foregroundStyle(.secondary)
             }
         }
@@ -118,18 +119,19 @@ package struct FormStep<Fields: View>: View {
     let title: String
     let error: String?
     let confirm: String
-    let canConfirm: Bool
+    /// Whether what's written can be saved.
+    let readiness: Readiness
     let save: () -> Void
     @ViewBuilder let fields: Fields
 
     package init(
-        title: String, error: String?, confirm: String, canConfirm: Bool, save: @escaping () -> Void,
+        title: String, error: String?, confirm: String, readiness: Readiness, save: @escaping () -> Void,
         @ViewBuilder fields: () -> Fields
     ) {
         self.title = title
         self.error = error
         self.confirm = confirm
-        self.canConfirm = canConfirm
+        self.readiness = readiness
         self.save = save
         self.fields = fields()
     }
@@ -143,7 +145,7 @@ package struct FormStep<Fields: View>: View {
         }
         .navigationTitle(title)
         .toolbar {
-            ToolbarItem(placement: .confirmationAction) { Button(confirm, action: save).disabled(!canConfirm) }
+            ToolbarItem(placement: .confirmationAction) { Button(confirm, action: save).disabled(readiness == .notYet) }
         }
     }
 }

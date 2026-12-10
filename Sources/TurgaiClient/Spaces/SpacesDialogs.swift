@@ -65,7 +65,7 @@ package struct AddSpaceSheet: View {
             }
             .navigationDestination(item: botStep) { (bot: StoreOf<BotForm>) in
                 FormStep(
-                    title: "Its Bot", error: store.error, confirm: "Make Space", canConfirm: store.canMake,
+                    title: "Its Bot", error: store.error, confirm: "Make Space", readiness: store.makeReadiness,
                     save: { send(.makeTapped) }
                 ) { BotFields(store: bot) }
             }
@@ -182,6 +182,6 @@ private struct SpaceListRow: View {
                 end: { EmptyView() })
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(choice.isShown ? .isSelected : [])
+        .accessibilityAddTraits(choice.showing == .shown ? .isSelected : [])
     }
 }

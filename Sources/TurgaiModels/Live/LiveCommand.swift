@@ -8,15 +8,12 @@ import Mosaic
 
 /// What a client sends over its live connection.
 public enum LiveCommand: Codable, Equatable, Sendable {
-    /// The conversation `conversationID` of the space `spaceID` the connection shows from now on,
-    /// instead of the one before: its history and live turns come, and messages go to it.
-    case open(spaceID: SpaceID, conversationID: ConversationID)
-    case message(SendMessageRequest)
+    /// Something said in the conversation with this id, one the connection has joined.
+    case message(SendMessageRequest, in: ConversationID)
     /// Something asked, answered by a reply carrying `ref`.
     case push(ref: PushRef, ask: LiveAsk)
 
     private enum Kind: String, Codable {
-        case open
         case message
         case push
     }
@@ -29,10 +26,6 @@ public enum LiveCommand: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         switch try values.decode(Kind.self, forKey: .type) {
-        case .open:
-            self = .open(
-                spaceID: try values.decode(SpaceID.self, forKey: .space),
-                conversationID: try values.decode(ConversationID.self, forKey: .conversationID))
         case .message:
             self = .message(
                 SendMessageRequest(
@@ -40,7 +33,8 @@ public enum LiveCommand: Codable, Equatable, Sendable {
                     text: try values.decode(String.self, forKey: .text),
                     to: try values.decodeIfPresent([ParticipantRef].self, forKey: .to) ?? [],
                     context: try values.decodeIfPresent(MessageContext.self, forKey: .context) ?? .none
-                ))
+                ),
+                in: try values.decode(ConversationID.self, forKey: .conversationID))
         case .push:
             self = .push(ref: try values.decode(PushRef.self, forKey: .ref), ask: try Self.ask(in: values))
         }
@@ -111,18 +105,19 @@ public enum LiveCommand: Codable, Equatable, Sendable {
             .page(
                 space: try values.decode(SpaceID.self, forKey: .space),
                 page: MadeObjectID(rawValue: try values.decode(String.self, forKey: .name)))
+        case .conversation:
+            .conversation(
+                space: try values.decode(SpaceID.self, forKey: .space),
+                id: try values.decode(ConversationID.self, forKey: .conversationID))
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
         switch self {
-        case .open(let spaceID, let conversationID):
-            try values.encode(Kind.open, forKey: .type)
-            try values.encode(spaceID, forKey: .space)
-            try values.encode(conversationID, forKey: .conversationID)
-        case .message(let request):
+        case .message(let request, let conversation):
             try values.encode(Kind.message, forKey: .type)
+            try values.encode(conversation, forKey: .conversationID)
             try values.encode(request.id, forKey: .id)
             try values.encode(request.text, forKey: .text)
             try values.encode(request.to, forKey: .to)
@@ -140,6 +135,9 @@ public enum LiveCommand: Codable, Equatable, Sendable {
                 case .page(let space, let page):
                     try values.encode(space, forKey: .space)
                     try values.encode(page.rawValue, forKey: .name)
+                case .conversation(let space, let id):
+                    try values.encode(space, forKey: .space)
+                    try values.encode(id, forKey: .conversationID)
                 case .spaces, .conversations, .memory, .preferences: break
                 }
             case .setRemembering(let remembering): try values.encode(remembering, forKey: .remembering)

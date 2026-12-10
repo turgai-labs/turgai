@@ -32,7 +32,7 @@ package struct SpaceIntegrationsPage: View {
         .navigationTitle(store.title)
         .navigationDestination(item: editing) { (form: StoreOf<SpacesFeature.IntegrationForm>) in
             FormStep(
-                title: store.formTitle, error: store.error, confirm: "Save", canConfirm: store.canSave,
+                title: store.formTitle, error: store.error, confirm: "Save", readiness: store.readiness,
                 save: { send(.saveTapped) }
             ) { IntegrationFields(form: form) }
         }
@@ -56,12 +56,17 @@ package struct SpaceIntegrationsPage: View {
 private struct IntegrationFields: View {
     @Bindable var form: StoreOf<SpacesFeature.IntegrationForm>
 
+    /// Whether it's on, as a switch has it.
+    private var power: Binding<Bool> {
+        Binding { form.power == .on } set: { form.power = $0 ? .on : .off }
+    }
+
     var body: some View {
         Column(.items) {
             LabelledField("Label") {
                 TextField("Label", text: $form.label, prompt: Text("Family chat")).typedVerbatim()
             }
-            Row("Connected") { Toggle("Connected", isOn: $form.enabled).labelsHidden() }
+            Row("Connected") { Toggle("Connected", isOn: power).labelsHidden() }
             LabelledField("Bot Token", note: "The token BotFather gave its bot.") {
                 SecureField("Bot Token", text: $form.token, prompt: Text(form.tokenPrompt))
             }

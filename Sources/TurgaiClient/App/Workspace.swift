@@ -11,10 +11,19 @@ import TurgaiModels
 package struct Workspace {
     package init() {}
 
+    /// The account's sheet, where it's shown as one: closed, or open.
+    package enum Account: Equatable, Sendable {
+        case closed
+        case open
+    }
+
     @ObservableState
     package struct State: Equatable {
         package var spaces = SpacesFeature.State()
-        package var chat = ChatFeature.State()
+        /// The conversation they're having: none while none is open. Another opened is another state.
+        package var chat: ChatFeature.State?
+        /// How the next conversation opened is had, as they asked with none open: none otherwise.
+        package var wanted: ChatFeature.Mode?
         /// The call held in the open conversation, if one is.
         package var call = CallFeature.State()
         /// The shown space's tasks.
@@ -29,8 +38,8 @@ package struct Workspace {
         /// Which side is on top where the spaces and the conversation don't fit side by side: the
         /// conversation, once one's open.
         package var compactColumn = NavigationSplitViewColumn.sidebar
-        /// Whether the account is up, over everything, where it's shown as a sheet.
-        package var accountShown = false
+        /// The account, over everything where it's shown as a sheet: closed, or open.
+        package var account = Account.closed
         /// Why this sign-in isn't kept for next time, until it's dismissed: none while it is.
         package var sessionNotKept: String?
 
@@ -40,6 +49,15 @@ package struct Workspace {
 
         /// The call, as the chat shows it.
         var callInChat: ChatFeature.Call { ChatFeature.Call(line: call.line, voice: call.voice) }
+
+        /// How they're having the conversation, or asked to have the one that's opening.
+        package var mode: ChatFeature.Mode { chat?.mode ?? wanted ?? .reading }
+
+        /// Where the field with the keyboard is, in the open conversation: none with none open.
+        package var writingIn: ChatFeature.Place? {
+            get { chat?.writingIn }
+            set { chat?.writingIn = newValue }
+        }
     }
 
     package enum Action: BindableAction, ViewAction {
@@ -67,8 +85,18 @@ package struct Workspace {
             case conversationTapped(ConversationID)
             /// Which side is on top where only one fits, as the split view says.
             case compactColumnChanged(NavigationSplitViewColumn)
-            /// The account shown as a sheet, or closed.
-            case accountShown(Bool)
+            /// The account opened as a sheet, from its button.
+            case accountOpened
+            /// Its sheet closed: ✕, or slid away.
+            case accountClosed
+            /// The speak button tapped: they speak, or stop.
+            case speakButtonTapped
+            /// Slid down from the popup's conversation: they speak again.
+            case speakSlid
+            /// Slid up from the speak button or the voice: they write.
+            case writeSlid
+            /// ✕ on the popup, or a tap around it: they only read.
+            case popupClosed
         }
 
         @CasePathable
@@ -84,20 +112,23 @@ package struct Workspace {
             features
             Reduce(relay)
         }
+        // The conversation, while one's open: its work ends as it's closed, or another takes its place.
+        .ifLet(\.chat, action: \.chat) { ChatFeature() }
         // While they speak, a conversation to talk in has a call: one they spoke before it opened.
-        .onChange(of: \.chat.talkingIn) { _, state in
-            guard state.chat.mode == .speaking else { return .none }
+        .onChange(of: \.chat?.talkingIn) { _, state in
+            guard state.chat?.mode == .speaking else { return .none }
             return Self.startingCall(state)
         }
-        // The chat told how the call stands, in its own words.
-        .onChange(of: \.callInChat) { _, state in .send(.chat(.callIs(state.callInChat))) }
+        // The conversation, while one's open, told how the call stands, in its own words.
+        .onChange(of: \.callInChat) { _, state in
+            state.chat == nil ? .none : .send(.chat(.callIs(state.callInChat)))
+        }
     }
 
     /// Its features, each on its part of the state.
     private var features: some ReducerOf<Self> {
         CombineReducers {
             Scope(\.spaces, action: \.spaces) { SpacesFeature() }
-            Scope(\.chat, action: \.chat) { ChatFeature() }
             Scope(\.call, action: \.call) { CallFeature() }
             Scope(\.tasks, action: \.tasks) { TasksFeature() }
             Scope(\.objects, action: \.objects) { ObjectsFeature() }
@@ -111,7 +142,7 @@ package struct Workspace {
     private func relay(_ state: inout State, _ action: Action) -> Effect<Action> {
         switch action {
         case .started:
-            return .merge(.send(.spaces(.signedIn)), .send(.chat(.connect)))
+            return .send(.spaces(.signedIn))
 
         case .sessionEnded:
             return signingOut(state, notice: .sessionEnded)
@@ -124,11 +155,18 @@ package struct Workspace {
 
         // The spaces says what the chat shows.
         case .spaces(.delegate(.open(let id, let space))):
-            // Opened in place of a page; a call is held in one conversation, so it ends as another opens.
-            let ending = id == state.chat.open?.id ? .none : endingCall(state)
-            return .merge(closingPage(state), ending, .send(.chat(.open(id, in: space))))
-        case .spaces(.delegate(.close(let space))):
-            return .merge(endingCall(state), .send(.chat(.close(in: space))))
+            // The one open already stays as it is.
+            guard id != state.chat?.open.id else { return closingPage(state) }
+            // Another conversation is another state: had as they asked before it opened, or as the one
+            // before it was. Opened in place of a page; a call is held in one conversation, so it ends
+            // as another opens.
+            let ending = endingCall(state)
+            state.chat = ChatFeature.State(id: id, in: space, mode: state.mode)
+            state.wanted = nil
+            return .merge(closingPage(state), ending, .send(.chat(.start)))
+        case .spaces(.delegate(.close)):
+            state.chat = nil
+            return endingCall(state)
         // The space shown: its tasks, objects and pages followed; none while it shows none.
         case .spaces(.delegate(.shownSpaceChanged(let space))):
             return .merge(
@@ -141,11 +179,15 @@ package struct Workspace {
             return .send(.requests(.spacesChanged(spaces)))
         case .spaces(.delegate(.spaceChanged(let space))):
             // Another space: its conversation is what's open, not the last one's page.
-            return .merge(closingPage(state), .send(.chat(.spaceChanged(space))))
+            return .merge(
+                closingPage(state), state.chat?.space.id == space.id ? .send(.chat(.spaceChanged(space))) : .none)
 
-        case .view(.conversationTapped), .view(.compactColumnChanged), .view(.accountShown),
+        case .view(.conversationTapped), .view(.compactColumnChanged), .view(.accountOpened), .view(.accountClosed),
             .spaces(.delegate(.chosen)), .spaces(.delegate(.switchedSpace)):
             return arrange(&state, action)
+
+        case .view(.speakButtonTapped), .view(.speakSlid), .view(.writeSlid), .view(.popupClosed):
+            return having(&state, action)
 
         // ＋ in the chat: the spaces starts a conversation in the shown space, and opens it.
         case .chat(.delegate(.newConversation)):
@@ -156,10 +198,6 @@ package struct Workspace {
             return Self.startingCall(state)
         case .chat(.delegate(.stopSpeaking)):
             return endingCall(state)
-        // They write with none open: the latest, opened where they are.
-        case .chat(.delegate(.wantsAConversation)):
-            return .send(.spaces(.openLatest))
-
         default:
             return .none
         }
@@ -168,7 +206,7 @@ package struct Workspace {
     /// Signing out, saying `notice` as they sign in again: the call ended and the connection closed
     /// first, then they're signed out.
     private func signingOut(_ state: State, notice: SignIn.Notice?) -> Effect<Action> {
-        .concatenate(endingCall(state), .send(.chat(.disconnect)), .send(.delegate(.signedOut(notice))))
+        .concatenate(endingCall(state), .send(.delegate(.signedOut(notice))))
     }
 
 
@@ -182,12 +220,39 @@ package struct Workspace {
         state.call.line.isHeld ? .send(.call(.end)) : .none
     }
 
-    /// A call in the open conversation starts, while none's held; with none open, the latest opens
-    /// where the person is, and the call starts as it does.
+    /// A call in the open conversation starts, while none's held and it can be talked in: one that
+    /// can't yet has its call as it can.
     private static func startingCall(_ state: State) -> Effect<Action> {
-        guard !state.call.line.isHeld else { return .none }
-        guard let conversation = state.chat.talkingIn else { return .send(.spaces(.openLatest)) }
+        guard !state.call.line.isHeld, let conversation = state.chat?.talkingIn else { return .none }
         return .send(.call(.start(conversation)))
+    }
+
+    /// How they have the conversation, as the speak button and its popup say: the open one's told;
+    /// with none open, the latest is opened where they are, to be had that way.
+    private func having(_ state: inout State, _ action: Action) -> Effect<Action> {
+        let asked: ChatFeature.Action.View
+        switch action {
+        case .view(.speakButtonTapped): asked = state.mode == .speaking ? .read : .speak
+        case .view(.speakSlid): asked = .speak
+        // Where they write: in the popup over the spaces; in the conversation's own field over it.
+        case .view(.writeSlid): asked = .write(state.compactColumn == .sidebar ? .popup : .column)
+        case .view(.popupClosed): asked = .read
+        default: return .none
+        }
+        guard state.chat == nil else { return .send(.chat(.view(asked))) }
+        switch asked {
+        case .speak:
+            state.wanted = .speaking
+        case .write(let place):
+            state.wanted = .writing(place)
+        case .read:
+            state.wanted = nil
+            return .none
+        case .newConversationTapped, .turnTapped, .mentioned, .submitted, .newLineTyped, .markMoved, .sendTapped,
+            .stopTapped:
+            return .none
+        }
+        return .send(.spaces(.openLatest))
     }
 
 
@@ -199,18 +264,21 @@ package struct Workspace {
         case .view(.compactColumnChanged(let column)):
             state.compactColumn = column
             // Back at the spaces' side, the conversation's out of sight.
-            return column == .sidebar ? .send(.chat(.putAway)) : .none
-        case .view(.accountShown(let shown)):
-            state.accountShown = shown
-            return .send(.profile(shown ? .shown : .hidden))
-        // A conversation they asked for, or started, is open: it's on top.
+            return column == .sidebar && state.chat != nil ? .send(.chat(.putAway)) : .none
+        case .view(.accountOpened):
+            state.account = .open
+            return .send(.profile(.shown))
+        case .view(.accountClosed):
+            state.account = .closed
+            return .send(.profile(.hidden))
+        // A conversation they asked for, or started, is open: it's on top, its field to write in.
         case .spaces(.delegate(.chosen)):
             state.compactColumn = .detail
-            return .send(.chat(.broughtUp(.column)))
+            return state.chat == nil ? .none : .send(.chat(.broughtUp(.column)))
         // Another space: its spaces' side first.
         case .spaces(.delegate(.switchedSpace)):
             state.compactColumn = .sidebar
-            return .send(.chat(.putAway))
+            return state.chat == nil ? .none : .send(.chat(.putAway))
         default:
             return .none
         }

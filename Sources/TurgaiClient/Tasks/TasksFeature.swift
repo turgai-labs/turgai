@@ -12,6 +12,27 @@ private let log = Logger(subsystem: "Turgai", category: "tasks")
 package struct TasksFeature {
     package init() {}
 
+    /// Whether a task runs as it's due, or is paused.
+    package enum Run: Equatable, Sendable {
+        case running
+        case paused
+    }
+
+    /// Whether the tasks show under their heading, or are hidden under it, as a disclosure's
+    /// content is.
+    package enum Disclosure: Equatable, Sendable {
+        case expanded
+        case collapsed
+
+        /// The other way: what tapping their heading makes it.
+        var toggled: Disclosure {
+            switch self {
+            case .expanded: .collapsed
+            case .collapsed: .expanded
+            }
+        }
+    }
+
     /// A task, as the sidebar lists it: what it's for, when it's due, and whose it is.
     package struct Row: Equatable, Identifiable {
         package let id: TaskListing.ID
@@ -26,7 +47,10 @@ package struct TasksFeature {
                     date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute())
                 case .repeating(let schedule): schedule
                 }
-            return paused ? "Paused · \(when)" : when
+            switch run {
+            case .running: return when
+            case .paused: return "Paused · \(when)"
+            }
         }
         /// Where it's from, as its info says it.
         package var from: String {
@@ -39,14 +63,19 @@ package struct TasksFeature {
         /// What it does when it's due, when it says.
         package let does: String?
         package let when: TaskListing.When
-        package let paused: Bool
+        /// Whether it runs as it's due, or is paused.
+        package let run: Run
         package let owner: Owner
 
         /// What its menu offers: a schedule pauses or resumes, and cancels; a reminder cancels; an
         /// object's own changes only by its code.
         package var commands: [Command] {
             switch owner {
-            case .schedule(let schedule): [paused ? .resume(schedule) : .pause(schedule), .cancelSchedule(schedule)]
+            case .schedule(let schedule):
+                switch run {
+                case .running: [.pause(schedule), .cancelSchedule(schedule)]
+                case .paused: [.resume(schedule), .cancelSchedule(schedule)]
+                }
             case .reminder(let reminder): [.cancelReminder(reminder)]
             case .object: []
             }
@@ -81,9 +110,16 @@ package struct TasksFeature {
     @ObservableState
     package struct State: Equatable {
         /// The shown space's tasks.
-        package var rows: IdentifiedArrayOf<TaskItem.State> = []
+        /// How far the shown space's tasks are loaded: empty with no space shown, or none in it.
+        package var tasks: LoadingState<IdentifiedArrayOf<TaskItem.State>> = .empty
+        /// The tasks, once they're loaded: none otherwise. Set, they're loaded, or empty with none.
+        package var rows: IdentifiedArrayOf<TaskItem.State> {
+            get { tasks.loaded ?? [] }
+            set { tasks = newValue.isEmpty ? .empty : .loaded(newValue) }
+        }
         /// The tasks folded away under their heading.
-        package var collapsed = false
+        /// Whether they show under their heading, or are hidden under it.
+        package var disclosure = Disclosure.expanded
         /// The task whose info is pushed over the tasks, while one is.
         @Presents package var info: TaskInfo.State?
     }
@@ -92,6 +128,8 @@ package struct TasksFeature {
         /// The tasks of the space `space` are listed, as they change; none while no space is shown.
         case follow(SpaceID?)
         case current([Row])
+        /// The space's tasks couldn't be read, and why.
+        case loadFailed(ScreenFailure)
         case kept(Row)
         case ended(TaskListing.ID)
         case rows(IdentifiedActionOf<TaskItem>)
@@ -119,15 +157,21 @@ package struct TasksFeature {
         Reduce { state, action in
             switch action {
             case .follow(let space):
-                state.rows = []
-                guard let space else { return .cancel(id: CancelID.following) }
+                guard let space else {
+                    state.tasks = .empty
+                    return .cancel(id: CancelID.following)
+                }
+                state.tasks = .loading
                 return follow(space).cancellable(id: CancelID.following, cancelInFlight: true)
             case .view(.headingTapped):
-                state.collapsed.toggle()
+                state.disclosure = state.disclosure.toggled
                 return .none
             case .view(.infoOpened(let id)):
                 guard let row = state.rows[id: id]?.row else { return .none }
                 state.info = TaskInfo.State(row: row)
+                return .none
+            case .loadFailed(let why):
+                state.tasks = .failed(why)
                 return .none
             case .current(let rows):
                 // Each row as it is now; one whose info is open keeps it open.
@@ -179,31 +223,19 @@ package struct TasksFeature {
     /// `space`'s tasks: what they are, then each change, until it's cancelled; then they're left.
     private func follow(_ space: SpaceID) -> Effect<Action> {
         .run { send in
-            // Listened to before it's joined, so no change after its answer goes unheard; what
-            // they are now, its answer tells.
-            let heard = await chat.events()
-            do {
-                if let now = try await chat.join(.tasks(space: space)),
-                    case .tasks(space, let tasks) = now.payload
-                {
-                    await send(.current(tasks.map { Row($0, in: space) }))
+            do throws(ScreenFailure) {
+                try await chat.following(.tasks(space: space)) { told in
+                    for await event in told {
+                        switch event.payload {
+                        case .tasks(space, let tasks): await send(.current(tasks.map { Row($0, in: space) }))
+                        case .taskKept(space, let task): await send(.kept(Row(task, in: space)))
+                        case .taskEnded(space, let id): await send(.ended(id))
+                        default: break
+                        }
+                    }
                 }
             } catch {
-                await send(.delegate(.failed("Couldn't show the space's tasks.")))
-                return
-            }
-            for await event in heard {
-                switch event.payload {
-                case .tasks(space, let tasks): await send(.current(tasks.map { Row($0, in: space) }))
-                case .taskKept(space, let task): await send(.kept(Row(task, in: space)))
-                case .taskEnded(space, let id): await send(.ended(id))
-                default: break
-                }
-            }
-            do {
-                try await chat.perform(.leave(.tasks(space: space)))
-            } catch {
-                log.info("Tasks not left: \(error, privacy: .public)")
+                await send(.loadFailed(error))
             }
         }
     }
@@ -219,8 +251,8 @@ extension TasksFeature.Row {
             case .object: .object
             }
         self.init(
-            id: listing.id, title: listing.title, does: listing.does, when: listing.when, paused: listing.paused,
-            owner: owner)
+            id: listing.id, title: listing.title, does: listing.does, when: listing.when,
+            run: listing.paused ? .paused : .running, owner: owner)
     }
 }
 

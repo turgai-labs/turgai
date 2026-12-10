@@ -56,9 +56,9 @@ struct SpacesScreenTests {
     @Test
     func theAccountFollowsTheirMemoryWhileItsUp() async {
         let store = store()
-        await store.send(.view(.accountShown(true))) { $0.accountShown = true }
+        await store.send(.view(.accountOpened)) { $0.account = .open }
         await store.receive(\.profile.shown)
-        await store.send(.view(.accountShown(false))) { $0.accountShown = false }
+        await store.send(.view(.accountClosed)) { $0.account = .closed }
         await store.receive(\.profile.hidden)
     }
 
@@ -79,8 +79,12 @@ struct SpacesScreenTests {
         let store = store(state)
         await store.send(.view(.conversationTapped(dinner)))
         await store.receive(\.spaces.open)
+        // It's a conversation of its own before it's on top: nothing of the one before is shown.
+        await store.receive(\.spaces.delegate.open)
+        #expect(store.state.chat?.id == dinner)
         await store.receive(\.spaces.delegate.chosen) { $0.compactColumn = .detail }
-        await store.receive(\.chat.broughtUp) { $0.chat.mode = .writing(.column) }
+        await store.receive(\.chat.broughtUp) { $0.chat?.mode = .writing(.column) }
+        await store.skipInFlightEffects()
     }
 
     /// Another space shown: its spaces' side first.
@@ -88,6 +92,8 @@ struct SpacesScreenTests {
     func switchingSpacesGoesBackToTheSpaces() async {
         var state = Workspace.State()
         state.compactColumn = .detail
+        // A conversation open, written in: put away as the spaces come back.
+        state.chat = ChatFeature.State(open: .told(dinner), mode: .writing(.column))
         let store = store(state)
         await store.send(.spaces(.view(.spaceSwitched(SpaceID(rawValue: "work")))))
         await store.receive(\.spaces.delegate.switchedSpace) { $0.compactColumn = .sidebar }
@@ -109,11 +115,41 @@ struct SpaceSectionsTests {
     }
 
     @Test
-    func onlyTheFirstSectionListedLeads() {
+    func theSpacesAreListedInUseThenArchived() {
         var state = SpacesFeature.State()
         state.lists.spaces = [space("Family", .active), space("Trip", .archived)]
-        #expect(state.spaceSections.map(\.leads) == [true, false])
-        #expect(state.spaceSections(matching: "trip").map(\.leads) == [true])
+        #expect(state.spaceSections.map(\.status) == [.active, .archived])
         #expect(state.spaceSections(matching: "trip").map(\.status) == [.archived])
+    }
+
+    /// The conversations' list says how far it's loaded: loading, failed, empty with no space or none
+    /// in the shown one, or loaded.
+    @Test
+    func theConversationListSaysHowFarItsLoaded() {
+        var state = SpacesFeature.State()
+        #expect(state.conversationList == .loading)
+        state.lists = .failed(.unreadable("a reply"))
+        #expect(state.conversationList == .failed(.unreadable("a reply")))
+        state.lists = .loaded(SpacesFeature.Lists(spaces: [], conversations: []))
+        #expect(state.conversationList == .empty)
+        let family = space("Family", .active)
+        state.lists = .loaded(SpacesFeature.Lists(spaces: [family], conversations: []))
+        state.shownSpaceID = family.id
+        #expect(state.conversationList == .empty)
+        state.lists.conversations = [SpacesFeature.Row(id: ConversationID(rawValue: "c"), spaceID: family.id, people: 1)]
+        #expect(state.conversationList.loaded?.entries.map(\.id) == [ConversationID(rawValue: "c")])
+    }
+
+    /// The pages say how far they're loaded: empty with no space, loading, failed, or empty with none.
+    @Test
+    func thePagesSayHowFarTheyreLoaded() {
+        var state = PagesFeature.State()
+        #expect(state.loadingState == .empty)
+        state.space = SpaceID(rawValue: "family")
+        #expect(state.loadingState == .loading)
+        state.listing = .failed(.unreadable("a reply"))
+        #expect(state.loadingState == .failed(.unreadable("a reply")))
+        state.listing = .loaded([])
+        #expect(state.loadingState == .empty)
     }
 }

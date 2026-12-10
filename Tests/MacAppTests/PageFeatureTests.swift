@@ -83,7 +83,7 @@ struct PageFeatureTests {
         heard.yield(LiveEvent(payload: .page(space: address.space, page: address.page, shown: first)))
         await store.receive(\.shown) { $0.content = .loaded(.shown(first)) }
         heard.yield(LiveEvent(payload: .pageRemoved(space: address.space, page: address.page)))
-        await store.receive(\.removed) { $0.isRemoved = true }
+        await store.receive(\.removed) { $0.content = .loaded(.removed) }
         await store.finish()
         #expect(
             asked.value == [
@@ -102,7 +102,7 @@ struct PageFeatureTests {
             }
         }
         await joining.send(.view(.follow))
-        await joining.receive(\.removed) { $0.isRemoved = true }
+        await joining.receive(\.removed) { $0.content = .loaded(.removed) }
         await joining.finish()
     }
 

@@ -43,14 +43,26 @@ package struct CallSettings: Equatable, Sendable {
     }
 }
 
+/// A reply's text as it comes: so far, while it's written; or whole, as it ended.
+enum ReplyText: Equatable, Sendable {
+    case soFar(String)
+    case whole(String)
+
+    var text: String {
+        switch self {
+        case .soFar(let text), .whole(let text): text
+        }
+    }
+}
+
 /// What a call does with something the person said, whole: says it to the bot now, or holds it until
 /// the bot has answered and been heard out. It decides; the call does it.
 struct SpokenTurns: Equatable, Sendable {
     let speakingOver: SpeakingOver
-    /// A message was said and its reply hasn't ended.
-    private var awaitingReply = false
-    /// The reply is being spoken.
-    private var speaking = false
+    /// Whether a message was said whose reply hasn't ended.
+    private var reply = Reply.ended
+    /// Whether the reply is being spoken.
+    private var voice = CallVoice.quiet
     /// What was said meanwhile, in the order it was said.
     private var held: [String] = []
 
@@ -62,7 +74,7 @@ struct SpokenTurns: Equatable, Sendable {
     mutating func heard(_ text: String) -> String? {
         switch speakingOver {
         case .interrupts:
-            awaitingReply = true
+            reply = .awaited
             return text
         case .waits:
             held.append(text)
@@ -72,27 +84,33 @@ struct SpokenTurns: Equatable, Sendable {
 
     /// The reply started being spoken.
     mutating func startedSpeaking() {
-        speaking = true
+        voice = .speaking
     }
 
     /// The reply ended, as text: what's said to the bot now, if anything.
     mutating func replyEnded() -> String? {
-        awaitingReply = false
+        reply = .ended
         return next()
     }
 
     /// The reply has been heard out, or was cut off: what's said to the bot now, if anything.
     mutating func stoppedSpeaking() -> String? {
-        speaking = false
+        voice = .quiet
         return next()
     }
 
     /// What was held, said as one, once the bot isn't answering and isn't being heard.
     private mutating func next() -> String? {
-        guard !awaitingReply, !speaking, !held.isEmpty else { return nil }
+        guard reply == .ended, voice == .quiet, !held.isEmpty else { return nil }
         defer { held = [] }
-        awaitingReply = true
+        reply = .awaited
         return held.joined(separator: " ")
+    }
+
+    /// Whether a reply is awaited, or the last one has ended.
+    private enum Reply: Equatable {
+        case awaited
+        case ended
     }
 }
 
@@ -235,8 +253,9 @@ struct ReplyPieces: Equatable, Sendable {
         private var writing: AsyncStream<String>.Continuation?
         /// What's done with each thing said: said now, or held until the bot's been heard out.
         private var turns = SpokenTurns(.interrupts)
-        /// The app's connection, while the call is held: what's said goes out on it.
-        private var chat: LiveClient?
+        /// The app's connection, and the conversation the call is held in, while it's held: what's
+        /// said goes out on it, to that conversation.
+        private var chat: (connection: LiveClient, conversation: ConversationID)?
         /// Where what happens in the call is told, while it's held.
         private var events: AsyncThrowingStream<CallEvent, any Error>.Continuation?
 
@@ -257,14 +276,14 @@ struct ReplyPieces: Equatable, Sendable {
                 voice: SystemSpeechSynthesisModel(), language: spoken,
                 whenHeard: settings.speakingOver == .interrupts ? .stopsSpeaking : .keepsSpeaking)
             self.call = call
-            self.chat = chat
+            self.chat = (chat, conversation)
             turns = SpokenTurns(settings.speakingOver)
             let heard = try await call.start()
             replies = Task { [weak self] in
                 for await event in await chat.events() where event.conversationID == conversation {
                     switch event.payload {
-                    case .turnPartial(_, _, let reply): await self?.replied(reply.text, whole: false)
-                    case .turnCompleted(_, _, let message): await self?.replied(message.text, whole: true)
+                    case .turnPartial(_, _, let reply): await self?.replied(.soFar(reply.text))
+                    case .turnCompleted(_, _, let message): await self?.replied(.whole(message.text))
                     case .turnFailed: await self?.replyFailed()
                     default: break
                     }
@@ -301,12 +320,14 @@ struct ReplyPieces: Equatable, Sendable {
             if let now = turns.heard(text) { try await say(now) }
         }
 
-        /// `text` said in the conversation the connection has open, told as spoken in a call.
+        /// `text` said in the conversation the call is held in, told as spoken in a call.
         private func say(_ text: String) async throws {
-            try await chat?.send(
+            guard let chat else { return }
+            try await chat.connection.send(
                 .message(
                     SendMessageRequest(
-                        id: MessageID(), text: text, to: [], context: MessageContext(facts: [.spoken]))))
+                        id: MessageID(), text: text, to: [], context: MessageContext(facts: [.spoken])),
+                    in: chat.conversation))
         }
 
         /// What was held is said, now that the bot can hear it: nothing when nothing was.
@@ -330,10 +351,10 @@ struct ReplyPieces: Equatable, Sendable {
             await sayHeld(turns.stoppedSpeaking())
         }
 
-        /// The reply as far as it's written, or `whole` as it ended: what's new of it is spoken.
-        private func replied(_ text: String, whole: Bool) async {
+        /// The reply as far as it's written, or whole as it ended: what's new of it is spoken.
+        private func replied(_ reply: ReplyText) async {
             guard let call else { return }
-            switch pieces.take(text) {
+            switch pieces.take(reply.text) {
             case .nothing: break
             case .more(let piece): speak(piece, on: call)
             case .anew(let reply):
@@ -342,12 +363,11 @@ struct ReplyPieces: Equatable, Sendable {
                 writing = nil
                 speak(reply, on: call)
             }
-            if whole {
-                writing?.finish()
-                writing = nil
-                pieces = ReplyPieces()
-                await sayHeld(turns.replyEnded())
-            }
+            guard case .whole = reply else { return }
+            writing?.finish()
+            writing = nil
+            pieces = ReplyPieces()
+            await sayHeld(turns.replyEnded())
         }
 
         /// `piece` spoken after what the reply being spoken has so far, or as the start of one.

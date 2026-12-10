@@ -5,7 +5,7 @@ import SwiftUI
 /// blue glass; dots while it works; a speaker sounding while it speaks, on violet glass; a check as
 /// something's finished, a cross as it fails. While someone speaks, the person or the agent, what it
 /// shows is larger, and it with it. Tapped, it does what tapping does; swiped up, it opens.
-package struct ConversationKey: View {
+package struct SpeakButton: View {
     /// What the key shows.
     package enum Shows: Equatable, Sendable {
         case idle
@@ -39,7 +39,7 @@ package struct ConversationKey: View {
             // A click as a conversation starts.
             .sensoryFeedback(.impact(flexibility: .rigid), trigger: shows, condition: Self.starts)
             .accessibilityElement()
-            .accessibilityLabel("Conversation key")
+            .accessibilityLabel("Speak")
             .accessibilityValue(shows.words)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { tap() }
@@ -85,7 +85,7 @@ package struct ConversationKey: View {
     }
 }
 
-extension ConversationKey.Shows {
+extension SpeakButton.Shows {
     /// The symbol that takes the most room: the key's room for every other.
     fileprivate static let largest = "waveform.and.mic"
 
