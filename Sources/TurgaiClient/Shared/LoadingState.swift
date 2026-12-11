@@ -47,7 +47,7 @@ package enum Failure: Error, Equatable, Sendable {
             self = error
         case let error as LiveSocketError:
             switch error {
-            case .closed, .noReply: self = .disconnected
+            case .closed, .noResponse: self = .disconnected
             case .failed(let refused): self = .screen(.refused(refused))
             case .refused: self = .screen(.unreadable("a reply other than the one asked for"))
             case .unreadable: self = .screen(.unreadable("a reply"))

@@ -303,25 +303,30 @@ public distributed actor User {
 // MARK: Their spaces and conversations, and who follows them
 
 extension User {
-    /// `connection`, one of theirs, following `topic` from now on, told each change: what it is
-    /// now, for one of their own; a space's or a conversation's, that one says. Followed again,
-    /// it's what it is now again.
-    public distributed func follow(_ topic: UserTopic, from connection: UserConnection) -> UserChange? {
+    /// `connection`, one of theirs, following `topic` from now on, told each change: whether the
+    /// person started following it, or another of their connections already did; and what it is now,
+    /// for one of their own, where a space's or a conversation's says it itself. Followed again, it's
+    /// what it is now again.
+    public distributed func follow(_ topic: UserTopic, from connection: UserConnection) -> UserFollow {
+        let following: PersonFollowing = follows(topic) ? .continues : .started
         connections[connection, default: []].insert(topic)
-        return switch topic {
-        case .spaces: .spaces(state.spaces)
-        case .conversations: .conversations(state.conversations)
-        case .memory: .memory
-        case .preferences: .preferences
-        case .space, .conversation: nil
-        }
+        let now: UserChange? =
+            switch topic {
+            case .spaces: .spaces(state.spaces)
+            case .conversations: .conversations(state.conversations)
+            case .memory: .memory
+            case .preferences: .preferences
+            case .space, .conversation: nil
+            }
+        return UserFollow(following: following, now: now)
     }
 
-    /// `connection` no longer following `topic`: whether another of their connections still does.
+    /// `connection` no longer following `topic`: whether the person stopped following it, or
+    /// another of their connections still does.
     @discardableResult
-    public distributed func unfollow(_ topic: UserTopic, from connection: UserConnection) -> Bool {
+    public distributed func unfollow(_ topic: UserTopic, from connection: UserConnection) -> PersonFollowing {
         connections[connection]?.remove(topic)
-        return follows(topic)
+        return follows(topic) ? .continues : .stopped
     }
 
     /// The spaces they're in, the first joined first.
@@ -423,6 +428,27 @@ extension User {
                 actorSystem.log.debug("A connection is gone", metadata: ["person": "\(userID)"])
             }
         }
+    }
+}
+
+/// Whether the person follows a topic, as one of their connections starts or stops following it:
+/// they started, the first of theirs to; they still do, through another; or they stopped, the last
+/// of theirs did. Whoever keeps a topic's followers by person is told only as they start or stop.
+public enum PersonFollowing: Hashable, Codable, Sendable {
+    case started
+    case continues
+    case stopped
+}
+
+/// A topic followed by one of a person's connections: whether the person started following it, and
+/// what it is now, for one of their own.
+public struct UserFollow: Hashable, Codable, Sendable {
+    public let following: PersonFollowing
+    public let now: UserChange?
+
+    public init(following: PersonFollowing, now: UserChange?) {
+        self.following = following
+        self.now = now
     }
 }
 

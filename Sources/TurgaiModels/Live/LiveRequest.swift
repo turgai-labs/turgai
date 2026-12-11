@@ -7,7 +7,7 @@ import Mosaic
 #endif
 
 /// A push's id, which its reply carries back.
-public struct PushRef: Codable, Hashable, Sendable {
+public struct LiveRequestID: Codable, Hashable, Sendable {
     public let rawValue: UUID
 
     public init(rawValue: UUID = UUID()) {
@@ -75,7 +75,7 @@ public enum LiveTopic: Hashable, Sendable {
 }
 
 /// What a connection asks, each answered by a reply.
-public enum LiveAsk: Equatable, Sendable {
+public enum LiveRequest: Equatable, Sendable {
     /// Told about `topic` from now on.
     case join(LiveTopic)
     /// No longer told about `topic`.
@@ -115,7 +115,7 @@ public enum LiveAsk: Equatable, Sendable {
 }
 
 /// The answer to a push.
-public enum LiveReply: Equatable, Sendable {
+public enum LiveResponse: Equatable, Sendable {
     /// Done.
     case ok
     /// A topic joined, with what it is now: the event that tells it, as the topic's later events
@@ -127,7 +127,7 @@ public enum LiveReply: Equatable, Sendable {
     case failed(ChatError)
 }
 
-extension LiveReply: CustomStringConvertible {
+extension LiveResponse: CustomStringConvertible {
     /// What it is, in short: what a join answers named by its kind, not written out.
     public var description: String {
         switch self {
@@ -139,7 +139,7 @@ extension LiveReply: CustomStringConvertible {
     }
 }
 
-extension LiveAsk {
+extension LiveRequest {
     /// What it asks, as the socket names it.
     enum Name: String, Codable {
         case join
@@ -180,7 +180,7 @@ extension LiveAsk {
     }
 }
 
-extension LiveReply {
+extension LiveResponse {
     /// How it went, as the socket says it.
     enum Status: String, Codable {
         case ok

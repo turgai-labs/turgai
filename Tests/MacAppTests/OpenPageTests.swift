@@ -35,7 +35,7 @@ struct OpenPageTests {
             // nothing yet.
             $0.chat.send = { _ in }
             $0.chat.events = { AsyncStream { _ in } }
-            $0.chat.ask = { _ in .ok }
+            $0.chat.request = { _ in .ok }
             // Who's in a conversation opened, and in its space: no one.
             $0.server.participants = { _, _ in [] }
             $0.server.people = { _ in [] }
@@ -51,7 +51,7 @@ struct OpenPageTests {
         let store = TestStore(initialState: PagesFeature.State()) {
             PagesFeature()
         } withDependencies: {
-            $0.chat.ask = { _ in .ok }
+            $0.chat.request = { _ in .ok }
             $0.chat.events = { AsyncStream { _ in } }
         }
         store.exhaustivity = .off(showSkippedAssertions: false)
@@ -62,14 +62,14 @@ struct OpenPageTests {
     /// and what it shows now is shown; opened again, nothing more is joined; closed, it's left.
     @Test
     func anOpenPageIsFollowedUntilItsClosed() async throws {
-        let asked = LockIsolated<[LiveAsk]>([])
+        let asked = LockIsolated<[LiveRequest]>([])
         let menu = menu
         let shown = PageShown(widget: .text(try Text("title", "Menu")), version: 1)
         let store = TestStore(initialState: PagesFeature.State()) {
             PagesFeature()
         } withDependencies: {
             $0.chat.events = { AsyncStream { _ in } }
-            $0.chat.ask = { ask in
+            $0.chat.request = { ask in
                 asked.withValue { $0.append(ask) }
                 guard case .join = ask else { return .ok }
                 return .joined(LiveEvent(payload: .page(space: menu.space, page: menu.page, shown: shown)))

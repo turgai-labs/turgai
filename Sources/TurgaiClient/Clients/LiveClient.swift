@@ -20,9 +20,9 @@ package struct LiveClient: Sendable {
     /// Sends what the window asks on the connection: a conversation to show, a message to it, or an
     /// answer to an access request. Before it's open, it waits until it is.
     package var send: @Sendable (LiveCommand) async throws -> Void
-    /// Pushes `ask` and waits for its reply: throws when the connection closes first, or no reply
+    /// Sends `request` and waits for its response: throws when the connection closes first, or no reply
     /// comes in time.
-    package var ask: @Sendable (LiveAsk) async throws -> LiveReply
+    package var request: @Sendable (LiveRequest) async throws -> LiveResponse
 }
 
 /// How the app's connection stands: being opened; open; or closed, and why, until it's opened again.
@@ -37,7 +37,7 @@ package enum LiveSocketError: Error, Equatable {
     /// The connection closed before it came.
     case closed
     /// It didn't come in time.
-    case noReply
+    case noResponse
     /// It came, and said it couldn't be done, and why.
     case failed(ChatError)
     /// It came, but wasn't what was asked for.
@@ -46,19 +46,13 @@ package enum LiveSocketError: Error, Equatable {
     case unreadable
 }
 
-/// The server doesn't take the session the connection was opened with, as when its account is
-/// gone: signing in again is the only way on, so it isn't connected again.
-package struct SessionRefused: Error, Equatable {
-    package init() {}
-}
-
 /// What the connection heard, read: an event, or what couldn't be read, which is skipped, and,
 /// when it was a reply, fails only the push it answers. One thing that can't be read never ends
 /// the connection.
-package enum Heard: Equatable {
+package enum Heard: Equatable, Sendable {
     case event(LiveEvent)
     /// It couldn't be read; the push it replies to, when it's a reply whose ref can be.
-    case unreadable(reply: PushRef?)
+    case unreadable(reply: LiveRequestID?)
 
     package init(_ text: String) {
         let data = Data(text.utf8)
@@ -71,14 +65,14 @@ package enum Heard: Equatable {
 
     /// Only which push something replies to.
     private struct Replying: Decodable {
-        let ref: PushRef
+        let ref: LiveRequestID
     }
 }
 
 extension LiveClient {
-    /// `ask` done: throws when it wasn't.
-    package func perform(_ ask: LiveAsk) async throws {
-        switch try await self.ask(ask) {
+    /// `request` done: throws when it wasn't.
+    package func perform(_ request: LiveRequest) async throws {
+        switch try await self.request(request) {
         case .ok, .joined: return
         case .failed(let error): throw LiveSocketError.failed(error)
         case .memory: throw LiveSocketError.refused
@@ -88,7 +82,7 @@ extension LiveClient {
     /// `topic` joined: what it is now, as its join's answer tells it, as the chat's open answers
     /// with its history; none for a topic that tells nothing until it changes.
     package func join(_ topic: LiveTopic) async throws -> LiveEvent? {
-        switch try await ask(.join(topic)) {
+        switch try await request(.join(topic)) {
         case .joined(let now): return now
         case .ok: return nil
         case .failed(let error): throw LiveSocketError.failed(error)
@@ -151,8 +145,8 @@ extension LiveClient: DependencyKey {
         return LiveClient(
             status: { await socket.statuses() },
             events: { await socket.events() },
-            send: { try await socket.send($0) },
-            ask: { try await socket.ask($0) }
+            send: { await socket.send($0) },
+            request: { try await socket.request($0) }
         )
     }()
 
@@ -160,7 +154,7 @@ extension LiveClient: DependencyKey {
     package static let testValue = LiveClient(
         status: { .finished }, events: { .finished },
         send: unimplemented("LiveClient.send"),
-        ask: unimplemented("LiveClient.ask")
+        request: unimplemented("LiveClient.request")
     )
 }
 
@@ -171,112 +165,99 @@ extension DependencyValues {
     }
 }
 
-/// Owns the one open socket, and the pushes waiting for their replies.
+/// The connection's shell: the sockets, who waits for replies and who listens, and the time it
+/// keeps. What happens goes to ``LiveConnection``, and this does what it says, nothing more.
 private actor LiveSocket {
-    private var task: URLSessionWebSocketTask?
-    private var waiting: [PushRef: CheckedContinuation<LiveReply, any Error>] = [:]
-    /// When each push still waiting was asked.
-    private var asked: [PushRef: ContinuousClock.Instant] = [:]
-    /// The joins sent again on a new connection, whose answers no one waits for: what each says a
-    /// topic is now is heard as the topic's other events are.
-    private var rejoins: Set<PushRef> = []
-    /// The topics joined, each as often as it's joined, joined again on each new connection, as
-    /// Phoenix's client rejoins: a topic is followed until every join of it is left.
-    private var joined: [LiveTopic: Int] = [:]
-    /// Who listens to what's heard, while they listen.
+    private var connection = LiveConnection()
+    /// Who waits for each push's reply.
+    private var waiting: [LiveRequestID: CheckedContinuation<LiveResponse, any Error>] = [:]
+    /// When each request still waited for was made.
+    private var requestedAt: [LiveRequestID: ContinuousClock.Instant] = [:]
+    /// Each socket opened and not yet gone: how it's written to, and what runs it.
+    private var sockets: [LiveConnection.SocketID: Opened] = [:]
+    /// Who listens to what's heard, and to how it stands, while they listen.
     private var listeners: [UUID: AsyncStream<LiveEvent>.Continuation] = [:]
-    /// The socket: opening, what's sent waiting until it's open, in the order it was sent, as
-    /// Phoenix's client buffers it; or open, what's sent going at once.
-    private var socket = Socket.opening(waiting: [])
-
-    private enum Socket {
-        case opening(waiting: [LiveCommand])
-        case open
-    }
-    /// Who's signed in, which the connection is opened as.
-    private let auth: AuthClient
-    /// How long a push waits for its reply.
-    private static let replyTimeout: Duration = .seconds(10)
-    /// How long it waits before opening a connection that dropped again.
-    private static let reconnectPause: Duration = .seconds(2)
-    /// What keeps it connected while someone's signed in: started as it's first used.
-    private var keeping: Task<Void, Never>?
-    /// How it stands, and who's told as that changes.
-    private var status = LiveStatus.connecting
     private var statusListeners: [UUID: AsyncStream<LiveStatus>.Continuation] = [:]
+    /// Who's signed in, which a socket's opened as.
+    private let auth: AuthClient
+    /// What follows who's signed in: started as it's first used.
+    private var keeping: Task<Void, Never>?
+
+    private struct Opened {
+        /// What's written to it, in order.
+        let outgoing: AsyncStream<LiveCommand>.Continuation
+        let running: Task<Void, Never>
+    }
 
     init(auth: AuthClient) {
         self.auth = auth
     }
 
-    /// Kept connected from its first use on: a connection for each session, made again when it
-    /// drops, closed as they sign out.
-    private func keepConnected() {
-        guard keeping == nil else { return }
-        keeping = Task {
-            var connection: Task<Void, Never>?
-            for await session in await auth.sessions() {
-                // Another session's, or none: the connection before it closed, and what was joined
-                // on it forgotten. What waits for the first connection still waits.
-                if let connection {
-                    connection.cancel()
-                    self.disconnect()
-                }
-                connection = nil
-                guard session != nil else {
-                    self.disconnect()
-                    continue
-                }
-                connection = Task {
-                    while !Task.isCancelled {
-                        self.stand(.connecting)
-                        let why: String
-                        do {
-                            for try await _ in await self.connect() {}
-                            why = "The server closed the connection."
-                        } catch is SessionRefused {
-                            // Not connected again: who's signed in let it go, and they sign in again.
-                            return
-                        } catch is NotSignedIn {
-                            return
-                        } catch {
-                            why = error.localizedDescription
-                        }
-                        guard !Task.isCancelled else { return }
-                        self.stand(.closed(why: why))
-                        do { try await Task.sleep(for: Self.reconnectPause) } catch { return }
-                    }
-                }
+    /// `event` told to the connection, and what it says done.
+    private func happened(_ event: LiveConnection.Event) {
+        for effect in connection.reduce(event, newRef: { LiveRequestID() }) { perform(effect) }
+    }
+
+    private func perform(_ effect: LiveConnection.Effect) {
+        switch effect {
+        case .open(let id):
+            log.info("Connecting, joining \(self.connection.rejoins.count, privacy: .public) topics again")
+            let (outgoing, writing) = AsyncStream.makeStream(of: LiveCommand.self)
+            sockets[id] = Opened(outgoing: writing, running: Task { await self.run(id, writing: outgoing) })
+        case .close(let id):
+            sockets.removeValue(forKey: id)?.running.cancel()
+        case .write(let command, let id):
+            sockets[id]?.outgoing.yield(command)
+        case .respond(let ref, let result):
+            let took = requestedAt.removeValue(forKey: ref).map { ContinuousClock.now - $0 }
+            guard let waited = waiting.removeValue(forKey: ref) else { return }
+            switch result {
+            case .success(let reply):
+                log.info(
+                    "Replied \(ref.rawValue, privacy: .public): \(reply.description, privacy: .public), after \(String(describing: took), privacy: .public)"
+                )
+                waited.resume(returning: reply)
+            case .failure(let error):
+                log.error("No reply \(ref.rawValue, privacy: .public): \(error, privacy: .public)")
+                waited.resume(throwing: error)
             }
-            connection?.cancel()
+        case .tell(let event):
+            for listener in listeners.values { listener.yield(event) }
+        case .status(let status):
+            for listener in statusListeners.values { listener.yield(status) }
+        case .retry(let pause):
+            Task {
+                do { try await Task.sleep(for: pause) } catch { return }
+                self.happened(.retryDue)
+            }
+        case .timeout(let ref, let pause):
+            Task {
+                do { try await Task.sleep(for: pause) } catch { return }
+                self.happened(.timedOut(ref))
+            }
+        case .refuseSession:
+            log.error("Connection ended: the session isn't taken")
+            Task { await self.auth.refused() }
         }
     }
 
-    /// It stands as `status` says now: whoever listens is told.
-    private func stand(_ status: LiveStatus) {
-        self.status = status
-        for listener in statusListeners.values { listener.yield(status) }
+    /// Follows who's signed in from its first use on.
+    private func keepConnected() {
+        guard keeping == nil else { return }
+        keeping = Task {
+            for await session in await auth.sessions() {
+                self.happened(session == nil ? .signedOut : .signedIn)
+            }
+        }
     }
 
-    /// How it stands, now and as it changes, until the stream's dropped.
-    package func statuses() -> AsyncStream<LiveStatus> {
-        keepConnected()
-        let (statuses, continuation) = AsyncStream.makeStream(of: LiveStatus.self)
-        let listener = UUID()
-        statusListeners[listener] = continuation
-        continuation.onTermination = { _ in Task { await self.stopListeningToStatus(listener) } }
-        continuation.yield(status)
-        return statuses
-    }
-
-    private func stopListeningToStatus(_ listener: UUID) {
-        statusListeners[listener] = nil
-    }
-
-    private func connect() async -> AsyncThrowingStream<LiveEvent, any Error> {
-        task?.cancel(with: .goingAway, reason: nil)
+    /// The socket `id`, as whoever's signed in, to their server, until it closes, a message can't be
+    /// received or written, or a ping isn't answered: what it hears and how it ends told to the
+    /// connection.
+    private func run(_ id: LiveConnection.SocketID, writing outgoing: AsyncStream<LiveCommand>) async {
         guard let account = await auth.session() else {
-            return AsyncThrowingStream { $0.finish(throwing: NotSignedIn()) }
+            happened(.closed(id, why: "No one is signed in."))
+            return
         }
         // To the session's own server, as a socket, its opening and closing told by its delegate, as
         // TCA's socket is.
@@ -287,84 +268,64 @@ private actor LiveSocket {
         let delegate = SocketDelegate()
         let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
         let task = session.webSocketTask(with: request)
-        self.task = task
-        // What was sent before there was a connection still waits; nothing does from one that closed.
-        let waiting: [LiveCommand] = if case .opening(let waiting) = socket { waiting } else { [] }
-        socket = .opening(waiting: waiting)
         task.resume()
-        log.info("Connecting, joining \(self.joined.count, privacy: .public) topics again")
-        // The joins that wait to be sent are sent as it opens: only the rest are joined again.
-        var waitingJoins: [LiveTopic: Int] = [:]
-        for case .push(_, .join(let topic)) in waiting { waitingJoins[topic, default: 0] += 1 }
-        for (topic, joins) in joined {
-            // As often as it was joined, so each leave still finds one. Its answer, what it is now,
-            // is heard as its other events are.
-            for _ in 0..<max(0, joins - (waitingJoins[topic] ?? 0)) {
-                let ref = PushRef()
-                rejoins.insert(ref)
-                do {
-                    try await send(.push(ref: ref, ask: .join(topic)))
-                } catch {
-                    // The connection didn't take it: it ends, and the next one joins again.
-                    rejoins.remove(ref)
-                    log.error(
-                        "Not joined again \(String(describing: topic), privacy: .public): \(error, privacy: .public)")
+        let why = await withTaskGroup(of: (any Error)?.self) { group in
+            group.addTask {
+                for await result in Self.receive(task) {
+                    switch result {
+                    case .success(.string(let text)): await self.heard(text, on: id)
+                    case .success: continue
+                    case .failure(let error): return error
+                    }
                 }
+                return nil
             }
+            group.addTask {
+                for await event in delegate.events {
+                    switch event {
+                    case .opened:
+                        log.info("Open, sending what's waiting")
+                        await self.happened(.opened(id))
+                    case .closed(let code):
+                        log.info("Closed: \(code.rawValue, privacy: .public)")
+                        return nil
+                    }
+                }
+                return nil
+            }
+            group.addTask {
+                for await command in outgoing {
+                    do {
+                        let data = try JSONEncoder().encode(command)
+                        try await task.send(.string(String(decoding: data, as: UTF8.self)))
+                    } catch {
+                        return error
+                    }
+                }
+                return nil
+            }
+            group.addTask { await Self.keepAlive(task) }
+            let why = await group.next() ?? nil
+            group.cancelAll()
+            return why
         }
+        let refused = task.closeCode == .policyViolation
+        task.cancel(with: .goingAway, reason: nil)
+        session.finishTasksAndInvalidate()
+        sockets[id] = nil
+        if refused {
+            happened(.refused(id))
+        } else {
+            log.error("Connection ended: \(why.map { "\($0)" } ?? "closed", privacy: .public)")
+            happened(.closed(id, why: why?.localizedDescription ?? "The server closed the connection."))
+        }
+    }
 
-        return AsyncThrowingStream { continuation in
-            let connection = Task {
-                // Open until it closes, a message can't be received, or a ping isn't answered;
-                // what's heard is taken in the meantime.
-                let why = await withTaskGroup(of: (any Error)?.self) { group in
-                    group.addTask {
-                        for await result in Self.receive(task) {
-                            switch result {
-                            case .success(.string(let text)): await self.take(text, into: continuation)
-                            case .success: continue
-                            case .failure(let error): return error
-                            }
-                        }
-                        return nil
-                    }
-                    group.addTask {
-                        for await event in delegate.events {
-                            switch event {
-                            case .opened:
-                                await self.opened(task)
-                            case .closed(let code):
-                                log.info("Closed: \(code.rawValue, privacy: .public)")
-                                return nil
-                            }
-                        }
-                        return nil
-                    }
-                    group.addTask { await Self.keepAlive(task) }
-                    let why = await group.next() ?? nil
-                    group.cancelAll()
-                    return why
-                }
-                if task.closeCode == .policyViolation {
-                    log.error("Connection ended: the session isn't taken")
-                    await self.auth.refused()
-                    continuation.finish(throwing: SessionRefused())
-                } else if let why {
-                    log.error("Connection ended: \(why, privacy: .public)")
-                    continuation.finish(throwing: why)
-                } else {
-                    log.info("Connection ended")
-                    continuation.finish()
-                }
-                task.cancel(with: .goingAway, reason: nil)
-                session.finishTasksAndInvalidate()
-                self.ended(task)
-            }
-            continuation.onTermination = { _ in
-                connection.cancel()
-                task.cancel(with: .goingAway, reason: nil)
-            }
-        }
+    /// `text`, heard on the socket `id`, read and told to the connection.
+    private func heard(_ text: String, on id: LiveConnection.SocketID) {
+        let heard = Heard(text)
+        if case .unreadable = heard { log.error("Not read: \(String(text.prefix(300)), privacy: .public)") }
+        happened(.heard(heard, on: id))
     }
 
     /// `task`'s messages, each as it comes, a failure as one of them: the one place a socket's
@@ -412,30 +373,19 @@ private actor LiveSocket {
         return nil
     }
 
-    /// `text`, as it's heard: told to whoever listens, or, when it's a reply, given to the push it
-    /// answers; skipped, when it can't be read.
-    private func take(_ text: String, into continuation: AsyncThrowingStream<LiveEvent, any Error>.Continuation) {
-        let event: LiveEvent
-        switch Heard(text) {
-        case .event(let heard):
-            event = heard
-        case .unreadable(let reply):
-            // Only the push it answers, when it's a reply, fails.
-            log.error("Not read: \(String(text.prefix(300)), privacy: .public)")
-            if let reply { unread(reply) }
-            return
-        }
-        if case .reply(let ref, let reply) = event.payload {
-            heard(ref, reply)
-            if let now = rejoined(ref, reply) {
-                continuation.yield(now)
-                tell(now)
-            }
-            answer(ref, with: .success(reply))
-        } else {
-            continuation.yield(event)
-            tell(event)
-        }
+    /// How it stands, now and as it changes, until the stream's dropped.
+    package func statuses() -> AsyncStream<LiveStatus> {
+        keepConnected()
+        let (statuses, continuation) = AsyncStream.makeStream(of: LiveStatus.self)
+        let listener = UUID()
+        statusListeners[listener] = continuation
+        continuation.onTermination = { _ in Task { await self.stopListeningToStatus(listener) } }
+        continuation.yield(connection.status)
+        return statuses
+    }
+
+    private func stopListeningToStatus(_ listener: UUID) {
+        statusListeners[listener] = nil
     }
 
     /// What's heard from now on, until the stream's dropped.
@@ -448,148 +398,27 @@ private actor LiveSocket {
         return events
     }
 
-    private func tell(_ event: LiveEvent) {
-        for listener in listeners.values { listener.yield(event) }
-    }
-
     private func stopListening(_ listener: UUID) {
         listeners[listener] = nil
     }
 
-    /// `command` sent: now, while the socket's open; as it opens, while it's opening. A
-    /// conversation opened is the one each new connection shows, also when none is made yet.
-    package func send(_ command: LiveCommand) async throws {
+    /// `command` sent: now, while the socket's open; once it is, otherwise.
+    package func send(_ command: LiveCommand) {
         keepConnected()
-        switch socket {
-        // Before it's open, with a connection being opened or none yet: it waits until it is.
-        case .opening(let waiting):
-            socket = .opening(waiting: waiting + [command])
-        case .open:
-            guard let task else {
-                socket = .opening(waiting: [command])
-                return
-            }
-            try await write(command, on: task)
-        }
+        happened(.sent(command))
     }
 
-    private func write(_ command: LiveCommand, on task: URLSessionWebSocketTask) async throws {
-        let data = try JSONEncoder().encode(command)
-        try await task.send(.string(String(decoding: data, as: UTF8.self)))
-    }
-
-    /// `opened` open: what was sent while it opened goes, in order, then what's sent goes at once.
-    /// One the socket doesn't take fails its push, if it's one; the connection then ends, and the
-    /// next one joins and shows again.
-    private func opened(_ opened: URLSessionWebSocketTask) async {
-        guard opened === task else { return }
-        log.info("Open, sending what's waiting")
-        // What's sent while this is sent waits after it, and goes in turn.
-        while case .opening(var waiting) = socket, !waiting.isEmpty {
-            let command = waiting.removeFirst()
-            socket = .opening(waiting: waiting)
-            do {
-                try await write(command, on: opened)
-            } catch {
-                log.error("Not sent once open: \(error, privacy: .public)")
-                if case .push(let ref, _) = command {
-                    rejoins.remove(ref)
-                    answer(ref, with: .failure(error))
-                }
-            }
-        }
-        socket = .open
-        stand(.open)
-    }
-
-    package func ask(_ ask: LiveAsk) async throws -> LiveReply {
-        switch ask {
-        case .join(let topic): joined[topic, default: 0] += 1
-        case .leave(let topic):
-            joined[topic, default: 0] -= 1
-            if joined[topic] ?? 0 <= 0 { joined[topic] = nil }
-        case .memory, .forgetMemory, .setRemembering, .setPreferences, .archiveSpace, .unarchiveSpace,
-            .leaveConversation, .deleteConversation, .stopConversation, .changeSchedule, .cancelReminder, .actOnPage,
-            .answerRequest:
-            break
-        }
-        let ref = PushRef()
-        log.info("Asked \(ref.rawValue, privacy: .public): \(String(describing: ask), privacy: .public)")
+    /// `request` sent, and its response waited for: throws when the socket closes first, or no reply
+    /// comes in time.
+    package func request(_ request: LiveRequest) async throws -> LiveResponse {
+        keepConnected()
+        let ref = LiveRequestID()
+        log.info("Asked \(ref.rawValue, privacy: .public): \(String(describing: request), privacy: .public)")
         return try await withCheckedThrowingContinuation { continuation in
-            // Waiting before it's sent, so a reply quicker than the send still finds it.
             waiting[ref] = continuation
-            asked[ref] = .now
-            Task {
-                do {
-                    try await self.send(.push(ref: ref, ask: ask))
-                } catch {
-                    self.answer(ref, with: .failure(error))
-                }
-                do {
-                    try await Task.sleep(for: Self.replyTimeout)
-                } catch {
-                    // Not waited out: whatever cut the wait short answers it.
-                    return
-                }
-                self.answer(ref, with: .failure(LiveSocketError.noReply))
-            }
+            requestedAt[ref] = .now
+            happened(.requested(ref, request))
         }
-    }
-
-    /// The reply to `ref` heard: who it's for, and how long it took.
-    private func heard(_ ref: PushRef, _ reply: LiveReply) {
-        let took = asked[ref].map { ContinuousClock.now - $0 }
-        let whose = waiting[ref] != nil ? "waited for" : rejoins.contains(ref) ? "a join again" : "no one waits"
-        log.info(
-            "Replied \(ref.rawValue, privacy: .public): \(reply.description, privacy: .public), \(whose, privacy: .public), after \(String(describing: took), privacy: .public)"
-        )
-    }
-
-    /// What a join sent again on a new connection says its topic is now, when `ref` is one.
-    private func rejoined(_ ref: PushRef, _ reply: LiveReply) -> LiveEvent? {
-        guard rejoins.remove(ref) != nil, case .joined(let now) = reply else { return nil }
-        return now
-    }
-
-    /// The reply to `ref` couldn't be read: the push it answers fails, and a join sent again isn't
-    /// waited for.
-    private func unread(_ ref: PushRef) {
-        rejoins.remove(ref)
-        answer(ref, with: .failure(LiveSocketError.unreadable))
-    }
-
-    /// The push `ref` answered with `result`, if it's still waiting.
-    private func answer(_ ref: PushRef, with result: Result<LiveReply, any Error>) {
-        guard let waited = waiting.removeValue(forKey: ref) else { return }
-        asked[ref] = nil
-        if case .failure(let error) = result {
-            log.error("No reply \(ref.rawValue, privacy: .public): \(error, privacy: .public)")
-        }
-        waited.resume(with: result)
-    }
-
-    /// `ended` closed: what's still waiting fails, unless a new connection has taken its place.
-    private func ended(_ ended: URLSessionWebSocketTask) {
-        guard ended === task else { return }
-        socket = .opening(waiting: [])
-        failWaiting()
-    }
-
-    /// Every push still waiting, failed: the connection closed.
-    private func failWaiting() {
-        if !waiting.isEmpty { log.error("Closed with \(self.waiting.count, privacy: .public) pushes waiting") }
-        for continuation in waiting.values { continuation.resume(throwing: LiveSocketError.closed) }
-        waiting = [:]
-        asked = [:]
-    }
-
-    /// No connection, and nothing joined or shown: as they sign out, or before another session's.
-    private func disconnect() {
-        task?.cancel(with: .goingAway, reason: nil)
-        task = nil
-        joined = [:]
-        socket = .opening(waiting: [])
-        failWaiting()
     }
 }
 

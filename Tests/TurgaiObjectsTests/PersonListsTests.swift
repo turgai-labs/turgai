@@ -28,7 +28,7 @@ struct PersonListsTests {
             let bob = try await User.identified(by: .bob, on: system)
             let heard = Heard()
             let connection = UserConnection(actorSystem: system) { await heard.add($0) }
-            #expect(try await bob.follow(.spaces, from: connection) == .spaces([]))
+            #expect(try await bob.follow(.spaces, from: connection) == UserFollow(following: .started, now: .spaces([])))
 
             let work = try await madeSpace("Work", by: .ann, joinedBy: [.bob], on: system)
             try await Space.identified(by: work, on: system).rename(to: SpaceName("Office")!, by: .ann)
@@ -38,6 +38,29 @@ struct PersonListsTests {
             #expect(try await bob.spaces().isEmpty)
             #expect(await heard.changes(3) == [.joined(work.address), .relisted(work.address), .left(work.address)])
             try await bob.disconnect(connection)
+        }
+    }
+
+    /// A person follows a topic from their first connection that follows it until their last one
+    /// stops: whoever keeps its followers by person is told only then.
+    @Test(.timeLimit(.minutes(1)))
+    func aPersonStartsAndStopsFollowingWithTheirFirstAndLastConnection() async throws {
+        try await withClusterSystem("following", store: MemoryEventStore(), hostsVirtualActors: true, people: []) {
+            system in
+            let family = try await madeSpace("Family", by: .ann, on: system)
+            let ann = try await User.identified(by: .ann, on: system)
+            let phone = UserConnection(actorSystem: system) { _ in }
+            let mac = UserConnection(actorSystem: system) { _ in }
+            let tasks = UserTopic.space(family.address, .tasks)
+
+            #expect(try await ann.follow(tasks, from: phone).following == .started)
+            #expect(try await ann.follow(tasks, from: mac).following == .continues)
+            #expect(try await ann.follow(tasks, from: phone).following == .continues)
+            #expect(try await ann.unfollow(tasks, from: phone) == .continues)
+            #expect(try await ann.unfollow(tasks, from: mac) == .stopped)
+            #expect(try await ann.follow(tasks, from: mac).following == .started)
+            try await ann.disconnect(phone)
+            try await ann.disconnect(mac)
         }
     }
 
@@ -53,7 +76,9 @@ struct PersonListsTests {
             let ann = try await User.identified(by: .ann, on: system)
             let heard = Heard()
             let connection = UserConnection(actorSystem: system) { await heard.add($0) }
-            #expect(try await ann.follow(.conversations, from: connection) == .conversations([]))
+            #expect(
+                try await ann.follow(.conversations, from: connection)
+                    == UserFollow(following: .started, now: .conversations([])))
 
             let first = ConversationID(channel: ChannelID("turgai"), externalAddress: .init(UUID().uuidString))
             let second = ConversationID(channel: ChannelID("turgai"), externalAddress: .init(UUID().uuidString))

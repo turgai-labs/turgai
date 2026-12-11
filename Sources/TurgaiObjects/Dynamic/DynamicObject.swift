@@ -610,8 +610,7 @@ public distributed actor DynamicObject: DiscoverableActor, AccessControlled {
                 "Page rendered",
                 metadata: [
                     "space": "\(home)", "object": "\(own)",
-                    "milliseconds":
-                        "\(took.components.seconds * 1000 + took.components.attoseconds / 1_000_000_000_000_000)",
+                    "took": "\(took)",
                 ])
         }
         do {
@@ -843,8 +842,7 @@ public distributed actor DynamicObject: DiscoverableActor, AccessControlled {
                 "Object started",
                 metadata: [
                     "space": "\(space)", "object": "\(own)",
-                    "milliseconds":
-                        "\(took.components.seconds * 1000 + took.components.attoseconds / 1_000_000_000_000_000)",
+                    "took": "\(took)",
                 ])
         }
         let started = try await ScriptInstance.start(

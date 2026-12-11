@@ -42,8 +42,8 @@ struct LiveTests {
         #expect(conversation == dinner)
 
         // A conversation is joined as a topic of the connection, by its space and its id.
-        let join = LiveCommand.push(
-            ref: PushRef(), ask: .join(.conversation(space: SpaceID(rawValue: "family"), id: dinner)))
+        let join = LiveCommand.request(
+            id: LiveRequestID(), .join(.conversation(space: SpaceID(rawValue: "family"), id: dinner)))
         #expect(try JSONDecoder().decode(LiveCommand.self, from: try JSONEncoder().encode(join)) == join)
     }
 
@@ -114,23 +114,23 @@ struct LiveTests {
     /// A push names what it asks, and its ref; its reply carries the ref back, with how it went.
     @Test
     func pushesAndRepliesRoundTrip() throws {
-        let ref = PushRef(rawValue: UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!)
+        let ref = LiveRequestID(rawValue: UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!)
         let dinner = ConversationID(rawValue: "dinner")
         let family = SpaceID(rawValue: "family")
         for ask in [
-            LiveAsk.join(.memory), .leave(.memory), .join(.tasks(space: family)), .leave(.tasks(space: family)),
+            LiveRequest.join(.memory), .leave(.memory), .join(.tasks(space: family)), .leave(.tasks(space: family)),
             .memory, .forgetMemory, .setRemembering(.off),
             .archiveSpace(family), .unarchiveSpace(family), .leaveConversation(dinner, of: family),
             .deleteConversation(dinner, of: family),
             .changeSchedule(in: TaskListing.Chat(rawValue: "turgai:dinner"), of: family, named: "news", .pause),
             .cancelReminder(in: TaskListing.Chat(rawValue: "turgai:dinner"), of: family, named: "tea"),
         ] {
-            let push = LiveCommand.push(ref: ref, ask: ask)
+            let push = LiveCommand.request(id: ref, ask)
             #expect(try JSONDecoder().decode(LiveCommand.self, from: JSONEncoder().encode(push)) == push)
         }
         let json = try #require(
             JSONSerialization.jsonObject(
-                with: JSONEncoder().encode(LiveCommand.push(ref: ref, ask: .setRemembering(.off)))) as? [String: Any])
+                with: JSONEncoder().encode(LiveCommand.request(id: ref, .setRemembering(.off)))) as? [String: Any])
         #expect(json["type"] as? String == "push")
         #expect(json["ask"] as? String == "memory.remembering")
         #expect(json["remembering"] as? String == "off")
@@ -139,9 +139,9 @@ struct LiveTests {
         // A join answers with what its topic is now.
         let remembered = LiveEvent(payload: .memory(memory))
         for reply in [
-            LiveReply.ok, .memory(memory), .joined(remembered), .failed(ChatError(code: "push_failed", message: "No")),
+            LiveResponse.ok, .memory(memory), .joined(remembered), .failed(ChatError(code: "push_failed", message: "No")),
         ] {
-            let event = LiveEvent(payload: .reply(ref: ref, reply: reply))
+            let event = LiveEvent(payload: .response(to: ref, reply))
             #expect(try JSONDecoder().decode(LiveEvent.self, from: JSONEncoder().encode(event)) == event)
         }
         #expect(try JSONDecoder().decode(LiveEvent.self, from: JSONEncoder().encode(remembered)) == remembered)
@@ -172,18 +172,18 @@ struct LiveTests {
     /// to change them sets only what it holds. A space's page order is kept under the space's id.
     @Test
     func preferencesRoundTrip() throws {
-        let ref = PushRef(rawValue: UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!)
+        let ref = LiveRequestID(rawValue: UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!)
         let family = SpaceID(rawValue: "family")
         let preferences = Preferences(pageOrder: [
             family: [MadeObjectID(rawValue: "menu"), MadeObjectID(rawValue: "clock")]
         ])
-        for ask in [LiveAsk.join(.preferences), .leave(.preferences), .setPreferences(preferences)] {
-            let push = LiveCommand.push(ref: ref, ask: ask)
+        for ask in [LiveRequest.join(.preferences), .leave(.preferences), .setPreferences(preferences)] {
+            let push = LiveCommand.request(id: ref, ask)
             #expect(try JSONDecoder().decode(LiveCommand.self, from: JSONEncoder().encode(push)) == push)
         }
         let json = try #require(
             JSONSerialization.jsonObject(
-                with: JSONEncoder().encode(LiveCommand.push(ref: ref, ask: .setPreferences(preferences))))
+                with: JSONEncoder().encode(LiveCommand.request(id: ref, .setPreferences(preferences))))
                 as? [String: Any])
         #expect(json["ask"] as? String == "preferences.set")
         let set = try #require(json["preferences"] as? [String: Any])
@@ -198,16 +198,16 @@ struct LiveTests {
     /// what it shows, or why it can't be shown; a press goes with the layout it was pressed on.
     @Test
     func objectsAndPagesRoundTrip() throws {
-        let ref = PushRef(rawValue: UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!)
+        let ref = LiveRequestID(rawValue: UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!)
         let family = SpaceID(rawValue: "family")
         let menu = MadeObjectID(rawValue: "menu")
         let order = try #require(PiecePath("page/order"))
         for ask in [
-            LiveAsk.join(.objects(space: family)), .join(.pages(space: family)), .leave(.pages(space: family)),
+            LiveRequest.join(.objects(space: family)), .join(.pages(space: family)), .leave(.pages(space: family)),
             .join(.page(space: family, page: menu)),
             .actOnPage(space: family, page: menu, path: order, version: 7, event: .switched(true)),
         ] {
-            let push = LiveCommand.push(ref: ref, ask: ask)
+            let push = LiveCommand.request(id: ref, ask)
             #expect(try JSONDecoder().decode(LiveCommand.self, from: JSONEncoder().encode(push)) == push)
         }
         let widget = Widget.text(try Text("count", "3 ordered"))
@@ -237,9 +237,9 @@ struct LiveTests {
     /// the whole list.
     @Test
     func spacesAndConversationsRoundTrip() throws {
-        let ref = PushRef(rawValue: UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!)
-        for ask in [LiveAsk.join(.spaces), .leave(.spaces), .join(.conversations), .leave(.conversations)] {
-            let push = LiveCommand.push(ref: ref, ask: ask)
+        let ref = LiveRequestID(rawValue: UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!)
+        for ask in [LiveRequest.join(.spaces), .leave(.spaces), .join(.conversations), .leave(.conversations)] {
+            let push = LiveCommand.request(id: ref, ask)
             #expect(try JSONDecoder().decode(LiveCommand.self, from: JSONEncoder().encode(push)) == push)
         }
         // As the web's spaces page writes it.
@@ -247,9 +247,9 @@ struct LiveTests {
             #"{"type":"push","ref":{"rawValue":"00000000-0000-0000-0000-000000000001"},"ask":"join","topic":"spaces"}"#
         #expect(
             try JSONDecoder().decode(LiveCommand.self, from: Data(written.utf8))
-                == .push(
-                    ref: PushRef(rawValue: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!),
-                    ask: .join(.spaces)))
+                == .request(
+                    id: LiveRequestID(rawValue: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!),
+                    .join(.spaces)))
         let family = SpaceSummary(
             id: SpaceID(rawValue: "family"), name: "Family",
             permissions: SpacePermissions(
@@ -260,10 +260,10 @@ struct LiveTests {
             id: ConversationID(rawValue: "dinner"), botID: BotID(rawValue: "conversation"), title: "plan dinner",
             spaceID: family.id, people: 2)
         for (payload, type) in [
-            (LiveEvent.Payload.spaces(spaces: [family]), "spaces"),
-            (.conversations(conversations: [dinner]), "conversations"),
+            (LiveEvent.Payload.spaces([family]), "spaces"),
+            (.conversations([dinner]), "conversations"),
         ] {
-            let joined = LiveEvent(payload: .reply(ref: ref, reply: .joined(LiveEvent(payload: payload))))
+            let joined = LiveEvent(payload: .response(to: ref, .joined(LiveEvent(payload: payload))))
             #expect(try JSONDecoder().decode(LiveEvent.self, from: JSONEncoder().encode(joined)) == joined)
             #expect(LiveEvent(payload: payload).type.rawValue == type)
         }

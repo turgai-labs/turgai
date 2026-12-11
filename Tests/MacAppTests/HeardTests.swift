@@ -7,7 +7,7 @@ import TurgaiModels
 /// What the connection hears is read one message at a time: one that can't be read is skipped,
 /// failing only the push it replies to, so the connection goes on.
 struct HeardTests {
-    private let ref = PushRef(rawValue: UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!)
+    private let ref = LiveRequestID(rawValue: UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!)
 
     @Test
     func anEventReadsAsItself() throws {

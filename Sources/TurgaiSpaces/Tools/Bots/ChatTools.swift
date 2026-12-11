@@ -140,7 +140,7 @@ public struct ChatAskEffect: ScopedEffect, Sendable {
         }
     }
 
-    public let name = "chat.ask"
+    public let name = "chat.request"
     public let text: String
 
     init(_ asking: ChatAsking) throws {

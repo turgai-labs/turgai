@@ -95,29 +95,29 @@ public struct LiveEvent: Codable, Equatable, Sendable {
         /// The conversations the person is in, as they're listed now, the one something was last
         /// said in first: to a connection that joined ``LiveTopic/conversations``, in its join's
         /// answer. Each change follows as its own event.
-        case conversations(conversations: [Conversation])
+        case conversations([Conversation])
         /// The spaces the person is in, each as it lists itself for them now: to a connection that
         /// joined ``LiveTopic/spaces``, in its join's answer. Each change follows as its own event.
-        case spaces(spaces: [SpaceSummary])
+        case spaces([SpaceSummary])
         /// The person is in one more conversation, as it's listed now.
-        case conversationJoined(conversation: Conversation)
+        case conversationJoined(Conversation)
         /// Something was said in one of the person's other conversations, as it's listed now.
-        case conversationSaid(conversation: Conversation)
+        case conversationSaid(Conversation)
         /// One of the person's conversations is called something else, as it's listed now.
-        case conversationTitled(conversation: Conversation)
+        case conversationTitled(Conversation)
         /// The person is no longer in one of their conversations.
         case conversationLeft(conversationID: ConversationID)
         /// It was deleted: it's gone from everyone's list, the one open too.
         case conversationDeleted(conversationID: ConversationID)
         /// The person is in one more space, as it lists itself for them now.
-        case spaceJoined(space: SpaceSummary)
+        case spaceJoined(SpaceSummary)
         /// One of the person's spaces lists itself differently for them now: renamed, archived, or
         /// what they may do in it.
-        case spaceListed(space: SpaceSummary)
+        case spaceListed(SpaceSummary)
         /// The person is no longer in the space with this id.
         case spaceLeft(spaceID: SpaceID)
         /// The answer to the push `ref`.
-        case reply(ref: PushRef, reply: LiveReply)
+        case response(to: LiveRequestID, LiveResponse)
         /// What's remembered about the person, and whether they're remembered, as it is now: to a
         /// connection that joined ``LiveTopic/memory``, in its join's answer and each time it changes.
         case memory(MemorySummary)
@@ -171,7 +171,7 @@ public struct LiveEvent: Codable, Equatable, Sendable {
             case .spaceJoined: .spaceJoined
             case .spaceListed: .spaceListed
             case .spaceLeft: .spaceLeft
-            case .reply: .reply
+            case .response: .reply
             case .memory: .memory
             case .preferences: .preferences
             case .objects: .objects
@@ -268,38 +268,38 @@ public struct LiveEvent: Codable, Equatable, Sendable {
                 error: try values.decode(ChatError.self, forKey: .error)
             )
         case .conversations:
-            payload = .conversations(conversations: try values.decode([Conversation].self, forKey: .conversations))
+            payload = .conversations(try values.decode([Conversation].self, forKey: .conversations))
         case .spaces:
-            payload = .spaces(spaces: try values.decode([SpaceSummary].self, forKey: .spaces))
+            payload = .spaces(try values.decode([SpaceSummary].self, forKey: .spaces))
         case .conversationJoined:
-            payload = .conversationJoined(conversation: try values.decode(Conversation.self, forKey: .conversation))
+            payload = .conversationJoined(try values.decode(Conversation.self, forKey: .conversation))
         case .conversationSaid:
-            payload = .conversationSaid(conversation: try values.decode(Conversation.self, forKey: .conversation))
+            payload = .conversationSaid(try values.decode(Conversation.self, forKey: .conversation))
         case .conversationTitled:
-            payload = .conversationTitled(conversation: try values.decode(Conversation.self, forKey: .conversation))
+            payload = .conversationTitled(try values.decode(Conversation.self, forKey: .conversation))
         case .conversationLeft:
             payload = .conversationLeft(conversationID: try values.decode(ConversationID.self, forKey: .conversationID))
         case .conversationDeleted:
             payload = .conversationDeleted(
                 conversationID: try values.decode(ConversationID.self, forKey: .conversationID))
         case .spaceJoined:
-            payload = .spaceJoined(space: try values.decode(SpaceSummary.self, forKey: .listing))
+            payload = .spaceJoined(try values.decode(SpaceSummary.self, forKey: .listing))
         case .spaceListed:
-            payload = .spaceListed(space: try values.decode(SpaceSummary.self, forKey: .listing))
+            payload = .spaceListed(try values.decode(SpaceSummary.self, forKey: .listing))
         case .spaceLeft:
             payload = .spaceLeft(spaceID: try values.decode(SpaceID.self, forKey: .space))
         case .reply:
-            let reply: LiveReply =
-                switch try values.decode(LiveReply.Status.self, forKey: .status) {
+            let reply: LiveResponse =
+                switch try values.decode(LiveResponse.Status.self, forKey: .status) {
                 case .ok:
                     if let state = try values.decodeIfPresent(LiveEvent.self, forKey: .state) {
                         .joined(state)
                     } else {
-                        try values.decodeIfPresent(MemorySummary.self, forKey: .memory).map(LiveReply.memory) ?? .ok
+                        try values.decodeIfPresent(MemorySummary.self, forKey: .memory).map(LiveResponse.memory) ?? .ok
                     }
                 case .failed: .failed(try values.decode(ChatError.self, forKey: .error))
                 }
-            payload = .reply(ref: try values.decode(PushRef.self, forKey: .ref), reply: reply)
+            payload = .response(to: try values.decode(LiveRequestID.self, forKey: .ref), reply)
         case .memory:
             payload = .memory(try values.decode(MemorySummary.self, forKey: .memory))
         case .preferences:
@@ -402,19 +402,19 @@ public struct LiveEvent: Codable, Equatable, Sendable {
             try values.encode(space, forKey: .listing)
         case .spaceLeft(let spaceID):
             try values.encode(spaceID, forKey: .space)
-        case .reply(let ref, let reply):
+        case .response(let ref, let reply):
             try values.encode(ref, forKey: .ref)
             switch reply {
             case .ok:
-                try values.encode(LiveReply.Status.ok, forKey: .status)
+                try values.encode(LiveResponse.Status.ok, forKey: .status)
             case .memory(let memory):
-                try values.encode(LiveReply.Status.ok, forKey: .status)
+                try values.encode(LiveResponse.Status.ok, forKey: .status)
                 try values.encode(memory, forKey: .memory)
             case .joined(let state):
-                try values.encode(LiveReply.Status.ok, forKey: .status)
+                try values.encode(LiveResponse.Status.ok, forKey: .status)
                 try values.encode(state, forKey: .state)
             case .failed(let error):
-                try values.encode(LiveReply.Status.failed, forKey: .status)
+                try values.encode(LiveResponse.Status.failed, forKey: .status)
                 try values.encode(error, forKey: .error)
             }
         case .memory(let memory):

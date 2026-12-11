@@ -80,7 +80,7 @@ struct SpeakingTests {
             $0.date = .constant(Date(timeIntervalSince1970: 1))
             $0.chat.send = { _ in }
             // A conversation opened is followed on the connection: joined, and nothing heard yet.
-            $0.chat.ask = { _ in .ok }
+            $0.chat.request = { _ in .ok }
             $0.chat.events = { AsyncStream { _ in } }
             $0.server.participants = { _, _ in [] }
             $0.server.people = { _ in [] }

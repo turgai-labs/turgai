@@ -20,12 +20,12 @@ access request the conversation asked (`access.requested`), for whoever may deci
 
 ### Asking, and topics
 
-``LiveCommand/push(ref:ask:)`` asks something, a ``LiveAsk``, and is answered by a `reply`
-carrying the same ``PushRef``: archiving a space, leaving or deleting a conversation, stopping the
+``LiveCommand/push(ref:ask:)`` asks something, a ``LiveRequest``, and is answered by a `reply`
+carrying the same ``LiveRequestID``: archiving a space, leaving or deleting a conversation, stopping the
 reply a conversation is working on, changing a schedule, pressing a page's button, and joining or
 leaving a ``LiveTopic``.
 
-A topic's join is answered with what it is now (``LiveReply/joined(_:)``), as opening a
+A topic's join is answered with what it is now (``LiveResponse/joined(_:)``), as opening a
 conversation is answered with its history; each change follows as it comes, while it's joined.
 Joined again, it's answered again; it's left once every join of it is left. Joined again on a new
 connection, its answer is heard as its other events are:
@@ -38,7 +38,7 @@ connection, its answer is heard as its other events are:
   shows comes as that conversation's own events;
 - ``LiveTopic/memory``: what's remembered about the person (`memory`);
 - ``LiveTopic/preferences``: how the person arranges what they see, the same on each of their
-  devices (`preferences`), then again each time it changes; ``LiveAsk/setPreferences(_:)`` sets
+  devices (`preferences`), then again each time it changes; ``LiveRequest/setPreferences(_:)`` sets
   only what it holds;
 - ``LiveTopic/tasks(space:)``: the space's schedules and reminders (`tasks`), then each change
   (`task.kept`, `task.ended`);
