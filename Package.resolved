@@ -70,7 +70,7 @@
       "location" : "https://github.com/akbashev/cluster-virtual-actors.git",
       "state" : {
         "branch" : "stable-references",
-        "revision" : "5650d4a9ad97d6bcd298bedc0de0d556a45d8b41"
+        "revision" : "c2e128f57b2d6ada40856e2a0eb6bfef102c80f1"
       }
     },
     {
@@ -142,7 +142,7 @@
       "location" : "https://github.com/akbashev/hail.git",
       "state" : {
         "branch" : "main",
-        "revision" : "17333efd79609c0246dcbe7e61088bcbe545d6bb"
+        "revision" : "32b9c9f69b82709f2b1bb19a5413125633d77e24"
       }
     },
     {

@@ -249,7 +249,7 @@ struct TurgaiAppService: Service, Sendable {
                         endpoints: endpointFactory,
                         temperature: runtimeConfiguration.temperature,
                         ollamaKeepAlive: runtimeConfiguration.ollamaKeepAlive)))
-            let virtualNode = await VirtualNode(actorSystem: system)
+            let virtualNode = await VirtualNode(actorSystem: system, tags: HailNodeTags.current)
             // What's due, for whoever set it: its owner is told when it's due.
             let scheduleWorker = await DurableActivityDispatchWorker<ScheduleWorkflow>(
                 actorSystem: system,

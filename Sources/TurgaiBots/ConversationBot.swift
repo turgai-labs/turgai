@@ -315,7 +315,7 @@ public distributed actor ConversationBot {
                     return
                 }
                 let runtime = actorSystem.agentRuntime
-                let model = try await runtime.modelConfiguration(for: agentID, on: actorSystem).model
+                let model = try await runtime.modelConfiguration(for: agentID).model
                 let endpoint = try await runtime.endpoint(for: model.identifier, agentID: agentID)
                 let name = try await ConversationNamingService.name(
                     endpoint: endpoint, said: message.text, answered: response)
