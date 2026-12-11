@@ -722,7 +722,7 @@ package struct ChatFeature {
         guard case .messageAccepted(_, _, let message) = payload,
             let request = state.open.pending.first(where: { $0.id == message.id })
         else { return false }
-        let inIt = Set((state.open.participants ?? []).map(\.id))
+        let inIt = Set(state.open.participants.map(\.id))
         return request.to.contains { $0.kind == .person && !inIt.contains($0.id) }
     }
 

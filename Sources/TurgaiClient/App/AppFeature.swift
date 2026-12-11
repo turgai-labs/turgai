@@ -86,7 +86,7 @@ package struct AppFeature {
 
     package var body: some ReducerOf<Self> {
         Scope(\.server, action: \.server) { ServerFeature() }
-        Scope(state: \.session, action: \.session) { Session.body }
+        Scope(\.session, action: \.session) { Session.body }
         Reduce { state, action in
             switch action {
             case .view(.appeared):

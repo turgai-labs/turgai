@@ -206,7 +206,11 @@ package struct Workspace {
     /// Signing out, saying `notice` as they sign in again: the call ended and the connection closed
     /// first, then they're signed out.
     private func signingOut(_ state: State, notice: SignIn.Notice?) -> Effect<Action> {
-        .concatenate(endingCall(state), .send(.delegate(.signedOut(notice))))
+        let ending = state.call.line.isHeld
+        return .run { send in
+            if ending { await send(.call(.end)) }
+            await send(.delegate(.signedOut(notice)))
+        }
     }
 
 

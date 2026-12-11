@@ -46,7 +46,7 @@ public struct TurgaiWindows: Scene {
         .commands { PanelCommands() }
 
         Window("Objects", id: WindowID.objects) {
-            if let workspace = app.scope(state: \.session.signedIn, action: \.session.signedIn) {
+            if let workspace = app.scope(\.session.signedIn, action: \.session.signedIn) {
                 ObjectsView(store: workspace.scope(\.objects, action: \.objects))
                     .windowMinimum(.list)
             }
@@ -73,7 +73,7 @@ public struct TurgaiWindows: Scene {
 
         // Every space, found and picked.
         Window("Spaces", id: WindowID.spaces) {
-            if let workspace = app.scope(state: \.session.signedIn, action: \.session.signedIn) {
+            if let workspace = app.scope(\.session.signedIn, action: \.session.signedIn) {
                 SpacesWindow(store: workspace.scope(\.spaces, action: \.spaces))
             }
         }
@@ -82,7 +82,7 @@ public struct TurgaiWindows: Scene {
         // Each task's info in a window of its own.
         WindowGroup("Task", id: WindowID.task, for: TaskListing.ID.self) { $id in
             // A task gone, the window says so.
-            if let id, let workspace = app.scope(state: \.session.signedIn, action: \.session.signedIn),
+            if let id, let workspace = app.scope(\.session.signedIn, action: \.session.signedIn),
                 let task = workspace.scope(\.tasks.rows[id: id], action: \.tasks.rows[id: id])
             {
                 TaskWindowPage(store: task)
@@ -94,7 +94,7 @@ public struct TurgaiWindows: Scene {
 
         // Each space's settings in a window of its own.
         WindowGroup("Space Settings", id: WindowID.spaceSettings, for: SpaceID.self) { $id in
-            if let id, let workspace = app.scope(state: \.session.signedIn, action: \.session.signedIn) {
+            if let id, let workspace = app.scope(\.session.signedIn, action: \.session.signedIn) {
                 SpaceSettingsWindow(store: workspace.scope(\.spaces, action: \.spaces), id: id)
             }
         }
@@ -102,7 +102,7 @@ public struct TurgaiWindows: Scene {
 
         // The profile is the app's settings: ⌘, or the person's stamp opens it.
         Settings {
-            if let workspace = app.scope(state: \.session.signedIn, action: \.session.signedIn) {
+            if let workspace = app.scope(\.session.signedIn, action: \.session.signedIn) {
                 ProfileView(store: workspace.scope(\.profile, action: \.profile))
                     // Their memory followed while the window's open: its task ends as the window closes.
                     .task { await workspace.send(.profile(.shown)).finish() }

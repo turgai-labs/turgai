@@ -3,9 +3,9 @@ public import TurgaiCalls
 public import TurgaiIntegrations
 
 #if canImport(FoundationEssentials)
-    public import FoundationEssentials
+    import FoundationEssentials
 #else
-    public import Foundation
+    import Foundation
 #endif
 
 /// The buttons an access request is answered with in its chat: each says the answer and the

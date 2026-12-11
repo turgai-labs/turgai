@@ -15,7 +15,7 @@ struct RootView: View {
             ColorField()
             switch store.screen {
             case .workspace:
-                if let workspace = store.scope(state: \.session.signedIn, action: \.session.signedIn) {
+                if let workspace = store.scope(\.session.signedIn, action: \.session.signedIn) {
                     MainWindow(store: workspace)
                         .transition(.opacity)
                 }
@@ -29,7 +29,7 @@ struct RootView: View {
                             ServerCard(store: store.scope(\.server, action: \.server))
                                 .transition(.blurReplace)
                         case .signIn:
-                            if let signIn = store.scope(state: \.session.signIn, action: \.session.signIn) {
+                            if let signIn = store.scope(\.session.signIn, action: \.session.signIn) {
                                 SignInForm(store: signIn)
                                     .transition(.blurReplace)
                             }
