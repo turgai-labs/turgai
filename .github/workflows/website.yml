@@ -1,9 +1,9 @@
-# Deploys the website, as committed in Clients/Website, to Cloudflare whenever it changes on master:
+# Deploys the website, as committed in Clients/Website, to Cloudflare whenever it changes on main:
 # https://turg.ai. Needs the repo secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
 name: website
 on:
   push:
-    branches: [master]
+    branches: [main]
     paths: ["Clients/Website/**"]
   workflow_dispatch:
 permissions:

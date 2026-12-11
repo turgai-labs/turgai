@@ -1,5 +1,5 @@
 # Builds the documentation site on Linux on every push and pull request, and publishes it to
-# GitHub Pages from master: https://turgai-labs.github.io/turgai/
+# GitHub Pages from main: https://turgai-labs.github.io/turgai/
 name: docs
 on:
   push:
@@ -18,12 +18,12 @@ jobs:
         timeout-minutes: 45
         run: bash scripts/build-docs.sh .build/site
       - uses: actions/upload-pages-artifact@v3
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with: { path: .build/site }
 
   deploy:
     needs: build
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     permissions:
       pages: write
       id-token: write
