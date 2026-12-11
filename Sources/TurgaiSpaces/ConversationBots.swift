@@ -1,4 +1,4 @@
-public import Distributed
+import Distributed
 public import DistributedCluster
 public import Hail
 public import TurgaiAgents
@@ -6,7 +6,7 @@ public import TurgaiBots
 public import TurgaiCalls
 public import TurgaiConversations
 import TurgaiPeople
-public import VirtualActors
+import VirtualActors
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials
