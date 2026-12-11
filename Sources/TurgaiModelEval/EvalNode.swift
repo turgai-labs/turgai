@@ -86,7 +86,7 @@ struct EvalNode: Sendable {
         try await system.cluster.joined(endpoint: system.cluster.endpoint, within: .seconds(10))
         guard let modelName = ModelName(model.id.rawValue) else { throw UnsupportedModel(model: model) }
         return EvalNode(
-            system: system, virtualNode: await VirtualNode(actorSystem: system), workspace: workspace,
+            system: system, virtualNode: await VirtualNode(actorSystem: system, tags: HailNodeTags.current), workspace: workspace,
             bot: Bot(
                 name: BotName("Eval")!, instructions: instructions,
                 model: BotModel(location: configuration, name: modelName)))

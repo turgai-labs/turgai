@@ -80,7 +80,7 @@ public struct MemoryReadActivities {
     public func read(input: HeardExchange, context: ActivityContext) async throws -> DurableVoid {
         let system = context.system
         let agentID = ConversationBot.agentID(of: Role(input.bot.role), in: input.conversation, of: input.space.address)
-        let model = try await system.agentRuntime.modelConfiguration(for: agentID, on: system).model
+        let model = try await system.agentRuntime.modelConfiguration(for: agentID).model
         let endpoint = try await system.agentRuntime.endpoint(for: model.identifier, agentID: agentID)
         let outcome = try await MemoryExtractionService.extractAndCommit(
             endpoint: endpoint, actorSystem: system, user: try await User.identified(by: input.person, on: system),

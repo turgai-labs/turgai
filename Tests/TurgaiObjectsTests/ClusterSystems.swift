@@ -34,7 +34,7 @@ func withClusterSystem<Result>(
             settings.plugins.install(plugin: RunningActors(recovering: []))
         }
     }
-    let virtualNode = hostsVirtualActors ? await VirtualNode(actorSystem: system) : nil
+    let virtualNode = hostsVirtualActors ? await VirtualNode(actorSystem: system, tags: HailNodeTags.current) : nil
     let result: Result
     do {
         if let other {
