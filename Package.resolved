@@ -1,5 +1,5 @@
 {
-  "originHash" : "4a92f0b707f643f00602d66e2a8edb5cd9b7746fce041fb553bf8086ebc13a94",
+  "originHash" : "711c54f97cb29e968e11ab40fb798bf94d3defa50891a48049e2d038fea421d8",
   "pins" : [
     {
       "identity" : "any-speech-model",
@@ -141,8 +141,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/akbashev/hail.git",
       "state" : {
-        "branch" : "agent-turn",
-        "revision" : "b22fda2812d708d58d26c36017927518956cd6ff"
+        "branch" : "main",
+        "revision" : "17333efd79609c0246dcbe7e61088bcbe545d6bb"
       }
     },
     {

@@ -23,7 +23,7 @@ let package = Package(
     ],
     dependencies: [
         .package(
-            url: "https://github.com/akbashev/hail.git", branch: "agent-turn",
+            url: "https://github.com/akbashev/hail.git", branch: "main",
             traits: [.trait(name: "Llama", condition: .when(traits: ["Llama"]))]),
         .package(
             url: "https://github.com/akbashev/discoverable-distributed-actors.git", branch: "turgai-integration",
