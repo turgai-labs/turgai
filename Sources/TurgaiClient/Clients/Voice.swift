@@ -37,7 +37,7 @@ package struct CallSettings: Equatable, Sendable {
     /// The language's tag: none for the device's own.
     package var language: String?
 
-    package init(speakingOver: SpeakingOver = .interrupts, language: String? = nil) {
+    package init(speakingOver: SpeakingOver = .joins, language: String? = nil) {
         self.speakingOver = speakingOver
         self.language = language
     }
@@ -73,7 +73,7 @@ struct SpokenTurns: Equatable, Sendable {
     /// `text` was said: what's said to the bot now, if anything.
     mutating func heard(_ text: String) -> String? {
         switch speakingOver {
-        case .interrupts:
+        case .interrupts, .joins:
             reply = .awaited
             return text
         case .waits:

@@ -1378,6 +1378,7 @@ extension TurgaiModels.Preferences {
         let speakingOver: TurgaiModels.SpeakingOver? = preferences.speakingOver.map {
             switch $0 {
             case .interrupts: .interrupts
+            case .joins: .joins
             case .waits: .waits
             }
         }
@@ -1399,6 +1400,7 @@ extension TurgaiPeople.Preferences {
         let speakingOver: TurgaiPeople.SpeakingOver? = preferences.speakingOver.map {
             switch $0 {
             case .interrupts: .interrupts
+            case .joins: .joins
             case .waits: .waits
             }
         }

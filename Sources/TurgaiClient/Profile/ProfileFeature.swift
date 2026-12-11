@@ -51,7 +51,7 @@ package struct ProfileFeature {
         @Shared(.preferences) package var preferences
 
         /// What speaking over a bot does: cutting in, until they choose otherwise.
-        package var speakingOver: SpeakingOver { preferences.speakingOver ?? .interrupts }
+        package var speakingOver: SpeakingOver { preferences.speakingOver ?? .joins }
 
         /// The main language they talk with bots in, kept on this device: none for the device's own.
         package var mainLanguage: String? { preferences.mainLanguage }

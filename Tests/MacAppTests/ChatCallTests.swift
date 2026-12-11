@@ -18,6 +18,18 @@ struct ChatCallTests {
         #expect(turns.heard("and wine") == "and wine")
     }
 
+    /// Talking together, what's said goes to the bot at once, into the answer it's giving, while its
+    /// voice goes on.
+    @Test
+    func talkingTogetherWhatsSaidGoesAtOnce() {
+        var turns = SpokenTurns(.joins)
+        #expect(turns.heard("plan dinner") == "plan dinner")
+        turns.startedSpeaking()
+        #expect(turns.heard("and wine") == "and wine")
+        #expect(turns.replyEnded() == nil)
+        #expect(turns.stoppedSpeaking() == nil)
+    }
+
     /// Waiting their turn, what's said while the bot answers or is being heard is held, and said as
     /// one once the reply has ended and been heard out: whichever of the two comes last.
     @Test

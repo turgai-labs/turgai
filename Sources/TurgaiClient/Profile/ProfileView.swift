@@ -72,6 +72,7 @@ private struct SpeakingOverRow: View {
     private var detail: String {
         switch speakingOver {
         case .interrupts: "It stops, and hears what you say at once."
+        case .joins: "It goes on talking, and hears what you say at once, as people do."
         case .waits: "It finishes what it's saying, then hears what you said."
         }
     }
@@ -80,6 +81,7 @@ private struct SpeakingOverRow: View {
         Row("When I speak while it's answering", detail: detail) {
             Picker("When I speak while it's answering", selection: $speakingOver) {
                 Text("It stops").tag(SpeakingOver.interrupts)
+                Text("It goes on").tag(SpeakingOver.joins)
                 Text("It finishes").tag(SpeakingOver.waits)
             }
             .labelsHidden()

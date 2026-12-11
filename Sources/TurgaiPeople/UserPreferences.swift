@@ -40,6 +40,8 @@ public struct Preferences: Codable, Sendable, Equatable {
 public enum SpeakingOver: String, Codable, Sendable, Equatable {
     /// The bot stops speaking, and what they say goes to it at once.
     case interrupts
+    /// The bot goes on speaking, and what they say goes to it at once, into the answer it's giving.
+    case joins
     /// The bot finishes what it's saying, and what they said goes to it after.
     case waits
 }

@@ -25,7 +25,7 @@ package struct CallFeature {
         /// How a call is held: cutting in, until they choose otherwise, and in their main language on
         /// this device.
         var settings: CallSettings {
-            CallSettings(speakingOver: preferences.speakingOver ?? .interrupts, language: preferences.mainLanguage)
+            CallSettings(speakingOver: preferences.speakingOver ?? .joins, language: preferences.mainLanguage)
         }
     }
 
