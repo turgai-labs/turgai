@@ -912,7 +912,7 @@ package struct SpacesFeature {
 
     /// `ask` pushed on the integration, then `done`; what it was refused for, or `otherwise`, when it
     /// wasn't done.
-    private func perform(_ ask: LiveAsk, then done: Action, otherwise: String) -> Effect<Action> {
+    private func perform(_ ask: LiveRequest, then done: Action, otherwise: String) -> Effect<Action> {
         .run { send in
             do {
                 try await chat.perform(ask)

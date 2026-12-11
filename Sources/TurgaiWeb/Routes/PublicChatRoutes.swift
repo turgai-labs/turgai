@@ -238,16 +238,16 @@ extension TurgaiMainWebApp {
                                 try await say(
                                     request, in: conversation, as: person, through: topics, on: dependencies.system,
                                     writer: writer)
-                            case .push(let ref, let ask):
-                                let reply = await answer(
-                                    ask, for: person, topics: topics, writer: writer, dependencies: dependencies)
+                            case .request(let ref, let request):
+                                let response = await respond(
+                                    to: request, for: person, topics: topics, writer: writer, dependencies: dependencies)
                                 let metadata: Logger.Metadata = [
-                                    "connection": "\(connection)", "ref": "\(ref.rawValue)", "ask": "\(ask)",
-                                    "reply": "\(reply)",
+                                    "connection": "\(connection)", "request": "\(ref.rawValue)", "asked": "\(request)",
+                                    "response": "\(response)",
                                 ]
                                 do {
-                                    try await writer.write(.init(payload: .reply(ref: ref, reply: reply)))
-                                    log.info("Reply written", metadata: metadata)
+                                    try await writer.write(.init(payload: .response(to: ref, response)))
+                                    log.info("Response written", metadata: metadata)
                                 } catch {
                                     log.warning(
                                         "Reply not written", metadata: metadata.merging(["error": "\(error)"]) { $1 })

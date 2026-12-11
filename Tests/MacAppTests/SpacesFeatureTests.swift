@@ -22,13 +22,13 @@ private let adminMay = SpacePermissions(
 /// The connection answering the joins of their spaces and conversations with `spaces` and
 /// `conversations`, each push kept in `asked`, in order.
 private func joins(
-    _ spaces: [SpaceSummary], _ conversations: [Conversation], asked: LockIsolated<[LiveAsk]> = .init([])
-) -> @Sendable (LiveAsk) async throws -> LiveReply {
+    _ spaces: [SpaceSummary], _ conversations: [Conversation], asked: LockIsolated<[LiveRequest]> = .init([])
+) -> @Sendable (LiveRequest) async throws -> LiveResponse {
     { ask in
         asked.withValue { $0.append(ask) }
         switch ask {
-        case .join(.spaces): return .joined(LiveEvent(payload: .spaces(spaces: spaces)))
-        case .join(.conversations): return .joined(LiveEvent(payload: .conversations(conversations: conversations)))
+        case .join(.spaces): return .joined(LiveEvent(payload: .spaces(spaces)))
+        case .join(.conversations): return .joined(LiveEvent(payload: .conversations(conversations)))
         default: return .ok
         }
     }
@@ -53,7 +53,7 @@ struct SpacesFeatureTests {
         let store = TestStore(initialState: SpacesFeature.State()) {
             SpacesFeature()
         } withDependencies: {
-            $0.chat.ask = joins([self.turgai], [self.dinner, self.trip])
+            $0.chat.request = joins([self.turgai], [self.dinner, self.trip])
             $0.chat.events = { .finished }
             $0.server.people = { _ in [SpacePerson(id: "account-ann", name: "ann", groups: [])] }
         }
@@ -89,7 +89,7 @@ struct SpacesFeatureTests {
         let store = TestStore(initialState: SpacesFeature.State()) {
             SpacesFeature()
         } withDependencies: {
-            $0.chat.ask = joins([self.turgai, family], [self.dinner, supper])
+            $0.chat.request = joins([self.turgai, family], [self.dinner, supper])
             $0.chat.events = { .finished }
             $0.server.people = { _ in [] }
         }
@@ -107,11 +107,11 @@ struct SpacesFeatureTests {
     /// lists are joined, so both are joined again as the connection's back.
     @Test
     func bothListsAreJoinedThoughOneIsntAnswered() async {
-        let asked = LockIsolated<[LiveAsk]>([])
+        let asked = LockIsolated<[LiveRequest]>([])
         let store = TestStore(initialState: SpacesFeature.State()) {
             SpacesFeature()
         } withDependencies: {
-            $0.chat.ask = { ask in
+            $0.chat.request = { ask in
                 asked.withValue { $0.append(ask) }
                 throw URLError(.notConnectedToInternet)
             }
@@ -144,7 +144,7 @@ struct SpacesFeatureTests {
                 throw URLError(.notConnectedToInternet)
             }
             // The shown space's tasks: none.
-            $0.chat.ask = { _ in .ok }
+            $0.chat.request = { _ in .ok }
             $0.chat.events = { .finished }
         }
         let family = SpaceSummary(id: familySpace, name: "Family", permissions: memberMay, status: .active)
@@ -179,7 +179,7 @@ struct SpacesFeatureTests {
         let store = TestStore(initialState: SpacesFeature.State()) {
             SpacesFeature()
         } withDependencies: {
-            $0.chat.ask = joins([self.turgai], [])
+            $0.chat.request = joins([self.turgai], [])
             $0.chat.events = { .finished }
             $0.server.startConversation = { space in
                 started.withValue { $0.append(space) }
@@ -210,12 +210,12 @@ struct SpacesFeatureTests {
     /// Signed out, it leaves their spaces and conversations, and shows nothing.
     @Test
     func whatTheConnectionSaysIsHeard() async {
-        let asked = LockIsolated<[LiveAsk]>([])
+        let asked = LockIsolated<[LiveRequest]>([])
         let connection = Saying()
         let store = TestStore(initialState: SpacesFeature.State()) {
             SpacesFeature()
         } withDependencies: {
-            $0.chat.ask = joins([self.turgai], [self.dinner], asked: asked)
+            $0.chat.request = joins([self.turgai], [self.dinner], asked: asked)
             $0.chat.events = connection.events
             $0.server.people = { _ in [SpacePerson(id: "account-ann", name: "ann", groups: [])] }
         }
@@ -232,7 +232,7 @@ struct SpacesFeatureTests {
         await store.receive(\.delegate, .spacesChanged([self.turgai]))
         await store.receive(\.peopleCounted) { $0.peopleCounts[turgaiSpace] = 1 }
 
-        connection.say(.conversationJoined(conversation: trip))
+        connection.say(.conversationJoined(trip))
         await store.receive(\.conversationJoined) {
             $0.lists.conversations.insert(
                 .init(id: self.trip.id, title: "trip", spaceID: turgaiSpace, people: 1, news: .new), at: 0)
@@ -240,14 +240,14 @@ struct SpacesFeatureTests {
         connection.say(.conversationDeleted(conversationID: trip.id))
         await store.receive(\.conversationLeft) { $0.lists.conversations.remove(id: self.trip.id) }
 
-        connection.say(.conversations(conversations: [trip]))
+        connection.say(.conversations([trip]))
         await store.receive(\.conversationsRead) {
             $0.lists.conversations = [.init(id: self.trip.id, title: "trip", spaceID: turgaiSpace, people: 1)]
             $0.selected = self.trip.id
         }
         await store.receive(\.delegate, .open(trip.id, in: self.turgai))
         let family = SpaceSummary(id: familySpace, name: "Family", permissions: memberMay, status: .active)
-        connection.say(.spaces(spaces: [family]))
+        connection.say(.spaces([family]))
         await store.receive(\.spacesRead) {
             $0.lists.spaces = [family]
             $0.shownSpaceID = familySpace
@@ -348,7 +348,7 @@ struct SpacesFeatureTests {
             SpacesFeature()
         } withDependencies: {
             // Each space shown's tasks: none.
-            $0.chat.ask = { _ in .ok }
+            $0.chat.request = { _ in .ok }
             $0.chat.events = { .finished }
             $0.server.makeSpace = { _, bot in
                 made.withValue { $0.append(bot) }
@@ -739,7 +739,7 @@ struct SpacesFeatureTests {
             }
             $0.server.people = { _ in [] }
             // Each space shown's tasks: none.
-            $0.chat.ask = { _ in .ok }
+            $0.chat.request = { _ in .ok }
             $0.chat.events = { .finished }
         }
         await store.send(.view(.spaceSwitched(familySpace)))
@@ -777,7 +777,7 @@ struct SpacesFeatureTests {
     func anAdminArchivesASpace() async {
         // An answer the test lets through when it's ready for it.
         let (answering, answer) = AsyncStream<Void>.makeStream()
-        let asks = LockIsolated<[LiveAsk]>([])
+        let asks = LockIsolated<[LiveRequest]>([])
         let family = SpaceSummary(id: familySpace, name: "Family", permissions: adminMay, status: .active)
         let archived = SpaceSummary(
             id: familySpace, name: "Family", permissions: adminMay, status: .archived)
@@ -793,7 +793,7 @@ struct SpacesFeatureTests {
         let store = TestStore(initialState: state) {
             SpacesFeature()
         } withDependencies: {
-            $0.chat.ask = { ask in
+            $0.chat.request = { ask in
                 // What's asked of the space and its conversations; the shown space's tasks, none.
                 switch ask {
                 case .join, .leave: break
@@ -878,7 +878,7 @@ struct SpacesFeatureTests {
         let store = TestStore(initialState: state) {
             SpacesFeature()
         } withDependencies: {
-            $0.chat.ask = { _ in
+            $0.chat.request = { _ in
                 refused.value ? .failed(ChatError(code: "refused", message: "Not now.")) : .ok
             }
         }
@@ -915,7 +915,7 @@ struct SpacesFeatureTests {
             SpacesFeature()
         } withDependencies: {
             // The shown space's tasks: none.
-            $0.chat.ask = { _ in .ok }
+            $0.chat.request = { _ in .ok }
             $0.chat.events = { .finished }
         }
 
@@ -951,7 +951,7 @@ struct ChatOpeningTests {
     /// said; what's heard of another conversation isn't shown in it.
     @Test
     func aConversationShowsOnlyItself() async {
-        let asked = LockIsolated<[LiveAsk]>([])
+        let asked = LockIsolated<[LiveRequest]>([])
         let dinner = ConversationID(rawValue: "dinner")
         let trip = ConversationID(rawValue: "trip")
         let turgai = SpaceSummary(
@@ -960,7 +960,7 @@ struct ChatOpeningTests {
             ChatFeature()
         } withDependencies: {
             // Followed on the connection, as any topic is.
-            $0.chat.ask = { ask in
+            $0.chat.request = { ask in
                 asked.withValue { $0.append(ask) }
                 return .ok
             }
@@ -974,12 +974,12 @@ struct ChatOpeningTests {
         store.exhaustivity = .off(showSkippedAssertions: false)
 
         await store.send(.start)
-        #expect(store.state.pane == .opening)
+        #expect(store.state.messageList == .loading)
 
         let late = Message(id: MessageID(), role: .user, text: "late", at: Date(timeIntervalSince1970: 2))
         await store.send(
             .received(LiveEvent(payload: .messageAccepted(conversationID: dinner, turnID: nil, message: late))))
-        #expect(store.state.pane == .opening)
+        #expect(store.state.messageList == .loading)
         await store.skipInFlightEffects()
         #expect(asked.value.contains(.join(.conversation(space: turgaiSpace, id: trip))))
     }
@@ -997,16 +997,16 @@ struct ChatOpeningTests {
         } withDependencies: {
             $0.date = .constant(Date(timeIntervalSince1970: 3))
         }
-        #expect(store.state.pane == .opening)
+        #expect(store.state.messageList == .loading)
         await store.send(.received(LiveEvent(payload: .history(conversationID: trip, messages: [])))) {
             $0.open.history = .loaded(ChatFeature.History(messages: [], today: Date(timeIntervalSince1970: 3)))
         }
-        #expect(store.state.pane == .empty)
+        #expect(store.state.messageList == .empty)
         let busy = ChatError(code: "busy", message: "It's busy.")
         await store.send(.received(LiveEvent(payload: .notice(conversationID: trip, turnID: nil, error: busy)))) {
             $0.open.error = busy
         }
-        #expect(store.state.pane == .empty)
+        #expect(store.state.messageList == .empty)
     }
 
     /// A conversation that can't be opened says why, and isn't shown as one with nothing in it.
@@ -1023,7 +1023,7 @@ struct ChatOpeningTests {
         await store.send(.received(LiveEvent(payload: .notice(conversationID: gone, turnID: nil, error: missing)))) {
             $0.open.history = .failed(.refused(missing))
         }
-        #expect(store.state.pane == .refused(.refused(missing)))
+        #expect(store.state.messageList == .failed(.refused(missing)))
         #expect(store.state.sendable == nil)
     }
 }

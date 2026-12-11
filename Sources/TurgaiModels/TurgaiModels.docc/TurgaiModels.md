@@ -63,10 +63,10 @@ integrations and its objects. So most of the API is under `/api/v1/spaces/<space
 - ``LiveCommand``
 - ``LiveEvent``
 - ``LiveEventKind``
-- ``LiveAsk``
-- ``LiveReply``
+- ``LiveRequest``
+- ``LiveResponse``
 - ``LiveTopic``
-- ``PushRef``
+- ``LiveRequestID``
 - ``AccessRequest``
 - ``AccessAnswer``
 

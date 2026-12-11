@@ -19,8 +19,8 @@ struct ProfileFeatureTests {
 
     /// What's asked on the app's connection: each push, in order, answered by `answer`.
     private func connection(
-        asked: LockIsolated<[LiveAsk]>, answer: @escaping @Sendable (LiveAsk) throws -> LiveReply
-    ) -> @Sendable (LiveAsk) async throws -> LiveReply {
+        asked: LockIsolated<[LiveRequest]>, answer: @escaping @Sendable (LiveRequest) throws -> LiveResponse
+    ) -> @Sendable (LiveRequest) async throws -> LiveResponse {
         { ask in
             asked.withValue { $0.append(ask) }
             return try answer(ask)
@@ -45,12 +45,12 @@ struct ProfileFeatureTests {
     /// it's under; Forget Everything… asks again, and only a yes forgets it.
     @Test
     func everythingRememberedIsForgottenOnceTheySaySoAgain() async {
-        let asked = LockIsolated<[LiveAsk]>([])
+        let asked = LockIsolated<[LiveRequest]>([])
         let remembered = remembered
         let store = TestStore(initialState: ProfileFeature.State()) {
             ProfileFeature()
         } withDependencies: {
-            $0.chat.ask = connection(asked: asked) { ask in
+            $0.chat.request = connection(asked: asked) { ask in
                 ask == .join(.memory) ? .joined(LiveEvent(payload: .memory(remembered))) : .ok
             }
             $0.chat.events = { .never }
@@ -83,14 +83,14 @@ struct ProfileFeatureTests {
     /// remembered then; closed, it leaves their memory and hears nothing more.
     @Test
     func whileShownItStaysCurrentAndClosedItLeaves() async {
-        let asked = LockIsolated<[LiveAsk]>([])
+        let asked = LockIsolated<[LiveRequest]>([])
         let remembered = remembered
         let forgotten = MemorySummary(nodes: [], remembering: .off)
         let (events, heard) = AsyncStream.makeStream(of: LiveEvent.self)
         let store = TestStore(initialState: ProfileFeature.State()) {
             ProfileFeature()
         } withDependencies: {
-            $0.chat.ask = connection(asked: asked) { ask in
+            $0.chat.request = connection(asked: asked) { ask in
                 ask == .join(.memory) ? .joined(LiveEvent(payload: .memory(remembered))) : .ok
             }
             $0.chat.events = { events }
@@ -110,13 +110,13 @@ struct ProfileFeatureTests {
     /// The switch turns remembering off and on; one the connection refuses goes back, saying so.
     @Test
     func rememberingIsTurnedOffAndOn() async {
-        let asked = LockIsolated<[LiveAsk]>([])
+        let asked = LockIsolated<[LiveRequest]>([])
         var state = ProfileFeature.State()
         state.memory = .read(remembered)
         let store = TestStore(initialState: state) {
             ProfileFeature()
         } withDependencies: {
-            $0.chat.ask = connection(asked: asked) { ask in
+            $0.chat.request = connection(asked: asked) { ask in
                 ask == .setRemembering(.on) ? .failed(ChatError(code: "push_failed", message: "No")) : .ok
             }
         }
@@ -142,7 +142,7 @@ struct ProfileFeatureTests {
         let store = TestStore(initialState: ProfileFeature.State()) {
             ProfileFeature()
         } withDependencies: {
-            $0.chat.ask = { _ in .failed(refusal) }
+            $0.chat.request = { _ in .failed(refusal) }
             $0.chat.events = { .never }
         }
 
@@ -160,7 +160,7 @@ struct ProfileFeatureTests {
         let store = TestStore(initialState: ProfileFeature.State()) {
             ProfileFeature()
         } withDependencies: {
-            $0.chat.ask = { _ in throw LiveSocketError.closed }
+            $0.chat.request = { _ in throw LiveSocketError.closed }
             $0.chat.events = { .never }
         }
 

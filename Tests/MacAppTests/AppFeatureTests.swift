@@ -11,10 +11,10 @@ import TurgaiModels
 /// Whoever signs in: in no space or conversation yet.
 private func signedInWithNothingYet(_ dependencies: inout DependencyValues) {
     dependencies.chat.events = { AsyncStream { _ in } }
-    dependencies.chat.ask = { ask in
+    dependencies.chat.request = { ask in
         switch ask {
-        case .join(.spaces): .joined(LiveEvent(payload: .spaces(spaces: [])))
-        case .join(.conversations): .joined(LiveEvent(payload: .conversations(conversations: [])))
+        case .join(.spaces): .joined(LiveEvent(payload: .spaces([])))
+        case .join(.conversations): .joined(LiveEvent(payload: .conversations([])))
         default: .ok
         }
     }
@@ -99,7 +99,7 @@ struct AppFeatureTests {
         } withDependencies: {
             $0.chat.status = { statuses }
             $0.chat.events = { AsyncStream { _ in } }
-            $0.chat.ask = { _ in .ok }
+            $0.chat.request = { _ in .ok }
             $0.server.participants = { _, _ in [] }
             $0.server.people = { _ in [] }
         }
@@ -432,14 +432,14 @@ struct ChatFeatureTests {
         let forecast = AccessRequest(
             id: UUID(1), request: "GET https://api.open-meteo.com/v1/forecast?latitude=48",
             fromNowOn: "GET https://api.open-meteo.com/v1/forecast, with any query")
-        let asked = LockIsolated<[LiveAsk]>([])
+        let asked = LockIsolated<[LiveRequest]>([])
         let brought = LockIsolated(0)
         let store = TestStore(initialState: RequestsFeature.State()) {
             RequestsFeature()
         } withDependencies: {
             $0.appActivation.bringForward = { brought.withValue { $0 += 1 } }
             $0.chat.events = { AsyncStream { _ in } }
-            $0.chat.ask = { ask in
+            $0.chat.request = { ask in
                 asked.withValue { $0.append(ask) }
                 if case .join(.requests(let space)) = ask {
                     return .joined(LiveEvent(payload: .requests(space: space, requests: [forecast])))
@@ -718,7 +718,7 @@ struct ShownMessageTests {
                                 ])))
                 }
             }
-            $0.chat.ask = { _ in .ok }
+            $0.chat.request = { _ in .ok }
             // With none in it, a conversation is started in it: not what's checked here.
             $0.server.startConversation = { _ in throw URLError(.notConnectedToInternet) }
         }

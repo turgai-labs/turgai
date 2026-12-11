@@ -40,12 +40,12 @@ struct ObjectsFeatureTests {
     @Test
     func listFollowsTheObjectsAsTheyJoinAndLeave() async {
         let (events, heard) = AsyncStream.makeStream(of: LiveEvent.self)
-        let asked = LockIsolated<[LiveAsk]>([])
+        let asked = LockIsolated<[LiveRequest]>([])
         let store = TestStore(initialState: ObjectsFeature.State()) {
             ObjectsFeature()
         } withDependencies: {
             $0.chat.events = { events }
-            $0.chat.ask = { ask in
+            $0.chat.request = { ask in
                 asked.withValue { $0.append(ask) }
                 return .ok
             }
@@ -67,12 +67,12 @@ struct ObjectsFeatureTests {
     @Test
     func anotherSpaceShownListsItsObjects() async {
         let work = SpaceID(rawValue: "work")
-        let asked = LockIsolated<[LiveAsk]>([])
+        let asked = LockIsolated<[LiveRequest]>([])
         let store = TestStore(initialState: ObjectsFeature.State()) {
             ObjectsFeature()
         } withDependencies: {
             $0.chat.events = { AsyncStream { $0.finish() } }
-            $0.chat.ask = { ask in
+            $0.chat.request = { ask in
                 asked.withValue { $0.append(ask) }
                 return .ok
             }

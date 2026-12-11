@@ -422,7 +422,7 @@ struct EvalTask: Sendable {
     func run(with model: AgentModel, temperature: Double, instructions: String, objectsPageDescription: String? = nil)
         async -> Result
     {
-        let started = Date()
+        let started = ContinuousClock.now
         var turns: [RecordedTurn] = []
         var failure: String?
         var stateText = ""
@@ -480,7 +480,7 @@ struct EvalTask: Sendable {
         return Result(
             passed: passed,
             line:
-                "\(passed ? "PASS" : "FAIL")  \(Int(Date().timeIntervalSince(started)))s  \(request.prefix(45))\(note)\(noticed)",
+                "\(passed ? "PASS" : "FAIL")  \((ContinuousClock.now - started).formatted(.units(allowed: [.seconds], width: .narrow)))  \(request.prefix(45))\(note)\(noticed)",
             transcript: (failure.map { "failed: \($0)\n" } ?? "")
                 + turns.enumerated().map { index, turn in
                     "=== turn \(index + 1)\n" + turn.transcript

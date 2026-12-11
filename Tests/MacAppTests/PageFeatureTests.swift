@@ -27,14 +27,14 @@ struct PageFeatureTests {
     @Test
     func aPageIsShownPressedAndFollowed() async throws {
         let (events, heard) = AsyncStream.makeStream(of: LiveEvent.self)
-        let asked = LockIsolated<[LiveAsk]>([])
+        let asked = LockIsolated<[LiveRequest]>([])
         let first = try shown(0, version: 7)
         let second = try shown(1, version: 8)
         let store = TestStore(initialState: PageFeature.State(address: address)) {
             PageFeature()
         } withDependencies: {
             $0.chat.events = { events }
-            $0.chat.ask = { ask in
+            $0.chat.request = { ask in
                 asked.withValue { $0.append(ask) }
                 return .ok
             }
@@ -67,13 +67,13 @@ struct PageFeatureTests {
     @Test
     func aRemovedPageCloses() async throws {
         let (events, heard) = AsyncStream.makeStream(of: LiveEvent.self)
-        let asked = LockIsolated<[LiveAsk]>([])
+        let asked = LockIsolated<[LiveRequest]>([])
         let first = try shown(0, version: 7)
         let store = TestStore(initialState: PageFeature.State(address: address)) {
             PageFeature()
         } withDependencies: {
             $0.chat.events = { events }
-            $0.chat.ask = { ask in
+            $0.chat.request = { ask in
                 asked.withValue { $0.append(ask) }
                 return .ok
             }
@@ -96,7 +96,7 @@ struct PageFeatureTests {
             PageFeature()
         } withDependencies: {
             $0.chat.events = { .never }
-            $0.chat.ask = { ask in
+            $0.chat.request = { ask in
                 guard case .join = ask else { return .ok }
                 return .joined(LiveEvent(payload: .pageRemoved(space: address.space, page: address.page)))
             }
@@ -116,7 +116,7 @@ struct PageFeatureTests {
             PageFeature()
         } withDependencies: {
             $0.chat.events = { .never }
-            $0.chat.ask = { ask in
+            $0.chat.request = { ask in
                 guard case .join = ask else { return .ok }
                 return .joined(LiveEvent(payload: .page(space: address.space, page: address.page, shown: first)))
             }
@@ -153,9 +153,9 @@ struct PageFeatureTests {
             PageListing(id: MadeObjectID(rawValue: name), title: name, summary: nil)
         }
         let (clock, menu, notes) = (page("clock"), page("menu"), page("notes"))
-        let (asks, asking) = AsyncStream.makeStream(of: LiveAsk.self)
+        let (asks, asking) = AsyncStream.makeStream(of: LiveRequest.self)
         let answering: @Sendable (inout DependencyValues) -> Void = {
-            $0.chat.ask = { ask in
+            $0.chat.request = { ask in
                 asking.yield(ask)
                 return .ok
             }
@@ -195,7 +195,7 @@ struct PageFeatureTests {
     @Test
     func eachTileIsDrawnAgainWhenItsPageChanges() async throws {
         let (events, heard) = AsyncStream.makeStream(of: LiveEvent.self)
-        let asked = LockIsolated<[LiveAsk]>([])
+        let asked = LockIsolated<[LiveRequest]>([])
         let first = try shown(0, version: 7)
         let small = Mosaic.Widget.text(try Text("small", "Small"))
         let second = PageShown(widget: first.widget, version: 8, preview: .small(small))
@@ -204,7 +204,7 @@ struct PageFeatureTests {
             PagesFeature()
         } withDependencies: {
             $0.chat.events = { events }
-            $0.chat.ask = { ask in
+            $0.chat.request = { ask in
                 asked.withValue { $0.append(ask) }
                 return .ok
             }

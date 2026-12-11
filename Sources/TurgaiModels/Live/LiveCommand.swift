@@ -11,7 +11,7 @@ public enum LiveCommand: Codable, Equatable, Sendable {
     /// Something said in the conversation with this id, one the connection has joined.
     case message(SendMessageRequest, in: ConversationID)
     /// Something asked, answered by a reply carrying `ref`.
-    case push(ref: PushRef, ask: LiveAsk)
+    case request(id: LiveRequestID, LiveRequest)
 
     private enum Kind: String, Codable {
         case message
@@ -36,13 +36,13 @@ public enum LiveCommand: Codable, Equatable, Sendable {
                 ),
                 in: try values.decode(ConversationID.self, forKey: .conversationID))
         case .push:
-            self = .push(ref: try values.decode(PushRef.self, forKey: .ref), ask: try Self.ask(in: values))
+            self = .request(id: try values.decode(LiveRequestID.self, forKey: .ref), try Self.ask(in: values))
         }
     }
 
     /// What the push `values` hold asks.
-    private static func ask(in values: KeyedDecodingContainer<CodingKeys>) throws -> LiveAsk {
-        switch try values.decode(LiveAsk.Name.self, forKey: .ask) {
+    private static func ask(in values: KeyedDecodingContainer<CodingKeys>) throws -> LiveRequest {
+        switch try values.decode(LiveRequest.Name.self, forKey: .ask) {
         case .join: .join(try Self.topic(in: values))
         case .leave: .leave(try Self.topic(in: values))
         case .memory: .memory
@@ -122,7 +122,7 @@ public enum LiveCommand: Codable, Equatable, Sendable {
             try values.encode(request.text, forKey: .text)
             try values.encode(request.to, forKey: .to)
             try values.encode(request.context, forKey: .context)
-        case .push(let ref, let ask):
+        case .request(let ref, let ask):
             try values.encode(Kind.push, forKey: .type)
             try values.encode(ref, forKey: .ref)
             try values.encode(ask.name, forKey: .ask)

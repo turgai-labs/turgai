@@ -39,7 +39,7 @@ struct TasksFeatureTests {
         let tell = { @Sendable (payload: LiveEvent.Payload) in
             for listener in listeners.value { listener.yield(LiveEvent(payload: payload)) }
         }
-        let asked = LockIsolated<[LiveAsk]>([])
+        let asked = LockIsolated<[LiveRequest]>([])
         let store = TestStore(initialState: TasksFeature.State()) {
             TasksFeature()
         } withDependencies: {
@@ -48,7 +48,7 @@ struct TasksFeatureTests {
                 listeners.withValue { $0.append(listener) }
                 return events
             }
-            $0.chat.ask = { ask in
+            $0.chat.request = { ask in
                 asked.withValue { $0.append(ask) }
                 switch ask {
                 case .join(.tasks(let space)):
@@ -130,7 +130,7 @@ struct TasksFeatureTests {
             TasksFeature()
         } withDependencies: {
             $0.chat.events = { AsyncStream { _ in } }
-            $0.chat.ask = { _ in .failed(ChatError(code: "refused", message: "Not yours.")) }
+            $0.chat.request = { _ in .failed(ChatError(code: "refused", message: "Not yours.")) }
         }
         await store.send(.follow(SpaceID(rawValue: "turgai"))) { $0.tasks = .loading }
         await store.receive(\.loadFailed) {

@@ -258,7 +258,7 @@ extension TasksFeature.Row {
 
 extension TasksFeature.Command {
     /// What it asks the connection.
-    package var ask: LiveAsk {
+    package var ask: LiveRequest {
         switch self {
         case .pause(let schedule):
             .changeSchedule(in: schedule.chat, of: schedule.space, named: schedule.name, .pause)

@@ -117,17 +117,6 @@ package struct ChatFeature {
         case failed(why: String)
     }
 
-    /// What the conversation's pane shows.
-    package enum Pane: Equatable {
-        /// One is opening: what was said in it isn't told yet.
-        case opening
-        /// It couldn't be opened, and why.
-        case refused(ScreenFailure)
-        /// Nothing's been said in it yet.
-        case empty
-        case messages
-    }
-
     @ObservableState
     package struct State: Equatable, Identifiable {
         /// Which conversation it is: another one is another state, with its own work and its own view.
@@ -160,15 +149,15 @@ package struct ChatFeature {
             self.mode = mode
         }
 
-        /// The conversation's pane: nothing, a moment while it opens, why it couldn't, that nothing's
-        /// said in it yet, or what's said.
-        package var pane: Pane {
+        /// What was said in it, as far as it's loaded: what's listed once it is, empty while nothing's
+        /// said, typed or sent yet, or why it couldn't be opened.
+        package var messageList: LoadingState<[ListedMessage]> {
             switch open.history {
-            case .loading: .opening
-            case .failed(let failure): .refused(failure)
+            case .loading: .loading
+            case .failed(let failure): .failed(failure)
             case .empty: .empty
             case .loaded(let history) where history.messages.isEmpty && typing == nil && sending.isEmpty: .empty
-            case .loaded: .messages
+            case .loaded: .loaded(listed)
             }
         }
 
@@ -313,9 +302,9 @@ package struct ChatFeature {
         /// What's under the messages: the composer, or, once its space is archived, that nothing new
         /// is said in it; nothing while no conversation is open, or the one asked for can't be.
         package var writing: Writing? {
-            switch pane {
-            case .refused: nil
-            case .opening, .empty, .messages:
+            switch messageList {
+            case .failed: nil
+            case .loading, .empty, .loaded:
                 space.status == .archived
                     ? .closed("This space is archived: its conversations can be read, and nothing new is said in them.")
                     : .composer
@@ -650,7 +639,7 @@ package struct ChatFeature {
                 // What the sidebar, the profile, the objects, the pages and the preferences hear for
                 // themselves.
                 return .none
-            case .reply:
+            case .response:
                 // The client hands replies to what pushed them: none comes here.
                 return .none
             default:
@@ -801,7 +790,7 @@ package struct ChatFeature {
             .page,
             .pageFailed, .pageRemoved, .tasks, .taskKept,
             .taskEnded, .requests,
-            .reply:
+            .response:
             // Not the conversation's.
             break
         }
@@ -981,12 +970,10 @@ extension TurnStep {
     }
 }
 
-/// A short duration, such as `850 ms`, `4.2 s` or `3 min 5 s`.
+/// How long from `start` to `end`, short, as the system says it: `850ms`, `4s 200ms`, `3m 5s`.
 private func duration(from start: Date, to end: Date) -> String {
-    let seconds = max(end.timeIntervalSince(start), 0)
-    if seconds < 1 { return "\(Int(seconds * 1000)) ms" }
-    if seconds < 60 { return String(format: "%.1f s", seconds) }
-    return "\(Int(seconds) / 60) min \(Int(seconds) % 60) s"
+    Duration.seconds(max(end.timeIntervalSince(start), 0))
+        .formatted(.units(allowed: [.hours, .minutes, .seconds, .milliseconds], width: .narrow, maximumUnitCount: 2))
 }
 
 extension LiveEvent {
@@ -1001,7 +988,7 @@ extension LiveEvent {
             id
         case .notice(let id, _, _):
             id
-        case .reply, .spaces, .conversations, .spaceJoined, .spaceListed, .spaceLeft, .memory, .preferences, .objects,
+        case .response, .spaces, .conversations, .spaceJoined, .spaceListed, .spaceLeft, .memory, .preferences, .objects,
             .pages, .page,
             .pageFailed, .pageRemoved, .tasks,
             .taskKept,

@@ -20,8 +20,8 @@ package struct ConversationPage: View {
     }
 
     package var body: some View {
-        ChatPane(pane: store.pane) {
-            Messages(presentation: store.messageList) { send(.turnTapped($0)) }
+        ChatPane(messageList: store.messageList) { listed in
+            Messages(presentation: .init(messages: listed, working: store.working)) { send(.turnTapped($0)) }
         } foot: {
             ChatFoot(
                 presentation: store.foot, draft: $store.draft, selection: $store.draftSelection, focus: focus,
@@ -61,8 +61,8 @@ package struct PopupConversation: View {
     }
 
     package var body: some View {
-        ChatPane(pane: store.pane) {
-            Messages(presentation: store.messageList) { send(.turnTapped($0)) }
+        ChatPane(messageList: store.messageList) { listed in
+            Messages(presentation: .init(messages: listed, working: store.working)) { send(.turnTapped($0)) }
         } foot: {
             ChatFoot(
                 presentation: store.foot, draft: $store.draft, selection: $store.draftSelection, focus: focus,
@@ -92,17 +92,17 @@ extension ChatFeature.State {
 /// What the conversation's pane shows, as far as it's read, and `foot` under it: one foot whatever
 /// the pane shows, so its field, and the keyboard it has, stay as what was said is read.
 private struct ChatPane<Said: View, Foot: View>: View {
-    let pane: ChatFeature.Pane
-    @ViewBuilder let said: Said
+    let messageList: LoadingState<[ListedMessage]>
+    @ViewBuilder let said: ([ListedMessage]) -> Said
     @ViewBuilder let foot: Foot
 
     var body: some View {
         ZStack {
-            switch pane {
-            case .opening: LoadingScreen()
-            case .refused(let failure): ErrorScreen("This conversation can't be opened", why: failure.words)
+            switch messageList {
+            case .loading: LoadingScreen()
+            case .failed(let failure): ErrorScreen("This conversation can't be opened", why: failure.words)
             case .empty: EmptyScreen("No messages yet")
-            case .messages: said
+            case .loaded(let listed): said(listed)
             }
         }
         // The field at the foot, the messages running under it; with no conversation open, or one
@@ -538,10 +538,3 @@ extension Delivery {
     }
 }
 
-// What the conversation's views show, as its state has it.
-extension ChatFeature.State {
-    fileprivate var messageList: MessageList.Presentation {
-        MessageList.Presentation(
-            messages: listed, working: working)
-    }
-}
