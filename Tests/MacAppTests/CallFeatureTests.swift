@@ -33,8 +33,8 @@ struct CallFeatureTests {
         await store.send(.start(dinner)) { $0.line = .starting }
         await store.receive(\.started) { $0.line = .open(hearing: "") }
         #expect(started.value == [dinner])
-        // Cutting in, and in the device's own language, until they choose otherwise.
-        #expect(settings.value == [CallSettings(speakingOver: .interrupts, language: nil)])
+        // Talking together, and in the device's own language, until they choose otherwise.
+        #expect(settings.value == [CallSettings(speakingOver: .joins, language: nil)])
 
         call.yield(.hearing("plan"))
         await store.receive(\.event) { $0.line = .open(hearing: "plan") }

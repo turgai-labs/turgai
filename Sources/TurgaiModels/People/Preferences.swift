@@ -19,6 +19,9 @@ public struct Preferences: Codable, Hashable, Sendable {
 public enum SpeakingOver: String, Codable, CaseIterable, Hashable, Sendable {
     /// The bot stops speaking, and what they say goes to it at once: they cut in, as on a phone call.
     case interrupts
+    /// The bot goes on speaking, and what they say goes to it at once, into the answer it's giving:
+    /// both talk, as people do.
+    case joins
     /// The bot finishes what it's saying, and what they said goes to it after: they wait their turn.
     case waits
 }
