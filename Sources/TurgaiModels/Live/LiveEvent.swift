@@ -9,13 +9,12 @@ import Mosaic
 public enum LiveEventKind: String, Codable, Sendable {
     case ready
     case history
-    case messageAccepted = "message.accepted"
-    case turnStarted = "turn.started"
-    case turnPhase = "turn.phase"
-    case turnStatus = "turn.status"
-    case turnPartial = "turn.partial"
-    case turnCompleted = "turn.completed"
-    case turnFailed = "turn.failed"
+    case message
+    case writing
+    case status
+    case withdrawn
+    case seen
+    case settled
     case notice
     case conversations
     case spaces
@@ -43,55 +42,25 @@ public enum LiveEventKind: String, Codable, Sendable {
 
 public struct LiveEvent: Codable, Equatable, Sendable {
     public enum Payload: Equatable, Sendable {
-        /// The conversation is open.
         /// The conversation is open, for `you`: the id of the person the client is.
-        case ready(
-            conversationID: ConversationID,
-            /// The bot that answers in it: none once it's left.
-            botID: BotID?,
-            status: ConversationStatus,
-            you: String
-        )
-        case history(
-            conversationID: ConversationID,
-            messages: [Message]
-        )
-        case messageAccepted(
-            conversationID: ConversationID,
-            turnID: TurnID?,
-            message: Message
-        )
-        case turnStarted(conversationID: ConversationID, turnID: TurnID)
-        case turnPhase(
-            conversationID: ConversationID,
-            turnID: TurnID,
-            phase: ConversationPhase
-        )
-        case turnStatus(
-            conversationID: ConversationID,
-            turnID: TurnID,
-            activity: String
-        )
-        case turnPartial(
-            conversationID: ConversationID,
-            turnID: TurnID,
-            reply: ReplySoFar
-        )
-        case turnCompleted(
-            conversationID: ConversationID,
-            turnID: TurnID,
-            message: Message
-        )
-        case turnFailed(
-            conversationID: ConversationID,
-            turnID: TurnID?,
-            error: ChatError
-        )
-        case notice(
-            conversationID: ConversationID?,
-            turnID: TurnID?,
-            error: ChatError
-        )
+        case ready(conversationID: ConversationID, you: String)
+        /// What's been said in it, in order.
+        case history(conversationID: ConversationID, messages: [Message])
+        /// Something was said in it, by anyone in it.
+        case message(conversationID: ConversationID, message: Message)
+        /// A message is being made in it, as far as it's made: it comes as a message once it's said,
+        /// under the same id.
+        case writing(conversationID: ConversationID, Writing)
+        /// `by` is doing what `status` says in it, now: never kept.
+        case status(conversationID: ConversationID, by: ParticipantRef, status: ParticipantStatus)
+        /// The message `messageID` that was being written won't come: its writer stopped.
+        case withdrawn(conversationID: ConversationID, messageID: MessageID)
+        /// `by` read the message `messageID`.
+        case seen(conversationID: ConversationID, messageID: MessageID, by: ParticipantRef)
+        /// An admin answered what the request `requestID` asked: its message's buttons go.
+        case settled(conversationID: ConversationID, requestID: UUID, answer: AccessAnswer)
+        /// Something went wrong: in a conversation, or none.
+        case notice(conversationID: ConversationID?, error: ChatError)
         /// The conversations the person is in, as they're listed now, the one something was last
         /// said in first: to a connection that joined ``LiveTopic/conversations``, in its join's
         /// answer. Each change follows as its own event.
@@ -153,13 +122,12 @@ public struct LiveEvent: Codable, Equatable, Sendable {
             switch self {
             case .ready: .ready
             case .history: .history
-            case .messageAccepted: .messageAccepted
-            case .turnStarted: .turnStarted
-            case .turnPhase: .turnPhase
-            case .turnStatus: .turnStatus
-            case .turnPartial: .turnPartial
-            case .turnCompleted: .turnCompleted
-            case .turnFailed: .turnFailed
+            case .message: .message
+            case .writing: .writing
+            case .status: .status
+            case .withdrawn: .withdrawn
+            case .seen: .seen
+            case .settled: .settled
             case .notice: .notice
             case .conversations: .conversations
             case .spaces: .spaces
@@ -196,8 +164,8 @@ public struct LiveEvent: Codable, Equatable, Sendable {
     public var type: LiveEventKind { payload.type }
 
     private enum CodingKeys: String, CodingKey {
-        case type, conversationID, botID, turnID, you
-        case status, phase, activity, message, messages, error, reply
+        case type, conversationID, you, messageID, by, requestID, answer
+        case message, messages, error, reply, status
         case conversation
         case ref, memory, preferences, tasks, task, id, space, listing
         case objects, pages, shown, reason, state, conversations, spaces, requests
@@ -211,62 +179,42 @@ public struct LiveEvent: Codable, Equatable, Sendable {
         case .ready:
             payload = .ready(
                 conversationID: try values.decode(ConversationID.self, forKey: .conversationID),
-                botID: try values.decodeIfPresent(BotID.self, forKey: .botID),
-                status: try values.decode(ConversationStatus.self, forKey: .status),
-                you: try values.decode(String.self, forKey: .you)
-            )
+                you: try values.decode(String.self, forKey: .you))
         case .history:
             payload = .history(
                 conversationID: try values.decode(ConversationID.self, forKey: .conversationID),
-                messages: try values.decode([Message].self, forKey: .messages)
-            )
-        case .messageAccepted:
-            payload = .messageAccepted(
+                messages: try values.decode([Message].self, forKey: .messages))
+        case .message:
+            payload = .message(
                 conversationID: try values.decode(ConversationID.self, forKey: .conversationID),
-                turnID: try values.decodeIfPresent(TurnID.self, forKey: .turnID),
-                message: try values.decode(Message.self, forKey: .message)
-            )
-        case .turnStarted:
-            payload = .turnStarted(
+                message: try values.decode(Message.self, forKey: .message))
+        case .writing:
+            payload = .writing(
                 conversationID: try values.decode(ConversationID.self, forKey: .conversationID),
-                turnID: try values.decode(TurnID.self, forKey: .turnID)
-            )
-        case .turnPhase:
-            payload = .turnPhase(
+                try values.decode(Writing.self, forKey: .message))
+        case .status:
+            payload = .status(
                 conversationID: try values.decode(ConversationID.self, forKey: .conversationID),
-                turnID: try values.decode(TurnID.self, forKey: .turnID),
-                phase: try values.decode(ConversationPhase.self, forKey: .phase)
-            )
-        case .turnStatus:
-            payload = .turnStatus(
+                by: try values.decode(ParticipantRef.self, forKey: .by),
+                status: try values.decode(ParticipantStatus.self, forKey: .status))
+        case .withdrawn:
+            payload = .withdrawn(
                 conversationID: try values.decode(ConversationID.self, forKey: .conversationID),
-                turnID: try values.decode(TurnID.self, forKey: .turnID),
-                activity: try values.decode(String.self, forKey: .activity)
-            )
-        case .turnPartial:
-            payload = .turnPartial(
+                messageID: try values.decode(MessageID.self, forKey: .messageID))
+        case .seen:
+            payload = .seen(
                 conversationID: try values.decode(ConversationID.self, forKey: .conversationID),
-                turnID: try values.decode(TurnID.self, forKey: .turnID),
-                reply: try values.decode(ReplySoFar.self, forKey: .reply)
-            )
-        case .turnCompleted:
-            payload = .turnCompleted(
+                messageID: try values.decode(MessageID.self, forKey: .messageID),
+                by: try values.decode(ParticipantRef.self, forKey: .by))
+        case .settled:
+            payload = .settled(
                 conversationID: try values.decode(ConversationID.self, forKey: .conversationID),
-                turnID: try values.decode(TurnID.self, forKey: .turnID),
-                message: try values.decode(Message.self, forKey: .message)
-            )
-        case .turnFailed:
-            payload = .turnFailed(
-                conversationID: try values.decode(ConversationID.self, forKey: .conversationID),
-                turnID: try values.decodeIfPresent(TurnID.self, forKey: .turnID),
-                error: try values.decode(ChatError.self, forKey: .error)
-            )
+                requestID: try values.decode(UUID.self, forKey: .requestID),
+                answer: try values.decode(AccessAnswer.self, forKey: .answer))
         case .notice:
             payload = .notice(
                 conversationID: try values.decodeIfPresent(ConversationID.self, forKey: .conversationID),
-                turnID: try values.decodeIfPresent(TurnID.self, forKey: .turnID),
-                error: try values.decode(ChatError.self, forKey: .error)
-            )
+                error: try values.decode(ChatError.self, forKey: .error))
         case .conversations:
             payload = .conversations(try values.decode([Conversation].self, forKey: .conversations))
         case .spaces:
@@ -350,44 +298,35 @@ public struct LiveEvent: Codable, Equatable, Sendable {
         try values.encode(type, forKey: .type)
 
         switch payload {
-        case .ready(let conversationID, let botID, let status, let you):
+        case .ready(let conversationID, let you):
             try values.encode(conversationID, forKey: .conversationID)
-            try values.encodeIfPresent(botID, forKey: .botID)
-            try values.encode(status, forKey: .status)
             try values.encode(you, forKey: .you)
         case .history(let conversationID, let messages):
             try values.encode(conversationID, forKey: .conversationID)
             try values.encode(messages, forKey: .messages)
-        case .messageAccepted(let conversationID, let turnID, let message):
+        case .message(let conversationID, let message):
             try values.encode(conversationID, forKey: .conversationID)
-            try values.encodeIfPresent(turnID, forKey: .turnID)
             try values.encode(message, forKey: .message)
-        case .turnStarted(let conversationID, let turnID):
+        case .writing(let conversationID, let message):
             try values.encode(conversationID, forKey: .conversationID)
-            try values.encode(turnID, forKey: .turnID)
-        case .turnPhase(let conversationID, let turnID, let phase):
-            try values.encode(conversationID, forKey: .conversationID)
-            try values.encode(turnID, forKey: .turnID)
-            try values.encode(phase, forKey: .phase)
-        case .turnStatus(let conversationID, let turnID, let activity):
-            try values.encode(conversationID, forKey: .conversationID)
-            try values.encode(turnID, forKey: .turnID)
-            try values.encode(activity, forKey: .activity)
-        case .turnPartial(let conversationID, let turnID, let reply):
-            try values.encode(conversationID, forKey: .conversationID)
-            try values.encode(turnID, forKey: .turnID)
-            try values.encode(reply, forKey: .reply)
-        case .turnCompleted(let conversationID, let turnID, let message):
-            try values.encode(conversationID, forKey: .conversationID)
-            try values.encode(turnID, forKey: .turnID)
             try values.encode(message, forKey: .message)
-        case .turnFailed(let conversationID, let turnID, let error):
+        case .status(let conversationID, let by, let status):
             try values.encode(conversationID, forKey: .conversationID)
-            try values.encodeIfPresent(turnID, forKey: .turnID)
-            try values.encode(error, forKey: .error)
-        case .notice(let conversationID, let turnID, let error):
+            try values.encode(by, forKey: .by)
+            try values.encode(status, forKey: .status)
+        case .withdrawn(let conversationID, let messageID):
+            try values.encode(conversationID, forKey: .conversationID)
+            try values.encode(messageID, forKey: .messageID)
+        case .seen(let conversationID, let messageID, let by):
+            try values.encode(conversationID, forKey: .conversationID)
+            try values.encode(messageID, forKey: .messageID)
+            try values.encode(by, forKey: .by)
+        case .settled(let conversationID, let requestID, let answer):
+            try values.encode(conversationID, forKey: .conversationID)
+            try values.encode(requestID, forKey: .requestID)
+            try values.encode(answer, forKey: .answer)
+        case .notice(let conversationID, let error):
             try values.encodeIfPresent(conversationID, forKey: .conversationID)
-            try values.encodeIfPresent(turnID, forKey: .turnID)
             try values.encode(error, forKey: .error)
         case .conversations(let conversations):
             try values.encode(conversations, forKey: .conversations)

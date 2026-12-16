@@ -171,17 +171,16 @@ public struct ChatModels: Sendable {
         self.ollamaKeepAlive = ollamaKeepAlive
     }
 
-    /// What the model of the bot that answers `conversation` answers `question` with, asked on its
-    /// own.
+    /// What the model of the space's main bot, who answers what's said to no one in particular,
+    /// answers `question` with, asked on its own in `conversation`.
     func ask(_ question: String, in conversation: ConversationID, of space: SpaceID, on system: ClusterSystem)
         async throws -> String
     {
-        guard let bot = try await Space.identified(by: space, on: system).answeringBot(of: conversation) else {
-            throw ConversationRefusal.notStarted
-        }
+        let bot = try await Space.identified(by: space, on: system).mainBot()
+        guard let model = bot.model(for: .text) else { throw ChatAskEffect.Error.unanswered }
         let endpoint = try await endpoints.endpoint(
-            for: bot.model, temperature: temperature, ollamaKeepAlive: ollamaKeepAlive)
-        guard let answer = try await endpoint.answer([.prompt(.init(segments: [.text(.init(content: question))]))])
+            for: model, temperature: temperature, ollamaKeepAlive: ollamaKeepAlive)
+        guard let answer = try await endpoint.answer([.prompt(try Content(question))])
         else { throw ChatAskEffect.Error.unanswered }
         return answer
     }

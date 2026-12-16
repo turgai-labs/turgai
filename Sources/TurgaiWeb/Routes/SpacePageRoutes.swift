@@ -418,7 +418,10 @@ extension TurgaiMainWebApp {
                     let conversation = try TurgaiConversations.ConversationID(address)
                     guard conversation.channel == turgaiChannel else { continue }
                     let listing = try await space.listing(of: conversation, for: person)
-                    guard let answering = listing.bot, bot.map({ $0.id == answering }) ?? true else { continue }
+                    if let bot {
+                        let outline = try await space.reading(conversation, by: person)
+                        guard outline.bots.contains(TurgaiConversations.BotID(bot.id)) else { continue }
+                    }
                     latest = listing
                     break
                 }
@@ -441,9 +444,8 @@ extension TurgaiMainWebApp {
             } catch is SpaceRefusal {
                 return TurgaiWebSupport.redirect(to: path)
             }
-            guard let answering = try await space.answeringBot(of: conversation) else {
-                return TurgaiWebSupport.redirect(to: "/spaces/\(id.rawValue.uuidString)")
-            }
+            // The page is headed by the bot asked for, or the space's main one.
+            let answering = if let bot { bot } else { try await space.mainBot() }
             return HTMLResponse {
                 ChatPage(
                     user: user, bot: answering, space: id.rawValue.uuidString, conversationID: minted.uuidString)

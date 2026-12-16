@@ -12,15 +12,15 @@ import Testing
 
 /// What the agent did in the rounds it was given, read from the agent's journal.
 struct RoundRecordsTests {
-    private func input(_ text: String, in round: Round.ID? = nil, at seconds: TimeInterval) -> AgentHistory.Input {
+    private func input(_ text: String, in round: Round.ID? = nil, at seconds: TimeInterval) throws -> AgentHistory.Input {
         AgentHistory.Input(
-            id: round.map { InputID(rawValue: $0.rawValue.uuidString) }, content: GeneratedContent(text),
+            id: round.map { InputID(rawValue: $0.rawValue.uuidString) }, content: try Content(text),
             at: Date(timeIntervalSince1970: seconds))
     }
 
-    private func reply(_ text: String, at seconds: TimeInterval) -> AgentEvent {
+    private func reply(_ text: String, at seconds: TimeInterval) throws -> AgentEvent {
         .history(
-            .replied(AgentHistory.Reply(content: GeneratedContent(text), at: Date(timeIntervalSince1970: seconds))))
+            .replied(AgentHistory.Reply(content: try Content(text), at: Date(timeIntervalSince1970: seconds))))
     }
 
     /// Each turn a round opened comes back under the round's id, as the agent was given it, with
@@ -32,7 +32,7 @@ struct RoundRecordsTests {
         let result = ToolResult(toolCallID: "call-1", name: "weather", output: .text("fog"))
         let first = Round.ID()
         let second = Round.ID()
-        let events: [AgentEvent] = [
+        let events: [AgentEvent] = try [
             .history(.received(input("weather?", in: first, at: 1), turn: Hail.TurnID("a1"))),
             .history(.called(call, at: Date(timeIntervalSince1970: 2))),
             .history(.resulted(result, at: Date(timeIntervalSince1970: 3))),

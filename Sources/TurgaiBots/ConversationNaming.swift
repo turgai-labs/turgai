@@ -18,9 +18,9 @@ public enum ConversationNamingService {
     public static func name(endpoint: any ModelEndpoint, said: String, answered: String) async throws
         -> ConversationName
     {
-        let entries: [Transcript.Entry] = [
-            .instructions(.init(segments: [.text(.init(content: task))], toolDefinitions: [])),
-            .prompt(.init(segments: [.text(.init(content: "user: \(said)\nassistant: \(answered)"))])),
+        let entries: [ModelEntry] = [
+            .instructions(try Content(task)),
+            .prompt(try Content("user: \(said)\nassistant: \(answered)")),
         ]
         let stream = endpoint.stream(
             request: ModelRequest(input: entries, entries: entries),

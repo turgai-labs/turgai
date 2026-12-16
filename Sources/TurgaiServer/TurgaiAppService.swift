@@ -119,10 +119,10 @@ struct TurgaiAppService: Service, Sendable {
             credentials: agentCredentials, transports: requestLimits.transports)
         let modelEndpointProvider: AgentRuntimePlugin.ModelEndpointProvider = { request, system in
             let bot = try await Self.bot(of: request.agentID, on: system)
-            // What the runtime asks for is the model it was given, its bot's: another bot's isn't.
-            guard try bot.model.agentModel == AgentModel(request.model) else { return nil }
+            // What the runtime asks for is a model it was given, its bot's: another bot's isn't.
+            guard let model = try bot.model(named: AgentModel(request.model)) else { return nil }
             return try await endpointFactory.endpoint(
-                for: bot.model,
+                for: model,
                 temperature: runtimeConfiguration.temperature,
                 ollamaKeepAlive: runtimeConfiguration.ollamaKeepAlive,
                 reasoning: request.reasoning
@@ -180,8 +180,13 @@ struct TurgaiAppService: Service, Sendable {
                 spawnConfigProvider: { agentID in Self.spawnConfig(for: agentID) },
                 modelEndpointProvider: modelEndpointProvider,
                 modelSelectionProvider: { request, system in
-                    ModelConfiguration(
-                        model: try await Self.bot(of: request.agentID, on: system).model.agentModel)
+                    try await Self.bot(of: request.agentID, on: system).agentModels
+                },
+                // A bot's model that hears or talks is reached as the bot says, with its key.
+                speechModelProvider: { model, agentID, system in
+                    guard let model = try await Self.bot(of: agentID, on: system).model(named: model)
+                    else { return nil }
+                    return try await endpointFactory.speechModel(for: model)
                 },
                 definitionProvider: { spawnConfig, system in
                     try await Self.definition(for: spawnConfig, on: system)

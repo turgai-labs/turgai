@@ -25,15 +25,103 @@ struct AnsweringTests {
     }
 
     /// What the agent says it was given: `round`, in its turn `turn`.
-    private func received(_ round: Round, in turn: String) -> AgentRunUpdate<AgentReply> {
-        update(
-            .received(
-                AgentHistory.Input(id: round.input.id, content: round.input.generatedContent, at: at), at: at),
-            of: turn)
+    private func received(_ round: Round, in turn: String) throws -> AgentRunUpdate<AgentReply> {
+        guard case .content(let content) = try round.input.frame else { throw EmptyText() }
+        return update(.received(AgentHistory.Input(id: round.input.id, content: content, at: at), at: at), of: turn)
     }
 
     private func message(of round: Round) -> Round.Message? {
         if case .said(let message) = round.opening { message } else { nil }
+    }
+
+    /// What the agent says it received of what it's given in bytes: `text`, whole, under `id`, in
+    /// its turn `turn`.
+    private func heard(_ text: String, as id: Round.ID, in turn: String) throws -> AgentRunUpdate<AgentReply> {
+        update(.received(AgentHistory.Input(id: InputID(id), content: try Content(text), at: at), at: at), of: turn)
+    }
+
+    private func started(_ turn: String) -> AgentRunUpdate<AgentReply> {
+        update(.runStarted(agentID: AgentID(role: Role("bot"), contextID: AgentContextID("chat")), at: at), of: turn)
+    }
+
+    /// What someone says aloud is theirs, said, once it's received, which it is whole: a round as
+    /// any typed one, which the reply answers.
+    /// The bot isn't finished while they may say more.
+    @Test
+    func whatsHeardIsARoundOnceItsWhole() throws {
+        var answering = Answering(hearing: .ann, kind: .spoken)
+        let id = Round.ID()
+        #expect(answering.open.isEmpty)
+
+        let said = Round(
+            id: id,
+            opening: .said(Round.Message(id: id.rawValue, text: "What is the capital of France?", at: at, kind: .spoken)),
+            behalf: .ann)
+        #expect(
+            try answering.saw(heard("What is the capital of France?", as: id, in: "t1"))
+                == [.tell(.heard(said)), .tell(.started(id))])
+        #expect(try answering.saw(started("t1")).isEmpty)
+        #expect(answering.open == [said])
+        // Told back as said in its room, it's the round the bot has already.
+        #expect(Answering.place(said, in: answering, waiting: []) == .known)
+
+        let effects = try answering.saw(update(.responseRecorded(content: AgentReply(text: "Paris."), at: at), of: "t1"))
+        #expect(effects.first == .tell(.replied(Reply(text: "Paris.", rounds: Rounds(id), at: at))))
+        // Answered, and idle, it goes on hearing; finished once they've said all they will.
+        #expect(try answering.saw(update(.idle(at: at), of: "t1")).isEmpty)
+        #expect(answering.heardAll() == [.finish])
+    }
+
+    /// What's said aloud while the agent answers joins its turn, whole as it's taken: the turn
+    /// promised for it never opens, and one reply answers both.
+    @Test
+    func whatsHeardWhileAnsweringJoinsTheTurn() throws {
+        var answering = Answering(hearing: .ann, kind: .spoken)
+        let (first, more) = (Round.ID(), Round.ID())
+        _ = try answering.saw(heard("Plan dinner", as: first, in: "t1"))
+        _ = try answering.saw(started("t1"))
+
+        let joined = try answering.saw(heard("and wine", as: more, in: "t1"))
+        let wine = Round(
+            id: more, opening: .said(Round.Message(id: more.rawValue, text: "and wine", at: at, kind: .spoken)),
+            behalf: .ann)
+        #expect(joined == [.tell(.heard(wine))])
+        #expect(try answering.saw(update(.idle(at: at), of: "t2")).isEmpty)
+
+        let effects = try answering.saw(
+            update(.responseRecorded(content: AgentReply(text: "Pasta, and a red."), at: at), of: "t1"))
+        #expect(effects.first == .tell(.replied(Reply(text: "Pasta, and a red.", rounds: Rounds(first, [more]), at: at))))
+    }
+
+    /// What's spoken is answered aloud by a bot with a model that talks, however it came: as the
+    /// words heard, or as the voice itself. What's written is answered in text, and so is anything
+    /// by a bot with none.
+    @Test
+    func whatsSpokenIsAnsweredAloudByABotThatTalks() {
+        #expect(Answering.asking(.spoken, talks: true) == .aloud)
+        #expect(Answering.asking(.spoken, talks: false) == .text)
+        #expect(Answering.asking(.written, talks: true) == .text)
+        #expect(Answering.asking(.written, talks: false) == .text)
+        // Spoken words, sent as text, open answering that's spoken.
+        let words = Round(
+            opening: .said(Round.Message(text: "plan dinner", at: at, kind: .spoken)), behalf: .ann)
+        #expect(Answering(words).kind == .spoken)
+        #expect(Answering(said("plan dinner")).kind == .written)
+    }
+
+    /// What it's given in bytes that can't be made out is told in its room, once: nothing was said
+    /// to answer.
+    @Test
+    func whatCantBeMadeOutIsTold() throws {
+        var answering = Answering(hearing: .ann, kind: .spoken)
+        let failed = try answering.saw(update(.runFailed(error: .modelUnavailable, at: at), of: "t1"))
+        guard failed.count == 1, case .tell(.notice(let words)) = failed[0] else {
+            Issue.record("It told \(failed)")
+            return
+        }
+        #expect(words.hasPrefix("Couldn't make it out"))
+        #expect(try answering.saw(update(.runFailed(error: .modelUnavailable, at: at), of: "t2")).isEmpty)
+        #expect(try answering.saw(update(.idle(at: at), of: "t1")) == [.finish])
     }
 
     /// A round goes with what's being answered when it's for the same party, after it when it's

@@ -120,12 +120,10 @@ extension Space: BotMemory {
         let conversation = try ConversationID(place)
         let person = Person(try TurgaiPeople.UserID(asker))
         try await heard(
-            InboundMessage(
+            TurgaiConversations.Message(
                 id: MessageID(rawValue: message.id),
                 channelMessageID: message.reference.map { ChannelMessageID(rawValue: $0) },
-                conversationID: conversation,
-                participantID: ParticipantID(channel: conversation.channel, rawValue: person.id), person: person,
-                text: message.text, receivedAt: message.at),
+                conversationID: conversation, by: .participant(.person(person)), text: message.text, at: message.at),
             answered: response, by: bot)
     }
 }
@@ -138,31 +136,82 @@ extension Conversation: BotRoom {
         try await receive(ConversationMessage.join, from: bot)
     }
 
-    /// What `bot` says or shows in it, in the conversation's own words.
+    /// What `bot` says in it, as anyone in it says something: its answer as it's written, then
+    /// whole, replying to what it answers, or withdrawn when it's stopped; that it couldn't answer;
+    /// what it asks its space's admins for; or that it read a message. What it's doing meanwhile
+    /// shows on it, not in the room.
     public distributed func hear(_ event: BotEvent, from bot: ConversationBot) async throws {
-        let conversationID = state.conversationID
-        let message: BotMessage
+        let said: ConversationMessage
         switch event {
-        case .started(let round):
-            message = .show(.reply(.started(conversationID: conversationID, turnID: RoundID(round))))
-        case .progress(let round, let progress):
-            message = .show(.reply(ReplyEvent(progress, of: RoundID(round), in: conversationID)))
+        case .progress(let round, .partial(let text)):
+            said = .writing(
+                Writing(
+                    id: try await Self.answer(to: round, by: bot), content: .text(text),
+                    replyingTo: [MessageID(rawValue: round.rawValue)]))
+        case .progress(let round, .added(let bytes)):
+            let content: Writing.Content =
+                switch bytes {
+                case .first(let data, let type, let final): .bytes(data, of: type, final: final)
+                case .more(let data, let final): .continuation(data, final: final)
+                }
+            said = .writing(
+                Writing(
+                    id: try await Self.answer(to: round, by: bot), content: content,
+                    replyingTo: [MessageID(rawValue: round.rawValue)]))
+        case .started, .progress:
+            return
+        case .heard(let round):
+            // What one of its people said aloud, which the bot heard: theirs, said, as if typed.
+            guard case .said(let message) = round.opening, let asker = round.behalf.person else { return }
+            try await say(
+                MessageID(rawValue: message.id), message.text, at: message.at,
+                by: Person(try TurgaiPeople.UserID(asker)), kind: message.kind == .spoken ? .spoken : .written)
+            return
+        case .read(let message):
+            said = .seen(MessageID(rawValue: message))
         case .asked(let request):
-            message = .show(.asked(conversationID: conversationID, request))
+            // Named after the request, so what it goes on from once it's answered replies to it.
+            said = .message(
+                Said(id: MessageID(rawValue: request.id.rawValue), text: Self.words(asking: request), asking: request))
         case .notice(let text):
-            message = .show(.notice(conversationID: conversationID, turnID: nil, text: text))
+            said = .message(Said(text: text))
         case .replied(let reply):
-            guard case .bot(let id) = try await bot.participant else { throw ConversationRefusal.notInIt }
-            guard let said = ConversationReply(reply.text) else { throw ConversationActorError.emptyMessage }
-            message = .reply(BotReply(turnID: RoundID(reply.rounds.first), bot: id, reply: said, at: reply.at))
+            said = .message(
+                Said(
+                    id: try await Self.answer(to: reply.rounds.first, by: bot), text: reply.text, at: reply.at,
+                    replyingTo: reply.rounds.all.map { MessageID(rawValue: $0.rawValue) }))
         case .failed(let failed):
-            guard case .bot(let id) = try await bot.participant else { throw ConversationRefusal.notInIt }
-            message = .failure(
-                BotFailure(
-                    turnID: RoundID(failed.rounds.first), bot: id, failure: ConversationFailure(failed.reason),
-                    at: failed.at))
+            let answer = try await Self.answer(to: failed.rounds.first, by: bot)
+            // Stopped, it's what was asked: what it was writing is withdrawn, with nothing to say.
+            guard let words = Self.words(failing: failed.reason) else {
+                said = .withdrawn(answer)
+                break
+            }
+            said = .message(
+                Said(
+                    id: answer, text: words, at: failed.at,
+                    replyingTo: failed.rounds.all.map { MessageID(rawValue: $0.rawValue) }))
         }
-        try await receive(message, from: bot)
+        try await receive(said, from: bot)
+    }
+
+    /// The id of `bot`'s answer to what opened the round `round`: the same as it's written and as
+    /// it's said, each time it gives it.
+    private static func answer(to round: Round.ID, by bot: ConversationBot) async throws -> MessageID {
+        MessageID(rawValue: turgaiDeterministicUUID("answer:\(try await bot.participant):\(round.rawValue)"))
+    }
+
+    /// What a bot asking for `request` says.
+    private static func words(asking request: AccessRequest) -> String {
+        "May I: \(request.request.description)?"
+    }
+
+    /// What a bot that couldn't answer, as `reason` says, says: nothing when it was stopped.
+    private static func words(failing reason: Failure.Reason) -> String? {
+        switch reason {
+        case .stopped: nil
+        case .model(let words), .unknown(let words): "Couldn't answer: \(words)"
+        }
     }
 
     public distributed func needsTitle() -> Bool {
@@ -182,22 +231,28 @@ extension ConversationBot: ConversationParticipant {
     /// Who it is in its conversation.
     public distributed var participant: Participant { .bot(TurgaiConversations.BotID(rawValue: config.name.rawValue)) }
 
-    /// `event`, in its conversation, read: a round opened for it, by what's said to it or to no one
-    /// in particular, or by an admin's answer to what it asked, is its to answer; what's reset or
-    /// stopped stops what it's answering. It shows nothing to anyone, so nothing it reads counts as
-    /// taken. Once it's no longer in its conversation, or that's deleted, it stops and no longer
-    /// follows it.
+    /// `event`, in its conversation, read, as anyone in it reads it: what's said it reads, and
+    /// answers when it's named, or, as its space's main bot, when no one is; it goes on once an
+    /// admin answers what it asked; what's reset or stopped stops what it's doing. It shows nothing
+    /// to anyone, so nothing it reads counts as taken. Once it's no longer in its conversation, or
+    /// that's deleted, it stops and no longer follows it.
     public distributed func told(_ event: OutboundEvent, in conversation: ConversationAddress) async throws -> Told {
         let bot = TurgaiConversations.BotID(rawValue: config.name.rawValue)
         switch event {
-        case .said(let message, let round?)
-        where message.to.isEmpty || message.to.contains(.bot(bot)):
+        case .said(let message) where message.by != .participant(.bot(bot)):
+            try await read(message.id.rawValue)
+            guard let person = message.by.person, try await isItsOwn(saidTo: message.to) else { break }
             try await take(
                 Round(
-                    id: Round.ID(round), opening: .said(Round.Message(message)),
-                    behalf: .person(UserAddress(message.person.id))))
-        case .answered(_, let request, let answer, _, let round?):
-            try await take(Round(id: Round.ID(round), opening: .answered(request, answer), behalf: request.by))
+                    id: Round.ID(rawValue: message.id.rawValue), opening: .said(Round.Message(message)),
+                    behalf: .person(UserAddress(person.id))))
+        case .settled(_, let request, let answer, _):
+            // Its own when it asked for it: it goes on from the answer, replying to what asked.
+            guard asked(request.id) else { break }
+            try await take(
+                Round(
+                    id: Round.ID(rawValue: request.id.rawValue), opening: .answered(request, answer),
+                    behalf: request.by))
         case .reset:
             try await stop(.emptied)
         case .stopped:
@@ -205,32 +260,41 @@ extension ConversationBot: ConversationParticipant {
         case .left(_, .bot(bot)), .deleted:
             try await stop(.left)
             return .unfollowed
-        case .said, .answered, .reply, .asked, .notice, .noticeWithActions, .noted, .unnoted, .left, .posted:
+        case .writing(_, let message, .person(let person)):
+            // Bytes its agent is given as they come; what's written is read once it's said.
+            let bytes: Round.Bytes
+            switch message.content {
+            case .text: return .read
+            case .bytes(let data, let type, let final): bytes = .first(data, of: type, final: final)
+            case .continuation(let data, let final): bytes = .more(data, final: final)
+            }
+            guard try await isItsOwn(saidTo: message.to) else { break }
+            try await take(
+                bytes, of: message.kind == .spoken ? .spoken : .written, by: .person(UserAddress(person.id)))
+        case .withdrawn(_, _, _, .person(let person)):
+            try await heardAll(by: .person(UserAddress(person.id)))
+        case .said, .writing, .withdrawn, .seen, .joined, .left:
             break
         }
         return .read
     }
 }
 
+extension ConversationBot {
+    /// Whether what's said to `named` is its own to answer: when it's named, or, as its space's
+    /// main bot, when no one is. Anything else it leaves.
+    fileprivate func isItsOwn(saidTo named: Set<Participant>) async throws -> Bool {
+        if named.contains(.bot(TurgaiConversations.BotID(rawValue: config.name.rawValue))) { return true }
+        guard named.isEmpty else { return false }
+        return try await isMain()
+    }
+}
+
 // MARK: Each side's words, as the other's
-
-extension Round.ID {
-    /// The bot's round for the conversation's round `round`.
-    init(_ round: RoundID) {
-        self.init(rawValue: round.rawValue)
-    }
-}
-
-extension RoundID {
-    /// The conversation's round the bot calls `round`.
-    init(_ round: Round.ID) {
-        self.init(rawValue: round.rawValue)
-    }
-}
 
 extension Round.Message {
     /// What was said in a conversation, as its bot reads it.
-    init(_ message: InboundMessage) {
+    init(_ message: TurgaiConversations.Message) {
         self.init(
             id: message.id.rawValue, reference: message.channelMessageID?.rawValue, text: message.text,
             attachments: message.attachments.map {
@@ -241,68 +305,6 @@ extension Round.Message {
             context: message.context.map {
                 Round.Fact(kind: $0.kind, description: $0.description, reference: $0.reference)
             },
-            at: message.receivedAt)
-    }
-}
-
-extension ReplyPhase {
-    init(_ phase: Phase) {
-        switch phase {
-        case .thinking: self = .thinking
-        case .typing: self = .typing
-        }
-    }
-}
-
-extension ReplyStep {
-    init(_ step: Step) {
-        switch step {
-        case .toolCalled(let name, let arguments, let at): self = .toolCalled(name: name, arguments: arguments, at: at)
-        case .toolFinished(let name, let output, let failure, let at):
-            self = .toolFinished(name: name, output: output, failure: failure, at: at)
-        case .noticed(let words, let at): self = .noticed(words: words, at: at)
-        }
-    }
-}
-
-extension ReplyEvent {
-    /// What a bot shows of the round `round` while it answers it, as its conversation shows it.
-    init(_ progress: Round.Progress, of round: RoundID, in conversationID: ConversationID) {
-        switch progress {
-        case .phase(let phase): self = .phase(conversationID: conversationID, turnID: round, phase: ReplyPhase(phase))
-        case .status(let message): self = .status(conversationID: conversationID, turnID: round, message: message)
-        case .step(let step): self = .step(conversationID: conversationID, turnID: round, step: ReplyStep(step))
-        case .partial(let text): self = .partial(conversationID: conversationID, turnID: round, text: text)
-        case .stillAnswering(let phase):
-            self = .keepAlive(conversationID: conversationID, turnID: round, phase: ReplyPhase(phase))
-        }
-    }
-}
-
-extension ConversationFailure {
-    /// Why a bot's rounds have no reply, as its conversation keeps it.
-    init(_ reason: Failure.Reason) {
-        switch reason {
-        case .stopped: self.init(kind: .cancelled, message: "Stopped.")
-        case .model(let words): self.init(kind: .model, message: words)
-        case .unknown(let words): self.init(kind: .unknown, message: words)
-        }
-    }
-}
-
-extension ConversationRound {
-    /// A round as a bot's agent answered it, as its conversation's people read it.
-    init(_ record: RoundRecord) {
-        let outcome: Outcome =
-            switch record.outcome {
-            case .running: .running
-            case .replied(let text, let at): .replied(text, at: at)
-            case .failed(let why, let at): .failed(why, at: at)
-            case .cancelled(let at): .cancelled(at: at)
-            case .interrupted(let at): .interrupted(at: at)
-            }
-        self.init(
-            id: RoundID(record.id), message: record.message, startedAt: record.startedAt,
-            steps: record.steps.map(ReplyStep.init), outcome: outcome)
+            at: message.at, kind: message.kind == .spoken ? .spoken : .written)
     }
 }

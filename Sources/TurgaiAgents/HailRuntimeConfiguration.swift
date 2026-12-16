@@ -58,20 +58,17 @@ private enum WorkspaceDirectoryName {
 
 public struct HailRuntimeConfiguration: Sendable {
     public let temperature: Double
-    public let contextWindow: Int?
     public let compactionMaxOutputTokens: Int
     public let maxToolRounds: Int
     public let ollamaKeepAlive: String?
 
     public init(
         temperature: Double = 0.2,
-        contextWindow: Int? = nil,
         compactionMaxOutputTokens: Int = 8_192,
         maxToolRounds: Int = 64,
         ollamaKeepAlive: String? = "10m"
     ) {
         self.temperature = temperature
-        self.contextWindow = contextWindow
         self.compactionMaxOutputTokens = compactionMaxOutputTokens
         self.maxToolRounds = maxToolRounds
         self.ollamaKeepAlive = ollamaKeepAlive
@@ -82,20 +79,20 @@ public struct HailRuntimeConfiguration: Sendable {
         spawnConfigProvider: @escaping AgentRuntimePlugin.SpawnConfigProvider,
         modelEndpointProvider: AgentRuntimePlugin.ModelEndpointProvider? = nil,
         modelSelectionProvider: @escaping AgentRuntimePlugin.ModelSelectionProvider,
+        speechModelProvider: AgentRuntimePlugin.SpeechModelProvider? = nil,
         definitionProvider: AgentRuntimePlugin.DefinitionProvider? = nil,
         turnToolsProvider: AgentRuntimePlugin.TurnToolsProvider? = nil,
         authority: @escaping @Sendable (ClusterSystem) -> any Authority,
         compactionOperation: CompactionOperation? = nil
     ) throws -> AgentRuntimePlugin {
-        let routerConfiguration = try ModelRouterConfiguration(
-            temperature: temperature,
-            contextWindowResolver: ModelContextWindowResolver(configured: { _, _ in contextWindow })
-        )
+        // A bot's window, and what its model takes, are its own: its endpoint is made from them.
+        let routerConfiguration = try ModelRouterConfiguration(temperature: temperature)
 
         return try AgentRuntimePlugin(
             maxToolRounds: maxToolRounds,
             routerConfiguration: routerConfiguration,
             modelEndpointProvider: modelEndpointProvider,
+            speechModelProvider: speechModelProvider,
             turnToolsProvider: turnToolsProvider,
             authority: authority,
             workspaceProvider: { spawnConfig throws(AgentRuntimeError) in

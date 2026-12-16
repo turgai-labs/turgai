@@ -51,9 +51,9 @@ struct AgentModelEndpointFactoryTests {
         let key = AgentCredentialReference.new()
         try await credentials.save("secret", for: key)
         for (details, answerSize) in [
-            (ModelDetails(contextSize: 1_000_000, answerSize: 128_000), 128_000),
-            (ModelDetails(contextSize: 1_000_000), nil),
-        ] as [(ModelDetails, Int?)] {
+            (try ModelCapabilities(contextSize: 1_000_000, answerSize: 128_000), 128_000),
+            (try ModelCapabilities(contextSize: 1_000_000), nil),
+        ] as [(ModelCapabilities, Int?)] {
             let configuration = try ModelLocation.cloud(.anthropic).configuration(
                 key: key, model: model.id, typed: nil, details: details)
             let endpoint = try await factory.endpoint(model: model, configuration: configuration, temperature: 0)

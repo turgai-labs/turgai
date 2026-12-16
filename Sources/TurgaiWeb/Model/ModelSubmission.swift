@@ -48,7 +48,7 @@ struct ModelSubmission: Sendable {
     /// - Throws: ``ModelRefusal``, when the model can't be used there, or the window doesn't fit
     ///   it; `CancellationError`, when it's cancelled.
     func checked(credentials: AgentCredentialStore) async throws -> CheckedModel {
-        let details: ModelDetails?
+        let details: ModelCapabilities?
         switch try await location.checkAvailability(of: model, key: try await key.value(in: credentials)) {
         case .available(let checked):
             details = checked
@@ -70,7 +70,8 @@ struct ModelSubmission: Sendable {
         do throws(ModelConfigurationError) {
             let configuration = try location.configuration(
                 key: reference, model: model, typed: contextWindow, details: details)
-            return CheckedModel(configuration: configuration, model: model, newKey: newKey)
+            return CheckedModel(
+                configuration: configuration, model: model, newKey: newKey)
         } catch {
             throw ModelRefusal.configuration(error)
         }

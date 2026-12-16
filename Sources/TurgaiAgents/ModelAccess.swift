@@ -54,7 +54,7 @@ public enum ModelLocation: Sendable, Equatable {
     /// ``ContextWindow/standard``; anywhere else the provider's own window, as `details` say when
     /// they do, and on a cloud the most its answers take, when they say that.
     public func configuration(
-        key: AgentCredentialReference?, model: AgentModelID, typed: ContextWindow?, details: ModelDetails?
+        key: AgentCredentialReference?, model: AgentModelID, typed: ContextWindow?, details: ModelCapabilities?
     ) throws(ModelConfigurationError) -> AgentProviderConfiguration {
         let modelTakes = details?.contextSize
         switch self {

@@ -1,4 +1,5 @@
 import AnyLanguageModel
+import AnySpeechModel
 import Hail
 
 public actor AgentModelEndpointFactory {
@@ -39,7 +40,7 @@ public actor AgentModelEndpointFactory {
     ) async throws -> any ModelEndpoint {
         let model = agentModel.id.rawValue
         let contextWindow = configuration.contextWindow
-        let transport: any HTTPTransport =
+        let transport: any AnyLanguageModel.HTTPTransport =
             configuration.account(for: agentModel).map { transports.transport(for: $0) } ?? makeDefaultTransport()
         switch configuration {
         case .local(.appleSystem):
@@ -146,6 +147,38 @@ public actor AgentModelEndpointFactory {
         }
     }
 
+    /// A bot's `model` that hears or talks, as its bot says it does, reached where it runs with its
+    /// own key: none for a model on this device, which Hail makes itself.
+    ///
+    /// - Throws: ``AgentModelEndpointFactoryError`` where no speech is offered, or its key is gone.
+    public func speechModel(for model: BotModel) async throws -> (any SpeechModel)? {
+        guard let reached = try await speechEndpoint(of: model) else { return nil }
+        return model.abilities.contains(.hear)
+            ? OpenAISpeechTranscriptionModel(endpoint: reached, model: model.name.rawValue)
+            : OpenAISpeechSynthesisModel(endpoint: reached, model: model.name.rawValue)
+    }
+
+    /// Where a bot's `model` is reached for speech, with its key: none for one on this device.
+    private func speechEndpoint(of model: BotModel) async throws -> OpenAIEndpoint? {
+        switch model.location {
+        case .local:
+            return nil
+        case .server(let server):
+            var key: String?
+            if let reference = server.key { key = try await credential(reference) }
+            switch server.software {
+            // Ollama speaks OpenAI's speech API under `v1`.
+            case .ollama: return .compatible(baseURL: server.address.url.appendingPathComponent("v1"), apiKey: key)
+            case .openAICompatible: return .compatible(baseURL: server.address.url, apiKey: key)
+            }
+        case .cloud(let account):
+            guard account.provider == .openAI else {
+                throw AgentModelEndpointFactoryError.unavailable(model.location.provider.modelProvider)
+            }
+            return .openAI(apiKey: try await credential(account.key))
+        }
+    }
+
     /// What an Ollama server is told of `context`: a window you chose, which it gives the model;
     /// or the model's own, which Ollama's cloud keeps whatever it's told, so it isn't sent.
     private static func ollamaContext(_ context: ModelContext) -> OllamaContext? {
@@ -174,7 +207,7 @@ public actor AgentModelEndpointFactory {
 
     /// AnyLanguageModel's model for `model` where `configuration` says, as the check makes it too.
     private static func remote(
-        _ configuration: AgentProviderConfiguration, _ model: String, key: String?, transport: any HTTPTransport
+        _ configuration: AgentProviderConfiguration, _ model: String, key: String?, transport: any AnyLanguageModel.HTTPTransport
     ) throws -> any LanguageModel {
         guard let languageModel = configuration.location.remoteLanguageModel(model, key: key, transport: transport)
         else {
@@ -212,7 +245,7 @@ public enum AgentModelEndpointFactoryError: Error, Sendable, Equatable {
 extension ModelEndpoint {
     /// What the model answers `entries` with, in text, offered no tools: one request; `nil` when it
     /// gives no answer.
-    public func answer(_ entries: [Transcript.Entry]) async throws -> String? {
+    public func answer(_ entries: [ModelEntry]) async throws -> String? {
         let stream = stream(
             request: ModelRequest(input: entries, entries: entries), tools: [], authority: FullAuthority(),
             generating: String.self, purpose: .generation)

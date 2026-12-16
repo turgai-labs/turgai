@@ -119,15 +119,17 @@ extension PersonListsTests {
             try await ann.send(.join, to: room)
 
             try await family.notify(chat, "Tea's ready")
-            #expect(
-                await heard.changes(1) == [
-                    .conversation(address, .notice(conversationID: chat, turnID: nil, text: "Tea's ready"))
-                ])
+            // Its space's notice is a message as any other, said by the space.
+            let notices = await heard.changes(1).compactMap { change -> String? in
+                guard case .conversation(address, .said(let message)) = change, message.by == .space else { return nil }
+                return message.text
+            }
+            #expect(notices == ["Tea's ready"])
 
-            // No longer followed, it's heard no more: no one took it, so whoever told it tries again.
+            // No longer followed, it's heard no more: what's said then is kept for whoever follows next.
             _ = try await ann.unfollow(.conversation(address), from: connection)
-            await #expect(throws: ConversationActorError.noConnection) { try await family.notify(chat, "Again") }
-            #expect(await heard.changes(2).count == 1)
+            try await family.notify(chat, "Again")
+            #expect(await heard.said(2) == ["Tea's ready"])
             try await ann.disconnect(connection)
         }
     }
@@ -160,7 +162,7 @@ extension PersonListsTests {
             try await ann.send(.message(Said(text: "Dinner at 7", to: [.person(Person(UserID.bob))])), to: room)
 
             let said = await heard.changes(1).compactMap { change -> String? in
-                guard case .conversation(address, .said(let message, _)) = change else { return nil }
+                guard case .conversation(address, .said(let message)) = change else { return nil }
                 return message.text
             }
             #expect(said == ["Dinner at 7"])
@@ -192,7 +194,7 @@ extension PersonListsTests {
             try await ann.send(.message(Said(text: "Dinner at 7", to: [.person(Person(UserID.bob))])), to: room)
 
             let said = await heard.changes(1).compactMap { change -> String? in
-                guard case .conversation(address, .said(let message, _)) = change else { return nil }
+                guard case .conversation(address, .said(let message)) = change else { return nil }
                 return message.text
             }
             #expect(said == ["Dinner at 7"])
@@ -250,15 +252,14 @@ extension PersonListsTests {
             // A conversation whose bot answered while no one followed it.
             let chat = ConversationID(channel: ChannelID("turgai"), externalAddress: .init(UUID().uuidString))
             let ann = Person(UserID.ann)
-            let asked = InboundMessage(
-                conversationID: chat, participantID: ParticipantID(channel: chat.channel, rawValue: ann.id),
-                person: ann, text: "Dinner?", receivedAt: Date())
-            let turnID = RoundID()
             let bot = TurgaiConversations.BotID(helper.id)
+            let asked = TurgaiConversations.Message(
+                conversationID: chat, by: .participant(.person(ann)), text: "Dinner?", at: Date())
+            let reply = TurgaiConversations.Message(
+                conversationID: chat, by: .participant(.bot(bot)), text: "Pasta", at: Date(), replyingTo: [asked.id])
             let journal = Conversation.persistenceID(for: chat, in: id.address)
             let events: [ConversationEvent] = [
-                .started, .joined(.bot(bot)), .joined(.person(ann)), .said(asked, answeredIn: turnID),
-                .replied(BotReply(turnID: turnID, bot: bot, reply: ConversationReply("Pasta")!, at: Date())),
+                .started, .joined(.bot(bot)), .joined(.person(ann)), .said(asked), .delivered(asked.id), .said(reply),
             ]
             for (number, event) in events.enumerated() {
                 try await store.persistEvent(event, id: journal, sequenceNumber: Int64(number + 1), tags: [])
@@ -272,11 +273,11 @@ extension PersonListsTests {
             try await user.send(.join, to: try await family.conversation(chat, for: .ann))
 
             let replies = await heard.changes(1).compactMap { change -> String? in
-                guard case .conversation(address, .reply(.finished(_, _, let text, _))) = change else { return nil }
-                return text
+                guard case .conversation(address, .said(let message)) = change else { return nil }
+                return message.text
             }
             #expect(replies == ["Pasta"])
-            #expect(await delivered(turnID, in: journal, of: store))
+            #expect(await delivered(reply.id, in: journal, of: store))
             try await user.disconnect(connection)
         }
     }
@@ -312,23 +313,23 @@ extension PersonListsTests {
             try await ann.send(
                 .message(Said(text: "Dinner at 7", to: [.person(Person(UserID.bob))], through: through)), to: room)
 
-            #expect(await bobHeard.changes(1).count == 1)
-            #expect(await annHeard.changes(1).isEmpty)
+            #expect(await bobHeard.said(1) == ["Dinner at 7"])
+            #expect(await annHeard.said(1).isEmpty)
             try await ann.disconnect(annsApp)
             try await bob.disconnect(bobsApp)
         }
     }
 }
 
-/// Whether `turnID`'s reply is kept as delivered in `journal`, once it is, or after two seconds:
-/// it's kept a moment after it's taken.
-private func delivered(_ turnID: RoundID, in journal: String, of store: MemoryEventStore) async
+/// Whether the message `message` is kept as delivered in `journal`, once it is, or after two
+/// seconds: it's kept a moment after it's taken.
+private func delivered(_ message: MessageID, in journal: String, of store: MemoryEventStore) async
     -> Bool
 {
     for _ in 0..<100 {
         do {
             let events: EventStream<ConversationEvent> = try await store.eventStream(id: journal, fromSequenceNumber: 0)
-            for try await envelope in events where envelope.event == .replyDelivered(turnID) { return true }
+            for try await envelope in events where envelope.event == .delivered(message) { return true }
         } catch {
             Issue.record(error)
             return false
@@ -351,6 +352,14 @@ private actor Heard {
     func changes(_ count: Int) async -> [UserChange] {
         for _ in 0..<100 where changes.count < count { try? await Task.sleep(for: .milliseconds(20)) }
         return changes
+    }
+
+    /// What was said in the conversations it follows, once there are `count` such things, or after
+    /// two seconds.
+    func said(_ count: Int) async -> [String] {
+        var said: [String] { changes.compactMap { if case .conversation(_, .said(let message)) = $0 { message.text } else { nil } } }
+        for _ in 0..<100 where said.count < count { try? await Task.sleep(for: .milliseconds(20)) }
+        return said
     }
 }
 

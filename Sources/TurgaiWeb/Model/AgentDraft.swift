@@ -127,10 +127,13 @@ extension AgentDraft {
         guard let modelName = ModelName(checked.model.rawValue) else {
             throw FormValidationError.invalidValue("model")
         }
-        let model = BotModel(location: checked.configuration, name: modelName)
+        // A new bot's model answers in text; a saved one's keeps what it can do.
+        let model = BotModel(
+            location: checked.configuration, name: modelName, abilities: saved?.model.abilities ?? [.text])
         let bot =
-            saved.map { TurgaiAgents.Bot(id: $0.id, name: botName, instructions: instructions, model: model) }
-            ?? TurgaiAgents.Bot(name: botName, instructions: instructions, model: model)
+            saved.map {
+                TurgaiAgents.Bot(id: $0.id, name: botName, instructions: instructions, models: $0.models(with: model))
+            } ?? TurgaiAgents.Bot(name: botName, instructions: instructions, models: NonEmpty(model))
         return (bot, checked.newKey)
     }
 }

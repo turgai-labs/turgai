@@ -127,3 +127,25 @@ public struct NotASpaceReference: Error, Codable, Sendable, Equatable, CustomStr
 
     public var description: String { "this reference isn't to a space" }
 }
+
+/// What a participant is doing now, in a conversation, as it says while it does it: told to whoever
+/// reads it, never kept, and never said in the conversation.
+public struct ParticipantStatus: Hashable, Codable, Sendable {
+    public enum Doing: Hashable, Codable, Sendable {
+        /// Nothing, now.
+        case idle
+        case thinking
+        case typing
+        /// Something it says, such as the tool it's using.
+        case working(String)
+    }
+
+    /// The conversation it's doing it in.
+    public let place: ConversationAddress
+    public let doing: Doing
+
+    public init(_ doing: Doing, in place: ConversationAddress) {
+        self.doing = doing
+        self.place = place
+    }
+}

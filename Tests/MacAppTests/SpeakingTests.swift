@@ -14,7 +14,7 @@ struct ChatModeTests {
     private func store() -> TestStoreOf<ChatFeature> {
         TestStore(
             initialState: ChatFeature.State(
-                connection: .connected(botID: BotID(rawValue: "conversation")), open: .told(dinner))
+                connection: .connected, open: .told(dinner))
         ) {
             ChatFeature()
         }
@@ -60,7 +60,7 @@ struct SpeakingTests {
     /// Signed in, with the conversation open and nothing held in it.
     private var withDinnerOpen: Workspace.State {
         var state = Workspace.State()
-        state.chat = ChatFeature.State(connection: .connected(botID: BotID(rawValue: "conversation")), open: .told(dinner))
+        state.chat = ChatFeature.State(connection: .connected, open: .told(dinner))
         return state
     }
 
@@ -169,7 +169,7 @@ struct SpeakingTests {
         state.spaces.lists = .loaded(SpacesFeature.Lists(spaces: [Self.space], conversations: []))
         state.spaces.shownSpaceID = Self.space.id
         let new = Conversation(
-            id: dinner, botID: BotID(rawValue: "conversation"), title: nil, spaceID: Self.space.id, people: 1)
+            id: dinner, title: nil, spaceID: Self.space.id, people: 1)
         let store = store(state, ended: LockIsolated(0))
         store.dependencies.server.startConversation = { _ in new }
 
@@ -234,7 +234,7 @@ struct SpeakingTests {
     /// The conversation says it's ready, as it's joined.
     private static func ready(_ id: ConversationID) -> LiveEvent {
         LiveEvent(
-            payload: .ready(conversationID: id, botID: BotID(rawValue: "conversation"), status: .idle, you: "ann"))
+            payload: .ready(conversationID: id, you: "ann"))
     }
 
     private static let space = SpaceSummary(

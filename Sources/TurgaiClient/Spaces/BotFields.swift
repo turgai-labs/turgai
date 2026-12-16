@@ -7,7 +7,7 @@ import TurgaiModels
 /// A bot's fields: its name; its instructions; where its model runs and which, picked from what the
 /// provider offers or typed; and, for a server of your own, how much the model reads.
 package struct BotFields: View {
-    @Bindable package var store: StoreOf<BotForm>
+    @Bindable package var store: StoreOf<BotDraft>
 
     package var body: some View {
         Column(.items) {
@@ -38,11 +38,11 @@ package struct BotFields: View {
 /// picked from what the provider offers or typed; under them, what asking the provider says.
 private struct BotModelFields: View {
     /// The form as it is: what the fields show.
-    let form: BotForm.State
+    let form: BotDraft.State
     @Binding var provider: ModelProvider
     @Binding var address: String
     @Binding var apiKey: String
-    @Binding var modelPick: BotForm.State.ModelPick
+    @Binding var modelPick: BotDraft.State.ModelPick
     @Binding var model: String
 
     var body: some View {
@@ -65,10 +65,10 @@ private struct BotModelFields: View {
             LabelledField("Model") {
                 Picker("Model", selection: $modelPick) {
                     ForEach(form.suggestedModels, id: \.self) { model in
-                        Text(model).tag(BotForm.State.ModelPick.listed(model))
+                        Text(model).tag(BotDraft.State.ModelPick.listed(model))
                     }
                     Divider()
-                    Text("Other…").tag(BotForm.State.ModelPick.other)
+                    Text("Other…").tag(BotDraft.State.ModelPick.other)
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
@@ -86,7 +86,7 @@ private struct BotModelFields: View {
 /// What asking the provider for its models says: a moment while it's asked, or why it couldn't be.
 private struct ModelsStatus: View {
     /// The provider's models, as they're asked for.
-    let models: BotForm.Models
+    let models: BotDraft.Models
     let note: String?
 
     var body: some View {

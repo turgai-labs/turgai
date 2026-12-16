@@ -47,7 +47,21 @@ struct Answering: Equatable, Sendable {
         case waits
     }
 
+    /// How its agent is asked to answer.
+    enum Asking: Equatable, Sendable {
+        case text
+        case aloud
+    }
+
+    /// How a bot asks its agent to answer what's made as `kind` says: aloud, what's spoken, when
+    /// one of its models talks, as `talks` says; in text, anything else.
+    static func asking(_ kind: Round.Kind, talks: Bool) -> Asking {
+        kind == .spoken && talks ? .aloud : .text
+    }
+
     let behalf: Party
+    /// How what it started with was made: what it's given after is answered the same way.
+    let kind: Round.Kind
     /// The rounds given to its agent that haven't ended, in the order given.
     private(set) var open: [Round]
     /// The agent's turns under way: which rounds each answers, as the agent says it took them.
@@ -56,12 +70,38 @@ struct Answering: Equatable, Sendable {
     private(set) var showing: Hail.TurnID?
     /// The rounds shown as started.
     private(set) var started: Set<Round.ID>
+    /// Whether whoever it answers is giving it pieces of what they're saying: it isn't finished
+    /// while they are.
+    private(set) var given = false
+    /// The agent's turns whose reply has bytes besides its text already.
+    private var sounding: Set<Hail.TurnID> = []
 
     /// Answering started with `round`, which is shown as started as it's taken.
     init(_ round: Round) {
         self.behalf = round.behalf
+        self.kind = round.kind
         self.open = [round]
         self.started = [round.id]
+    }
+
+    /// Answering started with what `behalf` is giving it in bytes, made as `kind` says.
+    init(hearing behalf: Party, kind: Round.Kind) {
+        self.behalf = behalf
+        self.kind = kind
+        self.open = []
+        self.started = []
+        self.given = true
+    }
+
+    /// Whoever it answers is giving it pieces of what they're saying.
+    mutating func hears() {
+        given = true
+    }
+
+    /// They've said all they will: finished, when nothing is open.
+    mutating func heardAll() -> [Effect] {
+        given = false
+        return open.isEmpty && turns.isEmpty ? [.finish] : []
     }
 
     /// Where `round` goes, as `answering` and what's `waiting` are.
@@ -82,12 +122,25 @@ struct Answering: Equatable, Sendable {
     /// which rounds a turn answers; its reply, or its failure, ends them all; the rest is shown
     /// under the turn's first round. Once the agent is idle and no round is open, it's finished.
     /// Refused when a call's refusal carries a request that doesn't read.
-    mutating func saw(_ update: AgentRunUpdate<AgentReply>) throws -> [Effect] {
+    mutating func saw<Answer: BotAnswer>(_ update: AgentRunUpdate<Answer>) throws -> [Effect] {
         switch update.event {
-        case .received(let input, _):
-            guard let round = input.id.flatMap(Round.ID.init), open.contains(where: { $0.id == round }),
-                turns[update.turn]?.rounds.contains(round) != true
-            else { return [] }
+        case .received(let input, let at):
+            guard let round = input.id.flatMap(Round.ID.init) else { return [] }
+            guard open.contains(where: { $0.id == round }) else {
+                // No round it gave: what its agent made of what it was given in bytes, whole. It's
+                // theirs, said, and a round as any other, which shows it started when it's its
+                // turn's first.
+                let heard = Round(
+                    id: round,
+                    opening: .said(Round.Message(id: round.rawValue, text: input.content.asText, at: at, kind: kind)),
+                    behalf: behalf)
+                open.append(heard)
+                turns[update.turn, default: Shown()].rounds.append(round)
+                let begins = turns[update.turn]?.rounds.first == round
+                started.insert(round)
+                return [.tell(.heard(heard))] + (begins ? [.tell(.started(round))] : [])
+            }
+            guard turns[update.turn]?.rounds.contains(round) != true else { return [] }
             turns[update.turn, default: Shown()].rounds.append(round)
             // A turn's first round shows it started, unless it showed that as it was taken.
             guard turns[update.turn]?.rounds.first == round, started.insert(round).inserted else { return [] }
@@ -111,14 +164,32 @@ struct Answering: Equatable, Sendable {
 
         case .runFailed(let error, let at):
             guard let rounds = turns[update.turn].flatMap({ Rounds($0.rounds) }), !close(rounds).isEmpty
-            else { return [] }
+            else {
+                // What it was given in bytes couldn't be made out: nothing was said to answer, and
+                // its room is told why.
+                guard given, turns[update.turn] == nil, error != .cancelled else { return [] }
+                given = false
+                return [.tell(.notice("Couldn't make it out: \(ConversationBot.failureWords(for: error))"))]
+            }
             let reason: Failure.Reason =
                 error == .cancelled ? .stopped : .model(ConversationBot.failureWords(for: error))
             return [.tell(.failed(Failure(reason: reason, rounds: rounds, at: at))), .answered(rounds)]
 
         case .idle:
             turns[update.turn] = nil
-            return open.isEmpty ? [.finish] : []
+            sounding.remove(update.turn)
+            return open.isEmpty && !given ? [.finish] : []
+
+        case .modelOutputAdded(let part, _, _):
+            // Bytes of the reply besides its text, such as the next stretch of it said aloud: its
+            // room's, as they come, the first saying what they are.
+            guard let round = turns[update.turn]?.rounds.first, case .audio(let audio) = part,
+                case .pcm16(let rate, _) = audio.format, let data = audio.source.data
+            else { return [] }
+            let bytes: Round.Bytes =
+                sounding.insert(update.turn).inserted
+                ? .first(data, of: "audio/pcm;rate=\(rate.hertz)", final: false) : .more(data, final: false)
+            return [.tell(.progress(round, .added(bytes)))]
 
         case .runStarted, .runCompleted, .modelOutputGenerated, .modelOutputDiscarded, .modelOutputPartialUpdated,
             .toolRequested, .toolCompleted, .status, .reasoning:

@@ -113,12 +113,7 @@ extension MemoryRelation: Generable {
 public enum MemoryExtractionService {
     public static func extract(endpoint: any ModelEndpoint, input: ExtractionInput) async throws -> MemoryReport {
         let shown = MemoryPassInput(input)
-        let entries: [Transcript.Entry] = [
-            .prompt(
-                .init(segments: [
-                    .structure(.init(source: String(describing: MemoryPassInput.self), content: shown.generatedContent))
-                ]))
-        ]
+        let entries: [ModelEntry] = [.prompt(Content(structured: shown))]
 
         let stream = endpoint.stream(
             request: ModelRequest(input: entries, entries: entries),

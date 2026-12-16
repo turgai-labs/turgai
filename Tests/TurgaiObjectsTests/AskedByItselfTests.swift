@@ -33,11 +33,11 @@ struct AskedByItselfTests {
         let turn = PlannerTurn()
         let store = MemoryEventStore()
         let workspace = FileManager.default.temporaryDirectory.appendingPathComponent("turgai-itself-\(UUID())").path
-        let agents = try HailRuntimeConfiguration(contextWindow: 16_384).makeAgentRuntimePlugin(
+        let agents = try HailRuntimeConfiguration().makeAgentRuntimePlugin(
             workspaceRoot: workspace,
             spawnConfigProvider: { AgentSpawnConfig(agentID: $0) },
             modelEndpointProvider: { _, _ in turn },
-            modelSelectionProvider: { _, _ in ModelConfiguration(model: try AgentModel("ollama/test")) },
+            modelSelectionProvider: { _, _ in NonEmpty<[Model]>(Model(id: try AgentModel("ollama/test"), abilities: [.text])) },
             authority: { _ in TurgaiAuthority() })
         let installing: @Sendable (inout ClusterSystemSettings) -> Void = { $0.plugins.install(plugin: agents) }
         try await withClusterSystem("objects", store: store, hostsVirtualActors: true, installing: installing) {

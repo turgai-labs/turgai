@@ -11,14 +11,12 @@ import TurgaiAgents
 struct HailRuntimeTests {
     @Test
     func runtimeInstallsContextCompactor() async throws {
-        let configuration = HailRuntimeConfiguration(
-            contextWindow: 131_072
-        )
+        let configuration = HailRuntimeConfiguration()
         let plugin = try configuration.makeAgentRuntimePlugin(
             workspaceRoot: "/tmp/turgai-test-workspace",
             spawnConfigProvider: { AgentSpawnConfig(agentID: $0) },
             modelSelectionProvider: { _, _ in
-                ModelConfiguration(model: try AgentModel("ollama/test"))
+                NonEmpty<[Model]>(Model(id: try AgentModel("ollama/test"), abilities: [.text]))
             },
             authority: { _ in FullAuthority() }
         )

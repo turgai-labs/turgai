@@ -50,11 +50,15 @@ func respond(
             try await writeOpened(
                 conversation, for: person, on: writer, names: conversation.names, dependencies: dependencies)
             try await topics.show(conversation) { event in
+                let author: ParticipantSummary? =
+                    switch event {
+                    case .said(let message): try await author(of: message, names: conversation.names)
+                    case .writing(_, _, let writer): try await conversation.names.summary(of: writer)
+                    default: nil
+                    }
                 guard
                     let shownEvent = PublicChatEvent(
-                        event: event, publicConversationID: conversation.publicID,
-                        author: try await author(
-                            of: event, answeredBy: conversation.bot?.id, names: conversation.names)
+                        event: event, publicConversationID: conversation.publicID, author: author
                     ).event
                 else { return }
                 try await writer.write(shownEvent)

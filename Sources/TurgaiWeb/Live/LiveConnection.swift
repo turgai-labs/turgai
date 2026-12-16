@@ -1,5 +1,6 @@
 import Crypto
 import DistributedCluster
+import DistributedActorSequence
 import DurableWorkflows
 import EventSourcing
 import HTTPTypes
@@ -11,6 +12,7 @@ import Mosaic
 import NIOCore
 import TurgaiAccounts
 import TurgaiAgents
+import TurgaiBots
 import TurgaiCalls
 import TurgaiConversations
 import TurgaiEssentials
@@ -60,6 +62,9 @@ actor LiveConnection {
     }
     /// The conversations the person follows through this socket, as their space gave them.
     private var rooms: [ConversationAddress: TurgaiConversations.Conversation] = [:]
+    /// Who of each conversation it shows it reads what they're doing of, while they say: one reading
+    /// each, so none is read twice, and each stopped as the conversation is.
+    private var reading: [ConversationAddress: [Participant: Task<Void, Never>]] = [:]
 
     init(for person: TurgaiPeople.UserID, on system: ClusterSystem, writer: PublicChatSocketWriter) async throws {
         self.person = person
@@ -151,6 +156,23 @@ actor LiveConnection {
         if try await user.follow(.conversation(address), from: connection).following == .started {
             try await user.send(.join, to: room)
         }
+        // What the others in it are doing, from now on: its people, who are awake while they're
+        // around; its bots only as something wakes them.
+        read(try await others(in: room).filter { if case .person = $0 { true } else { false } }, in: address)
+    }
+
+    /// The person doing what `status` says in `conversation`, one it follows: nothing when it doesn't.
+    func doing(_ status: TurgaiModels.ParticipantStatus, in conversation: APIConversation) async throws {
+        let address = conversation.domainID.address(in: conversation.space.address)
+        guard shown[address] != nil else { return }
+        let doing: TurgaiCalls.ParticipantStatus.Doing =
+            switch status {
+            case .idle: .idle
+            case .thinking: .thinking
+            case .typing: .typing
+            case .working(let what): .working(what)
+            }
+        try await user.doing(doing, in: address)
     }
 
     /// The person saying `message` in `conversation`, one it follows: nothing when it doesn't.
@@ -169,6 +191,7 @@ actor LiveConnection {
 
     private func stopShowing(_ conversation: ConversationAddress, from connection: UserConnection) async throws {
         shown[conversation] = nil
+        stopReading(conversation)
         if try await user.unfollow(.conversation(conversation), from: connection) == .stopped {
             try await disconnect(conversation)
         }
@@ -196,6 +219,7 @@ actor LiveConnection {
         for already in joined.values { await already.followed.leave() }
         joined = [:]
         shown = [:]
+        for conversation in Array(reading.keys) { stopReading(conversation) }
         conversations = [:]
     }
 
@@ -205,7 +229,10 @@ actor LiveConnection {
     func tell(_ change: UserChange) async throws {
         // What happens in the conversation it shows, while it's that one.
         if case .conversation(let conversation, let event) = change {
-            if let telling = shown[conversation] { try await telling(event) }
+            if let telling = shown[conversation] {
+                try await telling(event)
+                await readStatuses(after: event, in: conversation)
+            }
             return
         }
         for (topic, already) in joined where already.followed.topic == change.topic {
@@ -221,27 +248,118 @@ actor LiveConnection {
     }
 }
 
+extension LiveConnection {
+    /// Who's in `room` besides the person.
+    fileprivate func others(in room: TurgaiConversations.Conversation) async throws -> [Participant] {
+        let me = Participant.person(Person(person))
+        return try await room.reading(by: Person(person)).participants.filter { $0 != me }
+    }
+
+    /// Who to read after `event`, as it wakes them: everyone else in it once a person says something
+    /// in it, which a bot may answer; a bot that writes; a person who joins. Whoever's read already
+    /// goes on being read; one whose reading ended, as they went to sleep, is read again at the next.
+    fileprivate func readStatuses(after event: OutboundEvent, in address: ConversationAddress) async {
+        let participants: [Participant]
+        switch event {
+        case .said(let message) where message.by.person != nil:
+            guard let room = rooms[address] else { return }
+            do {
+                participants = try await others(in: room)
+            } catch {
+                log.debug("Who's in a conversation wasn't read", metadata: ["error": "\(error)"])
+                return
+            }
+        case .writing(_, _, .bot(let bot)):
+            participants = [.bot(bot)]
+        case .joined(_, .person(let joined)) where joined != Person(person):
+            participants = [.person(joined)]
+        default:
+            return
+        }
+        read(participants, in: address)
+    }
+
+    /// What each of `participants` is doing in the conversation at `address`, shown as they say it,
+    /// read on the person's behalf, as anything they follow is.
+    fileprivate func read(_ participants: [Participant], in address: ConversationAddress) {
+        guard let conversation = conversations.values.first(where: { $0.domainID.address(in: $0.space.address) == address })
+        else { return }
+        for participant in participants where reading[address]?[participant] == nil {
+            reading[address, default: [:]][participant] = Task { [weak self, system, log, person] in
+                do {
+                    let space = try await Space.identified(by: conversation.space, on: system)
+                    let chain = CallChain.start(try await space.scope(of: person), in: nil)
+                    try await CallChain.$current.withValue(chain) {
+                        // Each shown as it changes: not again while it's the same.
+                        var shown: TurgaiCalls.ParticipantStatus.Doing?
+                        func show(_ doing: TurgaiCalls.ParticipantStatus.Doing) async throws {
+                            guard doing != shown else { return }
+                            shown = doing
+                            try await self?.show(doing, of: participant, in: conversation)
+                        }
+                        switch participant {
+                        case .bot(let bot):
+                            // What a bot does is what its agent in the conversation does.
+                            let agent = try await ConversationBot.agent(
+                                of: Role(bot.rawValue), in: conversation.domainID, of: conversation.space.address,
+                                on: system)
+                            for try await activity in agent {
+                                if let doing = TurgaiCalls.ParticipantStatus.Doing(activity) { try await show(doing) }
+                            }
+                        case .person(let other):
+                            let reached = try await User.identified(by: try TurgaiPeople.UserID(other), on: system)
+                            for try await status in reached where status.place == address {
+                                try await show(status.doing)
+                            }
+                        }
+                    }
+                } catch {
+                    log.debug("A participant's statuses ended", metadata: ["error": "\(error)"])
+                }
+                await self?.stoppedReading(participant, in: address)
+            }
+        }
+    }
+
+    /// `doing`, what `participant` is doing in `conversation`, shown on its socket.
+    private func show(
+        _ doing: TurgaiCalls.ParticipantStatus.Doing, of participant: Participant, in conversation: APIConversation
+    ) async throws {
+        let status: TurgaiModels.ParticipantStatus =
+            switch doing {
+            case .idle: .idle
+            case .thinking: .thinking
+            case .typing: .typing
+            case .working(let what): .working(what)
+            }
+        try await writer.write(
+            .init(payload: .status(conversationID: conversation.publicID, by: ParticipantRef(participant), status: status)))
+    }
+
+    private func stoppedReading(_ participant: Participant, in address: ConversationAddress) {
+        reading[address]?[participant] = nil
+    }
+
+    fileprivate func stopReading(_ address: ConversationAddress) {
+        for task in reading.removeValue(forKey: address)?.values ?? [:].values { task.cancel() }
+    }
+}
+
 /// The conversation an app calls `id`, as Turgai's apps' conversations are kept.
 func domainID(of id: TurgaiModels.ConversationID) -> TurgaiConversations.ConversationID {
     TurgaiConversations.ConversationID(channel: turgaiChannel, externalAddress: .init(id.rawValue))
 }
 
 /// What an app's connection is sent as it opens `conversation` for `person`: that it's open, and
-/// what's been said in it. The agent's turns, its tool calls, are read over HTTP, one as it's asked
-/// for.
+/// what's been said in it, with who read what. A bot's work, its tool calls, is read over HTTP, a
+/// piece as it's asked for.
 func writeOpened(
     _ conversation: APIConversation, for person: TurgaiPeople.UserID, on writer: PublicChatSocketWriter,
     names: ParticipantNames, dependencies: TurgaiRouteDependencies
 ) async throws {
     let space = try await conversation.reached(on: dependencies.system)
-    let history = try await publicAPIMessages(
-        try await space.history(of: conversation.domainID, for: person), names: names)
-    let status = try await space.status(of: conversation.domainID, for: person)
-    try await writer.write(
-        .init(
-            payload: .ready(
-                conversationID: conversation.publicID, botID: conversation.bot.map { .init(rawValue: $0.id.role) },
-                status: publicConversationStatus(status), you: person.key)))
+    let history = try await publicAPIMessages(of: conversation.domainID, in: space, for: person, names: names)
+    try await writer.write(.init(payload: .ready(conversationID: conversation.publicID, you: person.key)))
     try await writer.write(.init(payload: .history(conversationID: conversation.publicID, messages: history)))
 }
 
@@ -267,16 +385,18 @@ func say(
         return
     }
     do {
-        // Whoever it's said to is in it from then on: anyone in it may add someone from its space.
+        // Whoever it's said to is in it from then on, person or bot: anyone in it may add someone
+        // from its space, and one of its bots who may use them.
         let space = try await conversation.reached(on: system)
-        for case .person(let mentioned) in to {
-            try await space.add(.person(mentioned), to: conversation.domainID, by: person)
+        for mentioned in to {
+            try await space.add(mentioned, to: conversation.domainID, by: person)
         }
         try await topics.say(
             .message(
                 Said(
                     id: .init(rawValue: request.id.rawValue), text: text, to: Set(to),
-                    context: request.context.facts.map(MessageFact.init))),
+                    context: request.context.facts.map(MessageFact.init),
+                    kind: request.kind == .spoken ? .spoken : .written)),
             in: conversation)
     } catch {
         system.log.warning(

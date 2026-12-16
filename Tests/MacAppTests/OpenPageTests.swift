@@ -17,7 +17,7 @@ struct OpenPageTests {
     private var menu: PageAddress { PageAddress(space: family, page: MadeObjectID(rawValue: "menu")) }
     private var dinner: Conversation {
         Conversation(
-            id: ConversationID(rawValue: "dinner"), botID: BotID(rawValue: "conversation"), title: "Dinner",
+            id: ConversationID(rawValue: "dinner"), title: "Dinner",
             spaceID: family, people: 1)
     }
 

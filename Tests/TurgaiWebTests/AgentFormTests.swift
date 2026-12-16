@@ -16,12 +16,12 @@ struct AgentFormTests {
     init() throws {
         bot = Bot(
             name: BotName("Helper")!, instructions: "Answer briefly.",
-            model: BotModel(
+            models: NonEmpty(BotModel(
                 location: .server(
                     ModelServer(
                         software: .openAICompatible(.responses), address: server, key: .new(),
                         context: .providers(.said(try ContextWindow(tokens: 32_768))))),
-                name: ModelName("qwen3")!))
+                name: ModelName("qwen3")!, abilities: [.text])))
     }
 
     private let family = SpaceID()

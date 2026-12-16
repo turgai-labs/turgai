@@ -99,10 +99,10 @@ private func configure(_ settings: inout ClusterSystemSettings, store: MemoryEve
 func ollamaBot(_ name: String) -> Bot {
     Bot(
         name: BotName(name)!, instructions: "",
-        model: BotModel(
+        models: NonEmpty(BotModel(
             location: .server(
                 ModelServer(software: .ollama, address: .localOllama, key: nil, context: .chosen(.standard))),
-            name: ModelName("llama3")!))
+            name: ModelName("llama3")!, abilities: [.text])))
 }
 
 /// A space called `name`, made by `maker` with `bot` its first bot, which each of `others` then

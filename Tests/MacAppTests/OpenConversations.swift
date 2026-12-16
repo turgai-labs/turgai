@@ -7,15 +7,16 @@ extension ChatFeature.OpenConversation {
     /// `id`, open and told what was said in it, `messages`, by `today`.
     static func told(
         _ id: ConversationID, _ messages: [Message] = [], participants: [ParticipantSummary] = [],
-        you: String? = nil, pending: [SendMessageRequest] = [], turn: ChatFeature.Turn? = nil,
-        today: Date = .distantPast
+        you: String? = ParticipantSummary.you.id, pending: [SendMessageRequest] = [], writing: [Message] = [],
+        working: String? = nil, today: Date = .distantPast
     ) -> Self {
         var open = Self(id: id)
         open.history = .loaded(ChatFeature.History(messages: messages, today: today))
         open.participants = participants
         open.you = you
         open.pending = pending
-        open.turn = turn
+        open.writing = writing
+        open.working = working
         return open
     }
 
@@ -39,6 +40,11 @@ extension ChatFeature.State {
         self.open = open
         self.draft = draft
     }
+}
+
+extension ParticipantSummary {
+    /// Whoever the tests' app is, when they don't say.
+    static let you = ParticipantSummary(kind: .person, id: "you", name: "You")
 }
 
 extension SpaceSummary {

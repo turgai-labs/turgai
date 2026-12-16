@@ -158,7 +158,7 @@ actor SpaceChats<Provider: IntegrationProvider> {
     }
 
     /// Something of its own told to the chat `conversationID`: a command's answer, or a greeting.
-    private func tell(_ text: String, buttons: [OutboundAction] = [], in conversationID: ConversationID) async {
+    private func tell(_ text: String, buttons: [MessageAction] = [], in conversationID: ConversationID) async {
         _ = await provider.show(
             .notice(text, of: nil, buttons: buttons.map { ChatButton(label: $0.label, command: $0.command) }),
             in: ChatID(rawValue: conversationID.externalAddress.rawValue))
@@ -198,9 +198,9 @@ actor SpaceChats<Provider: IntegrationProvider> {
             try await User.identified(by: writer, on: actorSystem).send(
                 .message(
                     Said(
-                        // The message whose round is its answer, as its platform names that: said
-                        // again, it's the same, and what's shown of the answer finds it.
-                        id: MessageID(opening: RoundID(rawValue: message.answer.rawValue)),
+                        // Named as its platform names its answer: said again, it's the same, and
+                        // what answers it finds it.
+                        id: MessageID(rawValue: message.answer.rawValue),
                         channelMessageID: ChannelMessageID(rawValue: message.id.rawValue),
                         author: MessageAuthor(displayName: message.by.displayName, handle: message.by.handle),
                         text: message.text,
@@ -262,8 +262,8 @@ actor SpaceChats<Provider: IntegrationProvider> {
         let answer: CommandAnswer
         switch name {
         case "reset": return try await space.reset(conversationID, by: person)
-        case "context": return try await space.showContext(in: conversationID, for: person)
-        case "diagnose": return try await space.showDiagnostics(in: conversationID, for: person)
+        case "context": return try await space.showContext(of: nil, in: conversationID, for: person)
+        case "diagnose": return try await space.showDiagnostics(of: nil, in: conversationID, for: person)
         case "reminders": answer = try await space.command(.reminders, in: conversationID, for: person)
         case "tasks": answer = try await space.command(.tasks, in: conversationID, for: person)
         case "pause-task":
@@ -359,10 +359,10 @@ struct NotAChatUser: Error, CustomStringConvertible {
 // MARK: A conversation's words, as a chat's
 
 extension AnswerID {
-    /// The answer a chat is shown for the conversation's round `round`: under the same id, which is
-    /// the id of the message that opened it.
-    init(_ round: RoundID) {
-        self.init(rawValue: round.rawValue)
+    /// The answer a chat is shown for the message `message`: under the message's own id, which
+    /// the chat named it by.
+    init(_ message: MessageID) {
+        self.init(rawValue: message.rawValue)
     }
 }
 
@@ -371,50 +371,38 @@ extension Showing {
     /// as what people say, which is shown where they said it.
     init?(_ event: OutboundEvent) {
         switch event {
-        case .said, .stopped, .left, .deleted:
-            return nil
-        case .reply(let reply):
-            switch reply {
-            case .step: return nil
-            case .started(_, let round): self = .started(AnswerID(round))
-            case .phase(_, let round, let phase): self = .phase(AnswerID(round), AnswerPhase(phase))
-            case .partial(_, let round, let text): self = .preview(AnswerID(round), text: text)
-            case .keepAlive(_, let round, let phase): self = .working(AnswerID(round), AnswerPhase(phase))
-            case .status(_, let round, _): self = .working(AnswerID(round), nil)
-            case .finished(_, let round, let text, _): self = .finished(AnswerID(round), text: text)
-            case .completed(_, let round): self = .ended(AnswerID(round))
-            case .failed(_, let round, let text): self = .failed(round.map(AnswerID.init), text: text)
+        case .said(let message):
+            switch message.by {
+            case .participant(.person):
+                return nil
+            case .object(let poster):
+                self = .posted(by: poster.name, text: message.text)
+            case .participant(.bot), .space:
+                let answering = message.replyingTo.first.map(AnswerID.init)
+                if let request = message.asking, !message.actions.isEmpty {
+                    self = .asked(request)
+                } else if let answering, message.actions.isEmpty {
+                    self = .finished(answering, text: message.text)
+                } else {
+                    self = .notice(
+                        message.text, of: answering,
+                        buttons: message.actions.map { ChatButton(label: $0.label, command: $0.command) })
+                }
             }
-        case .posted(_, let post):
-            self = .posted(by: post.by.name, text: post.text)
-        case .notice(_, let round, let text):
-            self = .notice(text, of: round.map(AnswerID.init), buttons: [])
-        case .noticeWithActions(_, let round, let text, let actions):
-            self = .notice(
-                text, of: round.map(AnswerID.init),
-                buttons: actions.map { ChatButton(label: $0.label, command: $0.command) })
+        case .writing(_, let message, .bot):
+            guard let answering = message.replyingTo.first, case .text(let text) = message.content else { return nil }
+            self = .preview(AnswerID(answering), text: text)
+        case .withdrawn(_, _, let replyingTo, .bot):
+            guard let answering = replyingTo.first else { return nil }
+            self = .ended(AnswerID(answering))
+        case .seen(_, let message, .bot):
+            self = .seen(AnswerID(message))
+        case .settled(_, let request, let answer, _):
+            self = .answered(request, answer)
         case .reset:
             self = .emptied
-        case .noted(_, let message):
-            // A message from elsewhere, or one its platform gave no id, has no mark here.
-            guard let id = message.channelID else { return nil }
-            self = .noted(ChatMessageID(rawValue: id.rawValue))
-        case .unnoted(_, let message):
-            guard let id = message.channelID else { return nil }
-            self = .unnoted(ChatMessageID(rawValue: id.rawValue))
-        case .asked(_, let request):
-            self = .asked(request)
-        case .answered(_, let request, let answer, _, _):
-            self = .answered(request, answer)
-        }
-    }
-}
-
-extension AnswerPhase {
-    init(_ phase: ReplyPhase) {
-        switch phase {
-        case .thinking: self = .thinking
-        case .typing: self = .typing
+        case .writing, .withdrawn, .seen, .stopped, .joined, .left, .deleted:
+            return nil
         }
     }
 }

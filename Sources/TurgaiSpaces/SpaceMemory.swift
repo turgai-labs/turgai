@@ -33,7 +33,7 @@ public struct HeardExchange: Codable, Sendable, Equatable {
 
     /// The read of `heard`, `person`'s, heard by `bot` in the conversation `conversation` of `space`.
     init(
-        _ heard: InboundMessage, of person: TurgaiPeople.UserID, by bot: TurgaiAgents.BotID, of space: SpaceID
+        _ heard: Message, of person: TurgaiPeople.UserID, by bot: TurgaiAgents.BotID, of space: SpaceID
     ) {
         self.space = space
         self.conversation = heard.conversationID
@@ -41,7 +41,7 @@ public struct HeardExchange: Codable, Sendable, Equatable {
         self.bot = bot
         self.exchange = MemorySourceID(rawValue: heard.id.rawValue)
         self.channelMessageID = heard.channelMessageID
-        self.due = heard.receivedAt.addingTimeInterval(Self.quietPeriod)
+        self.due = heard.at.addingTimeInterval(Self.quietPeriod)
     }
 
     /// One read for each exchange: heard again, it's the same read.
@@ -74,32 +74,32 @@ public struct MemoryReadWorkflow {
 public struct MemoryReadActivities {
     public init() {}
 
-    /// Reads `input` into its person's memory with the model of the bot that heard it: the
-    /// exchange is marked in its conversation when something was noted.
+    /// Reads `input` into its person's memory with the model of the bot that heard it.
     @Activity
     public func read(input: HeardExchange, context: ActivityContext) async throws -> DurableVoid {
         let system = context.system
         let agentID = ConversationBot.agentID(of: Role(input.bot.role), in: input.conversation, of: input.space.address)
-        let model = try await system.agentRuntime.modelConfiguration(for: agentID).model
-        let endpoint = try await system.agentRuntime.endpoint(for: model.identifier, agentID: agentID)
+        // Read by the agent's model for text, the one that answers.
+        guard let model = try await system.agentRuntime.models(for: agentID).model(for: .text) else {
+            throw AgentRuntimeError.configurationError("None of the agent's models can text.")
+        }
+        let endpoint = try await system.agentRuntime.endpoint(for: model.id.identifier, agentID: agentID)
         let outcome = try await MemoryExtractionService.extractAndCommit(
             endpoint: endpoint, actorSystem: system, user: try await User.identified(by: input.person, on: system),
             conversation: MemoryConversation(input.conversation), expectedLatestSourceID: input.exchange)
-        guard case .committed(let changes, _) = outcome, !changes.isEmpty else { return DurableVoid() }
-        try await Space.identified(by: input.space, on: system).noted(
-            NotedMessage(id: MessageID(rawValue: input.exchange.rawValue), channelID: input.channelMessageID),
-            in: input.conversation)
+        _ = outcome
         return DurableVoid()
     }
 }
 
 extension Space {
-    /// `message`, which its bot answered with `response` in one of its conversations: kept while
-    /// its person remembers, and read into their memory once they've been quiet, durably.
-    public distributed func heard(_ message: InboundMessage, answered response: String, by agent: Role)
+    /// `message`, a person's, which its bot answered with `response` in one of its conversations:
+    /// kept while its person remembers, and read into their memory once they've been quiet, durably.
+    public distributed func heard(_ message: Message, answered response: String, by agent: Role)
         async throws
     {
-        let person = try TurgaiPeople.UserID(message.person)
+        guard let said = message.by.person else { return }
+        let person = try TurgaiPeople.UserID(said)
         guard let bot = TurgaiAgents.BotID(role: agent.rawValue) else {
             throw NotABotsAgent(
                 agentID: ConversationBot.agentID(of: agent, in: message.conversationID, of: try made().id.address))
@@ -112,7 +112,7 @@ extension Space {
                 sourceID: MemorySourceID(rawValue: message.id.rawValue),
                 conversation: MemoryConversation(message.conversationID),
                 message: message.channelMessageID.map(MemoryMessage.init), text: message.text, response: response,
-                observedAt: message.receivedAt))
+                observedAt: message.at))
         let read = HeardExchange(message, of: person, by: bot, of: try made().id)
         try await actorSystem.workflows.start(
             type: MemoryReadWorkflow.self,
@@ -149,19 +149,19 @@ enum MemoryPresentation {
     }
 
     /// A button to forget each fact, one to turn remembering off or on, and one to forget everything.
-    static func actions(for remembered: Remembered, remembering: Remembering) -> [OutboundAction] {
+    static func actions(for remembered: Remembered, remembering: Remembering) -> [MessageAction] {
         let forgetting = remembered.facts.map { fact in
-            OutboundAction(
+            MessageAction(
                 label: "Forget " + shortened(fact.line),
                 command: "/forget-fact \(fact.id.rawValue.uuidString)")
         }
         let turning =
             switch remembering {
-            case .on: OutboundAction(label: "Turn memory off", command: "/memory-off")
-            case .off: OutboundAction(label: "Turn memory on", command: "/memory-on")
+            case .on: MessageAction(label: "Turn memory off", command: "/memory-off")
+            case .off: MessageAction(label: "Turn memory on", command: "/memory-on")
             }
         return forgetting + [turning]
-            + (remembered.isEmpty ? [] : [OutboundAction(label: "Forget everything", command: "/forget")])
+            + (remembered.isEmpty ? [] : [MessageAction(label: "Forget everything", command: "/forget")])
     }
 
     private static func shortened(_ text: String) -> String {

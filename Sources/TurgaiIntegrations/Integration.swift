@@ -160,9 +160,8 @@ public enum Showing: Hashable, Sendable {
     case asked(AccessRequest)
     /// An access request was answered.
     case answered(AccessRequest, AccessAnswer)
-    /// A message marked as noted, or its mark taken off.
-    case noted(ChatMessageID)
-    case unnoted(ChatMessageID)
+    /// What asked for the answer was read by whoever answers it.
+    case seen(AnswerID)
     /// The chat's conversation was emptied: nothing of earlier answers is kept for it.
     case emptied
 
@@ -170,7 +169,7 @@ public enum Showing: Hashable, Sendable {
     public var mustArrive: Bool {
         switch self {
         case .finished, .notice, .posted: true
-        case .started, .phase, .working, .preview, .ended, .failed, .asked, .answered, .noted, .unnoted, .emptied:
+        case .started, .phase, .working, .preview, .ended, .failed, .asked, .answered, .seen, .emptied:
             false
         }
     }
@@ -179,10 +178,10 @@ public enum Showing: Hashable, Sendable {
     public var answer: AnswerID? {
         switch self {
         case .started(let answer), .phase(let answer, _), .working(let answer, _), .preview(let answer, _),
-            .finished(let answer, _), .ended(let answer):
+            .finished(let answer, _), .ended(let answer), .seen(let answer):
             answer
         case .failed(let answer, _), .notice(_, let answer, _): answer
-        case .posted, .asked, .answered, .noted, .unnoted, .emptied: nil
+        case .posted, .asked, .answered, .emptied: nil
         }
     }
 }

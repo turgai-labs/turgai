@@ -90,13 +90,13 @@ struct ChatCallTests {
     /// What the key shows of each, the agent at work while its reply is worked on.
     @Test
     func theKeyShowsEach() {
-        func shows(_ call: ChatFeature.Call, working: ChatFeature.Turn? = nil) -> SpeakButton.Shows {
-            SpeakButton.Shows(call: call, turn: working)
+        func shows(_ call: ChatFeature.Call, answering: Bool = false) -> SpeakButton.Shows {
+            SpeakButton.Shows(call: call, answering: answering)
         }
         #expect(shows(.none) == .idle)
         #expect(shows(.gettingReady) == .thinking)
         #expect(shows(.hearing("plan")) == .listening)
-        #expect(shows(.hearing(""), working: ChatFeature.Turn()) == .thinking)
+        #expect(shows(.hearing(""), answering: true) == .thinking)
         #expect(shows(.speaking) == .speaking)
         #expect(shows(.ended) == .completed)
         #expect(shows(.failed(why: "No microphone.")) == .error)

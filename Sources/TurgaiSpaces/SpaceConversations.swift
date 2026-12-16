@@ -159,13 +159,27 @@ extension Space {
         return conversation
     }
 
-    /// Whether its bot `bot` is still its own, as `person` says something in one of its
-    /// conversations: refused when it isn't in use, or they're not in it.
-    public distributed func saying(by person: Person, answeredBy bot: TurgaiConversations.BotID?) throws -> Bool {
+    /// `person` saying something to `named` in its conversation `id`, whose bots are `bots`: refused
+    /// when it isn't in use, or they're not in it. Said to no one in particular, its main bot, who
+    /// answers that, is brought into it first when it isn't in it. Which of `bots` it no longer has.
+    public distributed func saying(
+        to named: Set<Participant>, by person: Person, in id: ConversationID,
+        among bots: Set<TurgaiConversations.BotID>
+    ) async throws -> Set<TurgaiConversations.BotID> {
         try inUse()
         _ = try permissions(of: try TurgaiPeople.UserID(person))
-        guard let bot else { return true }
-        return try made().bots[inConversations: bot] != nil
+        let space = try made()
+        let main = space.bots.main.id
+        if named.isEmpty, !bots.contains(TurgaiConversations.BotID(main)) {
+            try await conversation(id).add(.bot(TurgaiConversations.BotID(main)), by: person)
+            try await bring(main, into: id)
+        }
+        return bots.filter { space.bots[inConversations: $0] == nil }
+    }
+
+    /// Whether `bot` is its main bot, who answers what's said to no one in particular.
+    public distributed func isMain(_ bot: Role) throws -> Bool {
+        try made().bots.main.id.role == bot.rawValue
     }
 
     /// `text` told in its conversation `id`, as something it runs on its people's behalf, such as
@@ -180,11 +194,6 @@ extension Space {
         try await conversation(id).post(text, by: poster)
     }
 
-    /// `message` marked in its conversation as noted for its author's memory.
-    public distributed func noted(_ message: NotedMessage, in id: ConversationID) async throws {
-        try await conversation(id).noted(message)
-    }
-
     // MARK: Reading its conversations
 
     /// Its conversation `id`, as `person` reads it.
@@ -196,71 +205,62 @@ extension Space {
     }
 
     /// What's been said in its conversation `id`, as `person` reads it.
-    public distributed func history(of id: ConversationID, for person: TurgaiPeople.UserID) async throws
-        -> [ConversationHistoryEntry]
+    public distributed func messages(of id: ConversationID, for person: TurgaiPeople.UserID) async throws
+        -> [Message]
     {
         _ = try permissions(of: person)
-        return try await conversation(id).history(for: Person(person))
+        return try await conversation(id).messages(for: Person(person))
     }
 
-    /// Whether its conversation `id`'s bot is answering, as `person` sees it.
-    public distributed func status(of id: ConversationID, for person: TurgaiPeople.UserID) async throws
-        -> ConversationStatus
+    /// Who read each message of its conversation `id`, as `person` sees it.
+    public distributed func seen(in id: ConversationID, for person: TurgaiPeople.UserID) async throws
+        -> [MessageID: [Participant: Date]]
     {
         _ = try permissions(of: person)
-        return try await conversation(id).status(for: Person(person))
+        return try await conversation(id).seen(for: Person(person))
     }
 
-    /// What the bot of its conversation `id` did in each of its turns, step by step, as `person`,
-    /// one of its people, reads them: the earliest first. Its agent there says its own.
-    public distributed func turns(in id: ConversationID, for person: TurgaiPeople.UserID) async throws
-        -> [ConversationRound]
+    /// What its bot `bot` did in its conversation `id`, each piece of work step by step, as
+    /// `person`, one of its people, reads it: the earliest first. Its agent there says its own.
+    public distributed func work(of bot: TurgaiAgents.BotID, in id: ConversationID, for person: TurgaiPeople.UserID)
+        async throws -> [RoundRecord]
     {
         _ = try permissions(of: person)
-        let conversation = try await conversation(id)
-        _ = try await conversation.reading(by: Person(person))
-        guard let answering = try await conversation.answeringBot(),
-            let bot = try made().bots[inConversations: answering]
-        else { return [] }
-        let agent = try await ConversationBot.agent(
-            of: Role(bot.id.role), in: id, of: try made().id.address, on: actorSystem)
-        return RoundRecords.records(from: try await agent.history()).map(ConversationRound.init)
-            .sorted { $0.startedAt < $1.startedAt }
-    }
-
-    /// The bot that answers in its conversation `id`, as it has it now: none until it has started,
-    /// or once the bot has left.
-    public distributed func answeringBot(of id: ConversationID) async throws -> Bot? {
-        guard let bot = try await conversation(id).answeringBot() else { return nil }
-        return try made().bots[inConversations: bot]
+        _ = try await conversation(id).reading(by: Person(person))
+        let agent = try await ConversationBot.agent(of: Role(bot.role), in: id, of: try made().id.address, on: actorSystem)
+        return RoundRecords.records(from: try await agent.history()).sorted { $0.startedAt < $1.startedAt }
     }
 
     // MARK: Commands given in its conversations
 
-    /// What the bot of its conversation `id` holds in its context, shown to `person`, one of its
-    /// people.
-    public distributed func showContext(in id: ConversationID, for person: TurgaiPeople.UserID) async throws {
+    /// What its bot `bot`, or its main bot when none is named, holds in its context in its
+    /// conversation `id`, shown to `person`, one of its people.
+    public distributed func showContext(
+        of bot: TurgaiAgents.BotID?, in id: ConversationID, for person: TurgaiPeople.UserID
+    ) async throws {
         try inUse()
-        try await answering(in: id, for: person).showContext(for: .person(person.actor))
+        try await commanded(bot, in: id, for: person).showContext(for: .person(person.actor))
     }
 
-    /// The bot of its conversation `id` trying each of its tools, as `person`, one of its people,
-    /// asks.
-    public distributed func showDiagnostics(in id: ConversationID, for person: TurgaiPeople.UserID) async throws {
+    /// Its bot `bot`, or its main bot when none is named, trying each of its tools in its
+    /// conversation `id`, as `person`, one of its people, asks.
+    public distributed func showDiagnostics(
+        of bot: TurgaiAgents.BotID?, in id: ConversationID, for person: TurgaiPeople.UserID
+    ) async throws {
         try inUse()
-        try await answering(in: id, for: person).diagnose(for: .person(person.actor))
+        try await commanded(bot, in: id, for: person).diagnose(for: .person(person.actor))
     }
 
-    /// The bot answering in its conversation `id`, for `person`, one of its people there: refused
-    /// unless they are, or when no bot of its answers there.
-    private func answering(in id: ConversationID, for person: TurgaiPeople.UserID) async throws -> ConversationBot {
+    /// Its bot `bot`, or its main bot, in its conversation `id`, for `person`, one of its people
+    /// there: refused unless they are, or the bot isn't in it.
+    private func commanded(_ bot: TurgaiAgents.BotID?, in id: ConversationID, for person: TurgaiPeople.UserID)
+        async throws -> ConversationBot
+    {
         _ = try permissions(of: person)
-        let conversation = try await conversation(id)
-        _ = try await conversation.reading(by: Person(person))
-        guard let answering = try await conversation.answeringBot(),
-            let bot = try made().bots[inConversations: answering]
-        else { throw ConversationRefusal.notStarted }
-        return try await self.bot(bot.id, in: id)
+        let outline = try await conversation(id).reading(by: Person(person))
+        let named = try bot ?? made().bots.main.id
+        guard outline.bots.contains(TurgaiConversations.BotID(named)) else { throw ConversationRefusal.notInIt }
+        return try await self.bot(named, in: id)
     }
 }
 
@@ -284,22 +284,18 @@ extension Space {
     }
 }
 
-/// A conversation a person is in, as their list shows it: what it's called, where it is, and the
-/// agent that answers it.
+/// A conversation a person is in, as their list shows it: what it's called, and where it is.
 public struct ConversationListing: Hashable, Codable, Sendable {
     public let id: ConversationID
     public let space: SpaceID
-    /// The bot that answers in it, when it has one.
-    public let bot: TurgaiAgents.BotID?
     /// Its title, or else the first line of the first thing said in it: none until either.
     public let title: String?
     /// How many people are in it.
     public let people: Int
 
-    public init(id: ConversationID, space: SpaceID, bot: TurgaiAgents.BotID?, title: String?, people: Int) {
+    public init(id: ConversationID, space: SpaceID, title: String?, people: Int) {
         self.id = id
         self.space = space
-        self.bot = bot
         self.title = title
         self.people = people
     }
@@ -312,8 +308,7 @@ extension Space {
     {
         let outline = try await reading(id, by: person)
         return ConversationListing(
-            id: id, space: try made().id, bot: outline.bot.flatMap { TurgaiAgents.BotID(role: $0.rawValue) },
-            title: outline.title, people: outline.people)
+            id: id, space: try made().id, title: outline.title, people: outline.people)
     }
 }
 

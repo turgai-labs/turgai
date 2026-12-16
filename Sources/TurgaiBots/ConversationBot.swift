@@ -131,6 +131,12 @@ public distributed actor ConversationBot {
         return (try $BotRoom.resolve(id: try room.reference.id(on: actorSystem), using: actorSystem), room.place)
     }
 
+    /// Whether it's its space's main bot, who answers what's said to no one in particular: its
+    /// space says, as it is now.
+    public func isMain() async throws -> Bool {
+        try await access().isMain(config.name)
+    }
+
     private func access() throws -> some BotAccess {
         try $BotAccess.resolve(id: try config.access.id(on: actorSystem), using: actorSystem)
     }
@@ -149,6 +155,11 @@ public distributed actor ConversationBot {
         try await actorSystem.virtualActors.getActor(identifiedBy: config.id, dependency: config)
     }
 
+    /// It read the message `message`, as its room is told.
+    public func read(_ message: UUID) async throws {
+        try await tell(.read(message))
+    }
+
     /// `event` told to its room.
     func tell(_ event: BotEvent) async throws {
         try await room().0.hear(event, from: try await itself())
@@ -164,11 +175,41 @@ public distributed actor ConversationBot {
         try await room.join(try await itself())
     }
 
+    /// Whether it asked for `request`, which its space's admins haven't answered yet.
+    public func asked(_ request: AccessRequestID) -> Bool {
+        state.asked.contains(request)
+    }
+
     /// `round`, opened for it in its room: kept as owed, then answered.
     public distributed func take(_ round: Round) async throws {
         _ = try room()
         try await emit { state in (state.given(round), ()) }
         try await answerOwed()
+    }
+
+    /// `bytes` of what `behalf` is saying in its room, as they say it: given to its agent with what
+    /// it's answering for them, or it starts answering with them. Their last, they've said all they
+    /// will for now.
+    public distributed func take(_ bytes: Round.Bytes, of kind: Round.Kind, by behalf: Party) async throws {
+        _ = try room()
+        if running == nil {
+            // More bytes of nothing it was given the first of aren't anything it can take.
+            guard case .first = bytes else { return }
+            try await answer(Answering(hearing: behalf, kind: kind))
+        } else {
+            guard running?.answering.behalf == behalf else { return }
+            running?.answering.hears()
+        }
+        running?.rounds.yield(.bytes(InputID(), bytes))
+        if bytes.isFinal { try await heardAll(by: behalf) }
+    }
+
+    /// `behalf` has said all they will, for now.
+    public distributed func heardAll(by behalf: Party) async throws {
+        guard let token = running?.token, running?.answering.behalf == behalf,
+            let effects = running?.answering.heardAll()
+        else { return }
+        for case .finish in effects where running?.token == token { running?.rounds.finish() }
     }
 
     /// What it's answering stopped, as `how` says.
@@ -205,17 +246,22 @@ public distributed actor ConversationBot {
             case .joins:
                 running?.answering.join(round)
                 running?.rounds.yield(round.input)
-            case .starts: try await answer(round)
+            case .starts:
+                try await answer(Answering(round))
+                running?.rounds.yield(round.input)
+                try await tell(.started(round.id))
             }
         }
     }
 
-    /// Starts answering, with `round`: its agent reads the rounds it's given, on behalf of whoever
-    /// `round` is for, and what the agent does comes back here until all of them have ended.
-    private func answer(_ round: Round) async throws {
+    /// Starts answering, as `answering` starts: its agent reads what it's given, on behalf of
+    /// whoever that's for, and what the agent does comes back here until all of it has ended.
+    private func answer(_ answering: Answering) async throws {
         let (rounds, giving) = AsyncStream.makeStream(of: RoundInput.self)
-        let (behalf, config, place) = (round.behalf, self.config, try room().1)
+        let (behalf, config, place) = (answering.behalf, self.config, try room().1)
         let token = UUID()
+        let talks = try await actorSystem.agentRuntime.models(for: config.agent).model(for: .talk) != nil
+        let aloud = Answering.asking(answering.kind, talks: talks) == .aloud
         // Kept running: a restart brings the bot back, and it goes on with what it owes.
         let task = actorSystem.runningActors.keep(
             ConversationBot.self, id: config.id, dependency: config, for: config
@@ -230,8 +276,15 @@ public distributed actor ConversationBot {
                     // The agent's turns start a chain of their own, on behalf of whoever they
                     // answer, in the room they answer in: what they call comes from it.
                     try await CallChain.$current.withValue(.start(scope, in: place)) {
-                        for try await update in agent.streamResponse(to: rounds, generating: AgentReply.self) {
-                            _ = try await self?.whenLocal { try await $0.saw(update, in: token) }
+                        // What's spoken it answers aloud, when one of its models talks.
+                        if aloud {
+                            for try await update in agent.streamResponse(to: rounds, generating: Spoken.self) {
+                                _ = try await self?.whenLocal { try await $0.saw(update, in: token) }
+                            }
+                        } else {
+                            for try await update in agent.streamResponse(to: rounds, generating: AgentReply.self) {
+                                _ = try await self?.whenLocal { try await $0.saw(update, in: token) }
+                            }
                         }
                     }
                     // A stream that was stopped ends as one that's over does.
@@ -248,13 +301,11 @@ public distributed actor ConversationBot {
                     "Answering failed", metadata: ["bot": "\(config.id.rawValue)", "error": "\(error)"])
             }
         }
-        running = Running(token: token, rounds: giving, task: task, answering: Answering(round))
-        giving.yield(round.input)
-        try await tell(.started(round.id))
+        running = Running(token: token, rounds: giving, task: task, answering: answering)
     }
 
     /// One thing its agent did, in the answering `token`: it does what answering decides of it.
-    private func saw(_ update: AgentRunUpdate<AgentReply>, in token: UUID) async throws {
+    private func saw<Answer: BotAnswer>(_ update: AgentRunUpdate<Answer>, in token: UUID) async throws {
         guard running?.token == token, let effects = try running?.answering.saw(update) else { return }
         for effect in effects {
             switch effect {
@@ -268,6 +319,7 @@ public distributed actor ConversationBot {
                 // The turn's scope didn't allow it: it asks, in the turn's own chain, and its room
                 // shows what's asked. The answer opens a round, which it goes on in.
                 guard let opened = try await access().needed(request) else { continue }
+                try await emit { _ in ([.asked(opened.id)], ()) }
                 try await tell(.asked(opened))
             case .finish:
                 if running?.token == token { running?.rounds.finish() }
@@ -315,8 +367,11 @@ public distributed actor ConversationBot {
                     return
                 }
                 let runtime = actorSystem.agentRuntime
-                let model = try await runtime.modelConfiguration(for: agentID).model
-                let endpoint = try await runtime.endpoint(for: model.identifier, agentID: agentID)
+                // Named by the agent's model for text, the one that answers.
+                guard let model = try await runtime.models(for: agentID).model(for: .text) else {
+                    throw AgentRuntimeError.configurationError("None of the agent's models can text.")
+                }
+                let endpoint = try await runtime.endpoint(for: model.id.identifier, agentID: agentID)
                 let name = try await ConversationNamingService.name(
                     endpoint: endpoint, said: message.text, answered: response)
                 try await room.suggest(title: name.title)

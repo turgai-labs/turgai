@@ -83,7 +83,7 @@ public struct ObjectWriter: Sendable {
         report?(.asked(ask))
         // A retry builds on the latest answer, which keeps what's right in it, with what was
         // refused in it, each at its code. Only the latest: each try costs the same.
-        let question: Transcript.Entry = .prompt(.init(segments: [.text(.init(content: ask))]))
+        let question: ModelEntry = .prompt(try Content(ask))
         var entries = [question]
         var problem = "It wrote no code."
         for _ in 0..<attempts {
@@ -95,14 +95,14 @@ public struct ObjectWriter: Sendable {
             let refused = wrong.split(separator: "\n").map { "Refused: \($0)" }.joined(separator: "\n")
             entries = [
                 question,
-                .response(.init(assetIDs: [], segments: [.text(.init(content: answer))])),
-                .prompt(.init(segments: [.text(.init(content: refused))])),
+                .response(try Content(answer)),
+                .prompt(try Content(refused)),
             ]
         }
         return .failed(problem)
     }
 
-    private func respond(_ entries: [Transcript.Entry]) async throws -> String {
+    private func respond(_ entries: [ModelEntry]) async throws -> String {
         guard let answer = try await endpoint.answer(entries) else {
             throw AgentRuntimeError.modelMisbehavior("The object's writer gave no answer.")
         }
@@ -148,8 +148,8 @@ public enum Answer: Sendable, Equatable {
 }
 
 extension AgentHistory.Input {
-    /// What was said, as text.
+    /// What was said, when it was one text.
     public var text: String? {
-        if case .string(let text) = content.kind { text } else { nil }
+        try? content.value(as: String.self)
     }
 }

@@ -47,11 +47,13 @@ extension Round {
         /// What was so when it was said, as whoever sent it tells it.
         public let context: [Fact]
         public let at: Date
+        public let kind: Kind
 
         public init(
             id: UUID = UUID(), reference: String? = nil, text: String, attachments: [Attachment] = [],
-            context: [Fact] = [], at: Date
+            context: [Fact] = [], at: Date, kind: Kind = .written
         ) {
+            self.kind = kind
             self.id = id
             self.reference = reference
             self.text = text
@@ -69,6 +71,7 @@ extension Round {
             // Nothing told of one given before a message could tell.
             context = try values.decodeIfPresent([Fact].self, forKey: .context) ?? []
             at = try values.decode(Date.self, forKey: .at)
+            kind = try values.decodeIfPresent(Kind.self, forKey: .kind) ?? .written
         }
     }
 
@@ -85,6 +88,35 @@ extension Round {
             self.kind = kind
             self.description = description
             self.reference = reference
+        }
+    }
+}
+
+extension Round {
+    /// How what's said to a bot is made: written; or spoken, as what's said in a call is, whether
+    /// it comes as the words heard or as the voice itself.
+    public enum Kind: String, Hashable, Codable, Sendable {
+        case written
+        case spoken
+    }
+
+    /// What kind of thing opens it: an admin's answer is written.
+    public var kind: Kind {
+        if case .said(let message) = opening { message.kind } else { .written }
+    }
+
+    /// Bytes of what someone says to a bot, or of what it answers, as they come, frame by frame as
+    /// a WebSocket's: the first, what they are and whether they're all; or more, and whether
+    /// they're the last.
+    public enum Bytes: Hashable, Codable, Sendable {
+        case first(Data, of: String, final: Bool)
+        case more(Data, final: Bool)
+
+        /// Whether they're the last of what they're bytes of.
+        public var isFinal: Bool {
+            switch self {
+            case .first(_, _, let final), .more(_, let final): final
+            }
         }
     }
 }
@@ -153,6 +185,8 @@ extension Round {
         case step(Step)
         /// The reply so far, whole: it replaces what was shown before.
         case partial(String)
+        /// Bytes of the reply, besides its text, such as the next stretch of it said aloud.
+        case added(Bytes)
         /// It's still answering, said now and then for those that stop showing it otherwise.
         case stillAnswering(Phase)
     }
@@ -203,6 +237,10 @@ public enum BotEvent: Hashable, Codable, Sendable {
     case asked(AccessRequest)
     /// Something it shows that belongs to no round.
     case notice(String)
+    /// It read what was said: the message with this id.
+    case read(UUID)
+    /// What it was given in pieces, by whoever said it, came to this, whole: theirs, said.
+    case heard(Round)
 }
 
 /// The room a bot is in, as it keeps it: what reaches it, and where it is for the work done there.
