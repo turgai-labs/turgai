@@ -28,7 +28,7 @@ struct ConversationStartTests {
             let family = try await Space.identified(
                 by: try await madeSpace("Family", by: .ann, bot: helper, on: system), on: system)
             let id = ConversationID(channel: ChannelID("turgai"), externalAddress: .init(UUID().uuidString))
-            await #expect(throws: ConversationRefusal.notStarted) { try await family.history(of: id, for: .ann) }
+            await #expect(throws: ConversationRefusal.notStarted) { try await family.messages(of: id, for: .ann) }
             await #expect(throws: SpaceRefusal.notInIt) { try await family.start(id, with: nil, by: .bob) }
 
             try await family.start(id, with: nil, by: .ann)
@@ -46,7 +46,7 @@ struct ConversationStartTests {
                     ConversationID(channel: ChannelID("turgai"), externalAddress: .init(UUID().uuidString)),
                     with: ghost, by: .ann)
             }
-            await #expect(throws: SpaceRefusal.notInIt) { try await family.history(of: id, for: .bob) }
+            await #expect(throws: SpaceRefusal.notInIt) { try await family.messages(of: id, for: .bob) }
         }
     }
 
@@ -110,8 +110,7 @@ struct ConversationStartTests {
             try await User.identified(by: .ann, on: system).send(
                 .message(Said(text: "pasta tonight?", to: [.person(Person(TurgaiPeople.UserID.bob))])),
                 to: try await family.conversation(id, for: .ann))
-            #expect(try await family.history(of: id, for: .bob).map(\.text) == ["pasta tonight?"])
-            #expect(try await family.status(of: id, for: .bob) == .idle)
+            #expect(try await family.messages(of: id, for: .bob).map(\.text) == ["pasta tonight?"])
         }
     }
 
@@ -128,7 +127,7 @@ struct ConversationStartTests {
             try await family.admitToChat(.cat, in: id)
 
             let start = try await family.reading(id, by: .bob)
-            #expect(start.bot == TurgaiConversations.BotID(helper.id))
+            #expect(start.participants.contains(.bot(TurgaiConversations.BotID(helper.id))))
             #expect(try await family.reading(id, by: .cat) == start)
             #expect(try await family.listing(for: .ann)?.permissions == .all)
             #expect(try await family.listing(for: .bob)?.permissions == .members)

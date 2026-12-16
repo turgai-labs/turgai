@@ -1,4 +1,7 @@
-// What a bot keeps: where it is, and what it was given and hasn't answered. Brought back, it goes on
+public import TurgaiCalls
+
+// What a bot keeps: where it is, what it was given and hasn't answered, and what it asked its space's
+// admins for. Brought back, it goes on
 // with what it owes; its agent doesn't answer the same round twice, and its room doesn't keep the
 // same reply twice.
 
@@ -14,6 +17,8 @@ public enum BotFact: Codable, Sendable, Equatable {
     case answered(Rounds)
     /// Its room was emptied: it owes nothing.
     case emptied
+    /// It asked its space's admins for what its scope didn't allow: it goes on once they answer.
+    case asked(AccessRequestID)
 }
 
 /// What a bot's facts come to.
@@ -22,6 +27,8 @@ public struct BotState: Hashable, Codable, Sendable {
     public internal(set) var room: Room?
     /// The rounds it was given and hasn't answered, in the order given.
     public internal(set) var owed: [Round] = []
+    /// What it asked its space's admins for, and they haven't answered yet.
+    public internal(set) var asked: Set<AccessRequestID> = []
 
     public init() {}
 
@@ -33,10 +40,13 @@ public struct BotState: Hashable, Codable, Sendable {
             owed.removeAll()
         case .given(let round):
             if !owed.contains(where: { $0.id == round.id }) { owed.append(round) }
+            if case .answered(let request, _) = round.opening { asked.remove(request.id) }
         case .answered(let rounds):
             owed.removeAll { rounds.all.contains($0.id) }
         case .emptied:
             owed.removeAll()
+        case .asked(let request):
+            asked.insert(request)
         }
     }
 

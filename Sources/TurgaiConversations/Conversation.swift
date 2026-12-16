@@ -32,9 +32,8 @@ public enum ConversationChange: Hashable, Codable, Sendable {
             case .left(.person(let person)): changes.append((.left, [person]))
             case .deleted: changes.append((.deleted, people))
             case .titled: retitled = true
-            case .said, .replied, .posted: said = true
-            case .started, .joined(.bot), .left(.bot), .answered, .unanswered, .replyDelivered, .reset, .noted, .unnoted,
-                .followed, .unfollowed:
+            case .said: said = true
+            case .started, .joined(.bot), .left(.bot), .seen, .settled, .delivered, .reset, .followed, .unfollowed:
                 break
             }
         }
@@ -45,8 +44,8 @@ public enum ConversationChange: Hashable, Codable, Sendable {
 }
 
 /// A conversation: the room its people and bots are in, as swift-chat's room is. It keeps who's in
-/// it, what's said in it and who follows it, and tells those following it what happens in it. Its
-/// bots answer in turns of their own, each as a participant of its own.
+/// it, what's said in it, who read what, and who follows it, and tells those following it what
+/// happens in it. Everyone in it is alike: each decides for themselves what to do with what's said.
 @EventSourced
 @VirtualActor
 public distributed actor Conversation {
@@ -83,14 +82,12 @@ public distributed actor Conversation {
     let spaceReference: StoredReference
     /// The last event going out to those following it, each next one told after it.
     private var tellingFollowers: Task<Void, Never>?
-    /// The turns whose reply is going out to its followers now: not sent again meanwhile.
-    private var delivering: Set<RoundID> = []
-    /// The turn each of its bots is answering, and what it shows of it last, as each bot shows it.
-    private var answering: [BotID: (turnID: RoundID, shown: ReplyEvent)] = [:]
-    /// Takes the noted message's mark off once it has shown long enough.
-    private var unnoting: Task<Void, Never>?
-    /// How long a noted message shows its mark.
-    private static let notedFor: Duration = .seconds(60)
+    /// The messages going out to its followers now: not sent again meanwhile.
+    private var delivering: Set<MessageID> = []
+    /// The messages its participants are making, and by whom, until each is said or withdrawn: each
+    /// as its text last stood, which whoever starts following it is told, or else as it was last
+    /// added to. Not kept.
+    private var writing: [MessageID: (Writing, by: Participant)] = [:]
 
     public init(actorSystem: ClusterSystem, dependency: Config) async throws {
         self.actorSystem = actorSystem
@@ -129,9 +126,9 @@ public distributed actor Conversation {
         )
     }
 
-    /// It sleeps while none of its bots is answering, nothing goes out, and no mark shows.
+    /// It sleeps while nothing goes out, and no one's writing in it.
     public func shouldDeactivate() async -> Bool {
-        answering.isEmpty && delivering.isEmpty && unnoting == nil
+        delivering.isEmpty && writing.isEmpty
     }
 
     public distributed func currentRecord() -> ConversationState {
@@ -139,21 +136,15 @@ public distributed actor Conversation {
     }
 
     /// What's been said in it, as `person` reads it: refused unless they're one of its people.
-    public distributed func history(for person: Person) throws -> [ConversationHistoryEntry] {
+    public distributed func messages(for person: Person) throws -> [TurgaiConversations.Message] {
         _ = try state.reading(by: person)
-        return state.history
+        return state.messages
     }
 
-    /// Whether its bots are answering, as `person` sees it: refused unless they're one of its people.
-    public distributed func status(for person: Person) throws -> ConversationStatus {
+    /// Who read each of its messages, as `person` sees it: refused unless they're one of its people.
+    public distributed func seen(for person: Person) throws -> [MessageID: [Participant: Date]] {
         _ = try state.reading(by: person)
-        if let turn = answering.values.first { return .running(turn.turnID) }
-        return state.lastFailure.map(ConversationStatus.failed) ?? .idle
-    }
-
-    /// The bot that answers in it: none until it has started, or once it has left.
-    public distributed func answeringBot() -> BotID? {
-        state.bots.first
+        return state.seen
     }
 
     /// It as `person` reads it: refused unless they're one of its people.
@@ -161,14 +152,14 @@ public distributed actor Conversation {
         try state.reading(by: person)
     }
 
-    /// It started, answered by `bot`, with `person` the first of its people, as its space starts
-    /// it: refused when it has started already.
+    /// It started, with `bot` and `person` in it, as its space starts it: refused when it has
+    /// started already.
     public distributed func start(with bot: BotID, by person: Person) async throws {
         try await changing { state in (try state.starting(with: bot, by: person), ()) }
     }
 
     /// `person` in it, as someone writing in its chat is, through one of its space's integrations:
-    /// the first time, it starts, answered by `bot`, the space's main one. Whether it started now.
+    /// the first time, it starts, with `bot`, the space's main one, in it. Whether it started now.
     public distributed func follow(by person: Person, startingWith bot: BotID) async throws -> Bool {
         try await changing { state in
             guard state.isStarted else { return (try state.starting(with: bot, by: person), true) }
@@ -178,17 +169,19 @@ public distributed actor Conversation {
 
     /// `participant` in it, as `adder`, one of its people, adds them: someone its space let in.
     public distributed func add(_ participant: Participant, by adder: Person) async throws {
-        try await changing { state in (try state.adding(participant, by: adder), ()) }
+        let added = try await changing { state in
+            let events = try state.adding(participant, by: adder)
+            return (events, !events.isEmpty)
+        }
+        if added { tellFollowers(.joined(conversationID: conversationID, participant)) }
     }
 
-    /// `bot` out of it, as its space no longer has it: it's told, and what's said in it isn't
-    /// answered until another is brought in.
+    /// `bot` out of it, as its space no longer has it.
     public distributed func botLeft(_ bot: BotID) async throws {
         let left = try await changing { state in
             state.bots.contains(bot) ? ([.left(.bot(bot))], true) : ([], false)
         }
         guard left else { return }
-        answering[bot] = nil
         tellFollowers(.left(conversationID: conversationID, .bot(bot)))
     }
 
@@ -199,11 +192,11 @@ public distributed actor Conversation {
     }
 
     /// It deleted by `person`, one of its people: by the only one in it, or by someone who
-    /// `mayDeleteAny`, as its space says. Its bots stop what they're doing, and no one reads it any
-    /// more.
+    /// `mayDeleteAny`, as its space says. Everyone in it stops what they're doing, and no one reads
+    /// it any more.
     public distributed func delete(by person: Person, mayDeleteAny: Bool) async throws {
         try await changing { state in (try state.deleting(by: person, mayDeleteAny: mayDeleteAny), ()) }
-        answering.removeAll()
+        writing.removeAll()
         tellFollowers(.deleted(conversationID: conversationID))
     }
 
@@ -251,28 +244,19 @@ public distributed actor Conversation {
         return result
     }
 
-    /// Its space asks `request`: those following it are shown what's asked, and whoever decides
-    /// answers through one of them.
-    public distributed func asks(_ request: AccessRequest) {
-        tellFollowers(.asked(conversationID: conversationID, request))
-    }
-
-    /// The answer to `answered`, one of its space's requests, as its space counted it: it opens a
-    /// round for its bot, which goes on from it; and those following it are told, so each stops
-    /// asking.
+    /// The answer to `answered`, which a message in it asked, as its space counted it: the message's
+    /// buttons go, and those following it are told, so whoever asked goes on from it.
     public distributed func answered(_ answered: AccessRequest, _ answer: AccessAnswer, by person: Person) async throws {
-        let round = try await changing { state -> ([ConversationEvent], RoundID?) in
-            let events = state.answering(answered, answer, by: person)
-            if case .answered(_, _, _, let round)? = events.first { return (events, round) }
-            return (events, nil)
+        let settled = try await changing { state in
+            let events = state.settling(answered, answer, by: person)
+            return (events, !events.isEmpty)
         }
-        tellFollowers(.answered(conversationID: conversationID, answered, answer, by: person, answeredIn: round))
+        if settled { tellFollowers(.settled(conversationID: conversationID, answered, answer, by: person)) }
     }
 
     /// `following`, from `follower`, as swift-chat's room receives its participant's: it follows it
-    /// from now on, told what it's doing now, what its space still asks and replies not yet taken,
-    /// then each event as it comes; or it no longer follows it. Whoever gave it this conversation
-    /// decided it may.
+    /// from now on, told the messages no one has taken yet and those being written, then each event
+    /// as it comes; or it no longer follows it. Whoever gave it this conversation decided it may.
     public distributed func receive<Follower: ConversationFollower>(
         _ following: Following, from follower: Follower
     ) async throws {
@@ -284,17 +268,20 @@ public distributed actor Conversation {
             try await changing { state in
                 (state.followers[identity] == nil ? [.followed(identity, reference)] : [], ())
             }
+            deliverUndelivered()
             let address = conversationID.address(in: home)
-            for event in try await now() { _ = try await follower.told(event, in: address) }
-            deliverPendingReplies()
+            for (message, by) in writing.values {
+                guard case .text = message.content else { continue }
+                _ = try await follower.told(.writing(conversationID: conversationID, message, by: by), in: address)
+            }
         case .disconnect:
             try await unfollowed(identity)
         }
     }
 
     /// `message`, from `participant`, as swift-chat's room receives its participant's: what a
-    /// follower sends, or something they say in it. What's said is refused from someone who isn't one
-    /// of its people.
+    /// follower sends; something they say in it, to whom they name, or are writing, or stopped
+    /// writing; or that they read one of its messages. Refused from someone who isn't in it.
     public distributed func receive<Participant: ConversationParticipant>(
         _ message: ConversationMessage, from participant: Participant
     ) async throws {
@@ -304,90 +291,68 @@ public distributed actor Conversation {
         case .disconnect:
             try await receive(Following.disconnect, from: participant)
         case .message(let said):
-            guard case .person(let person) = try await participant.participant else {
-                throw ConversationActorError.saidByABot
+            let speaker = try await participant.participant
+            if case .person(let person) = speaker {
+                _ = try state.reading(by: person)
+                // Its space says whether they may, and brings in its main bot when what's said names
+                // no one and it isn't in it. Bots it no longer has have left first.
+                let gone = try await itsSpace().saying(
+                    to: said.to, by: person, in: conversationID, among: state.bots)
+                for bot in gone { try await botLeft(bot) }
             }
-            _ = try state.reading(by: person)
-            // Its space says whether they may, and whether its bot is still the space's: one it no
-            // longer has has left first.
-            let bot = state.bots.first
-            let botStays = try await itsSpace().saying(by: person, answeredBy: bot)
-            if let bot, !botStays { try await botLeft(bot) }
             try await say(
-                InboundMessage(
+                TurgaiConversations.Message(
                     id: said.id, channelMessageID: said.channelMessageID, conversationID: conversationID,
-                    participantID: ParticipantID(channel: conversationID.channel, rawValue: person.id), person: person,
-                    author: said.author, text: said.text, attachments: said.attachments, receivedAt: said.at,
-                    to: said.to, through: said.through, context: said.context))
-        }
-    }
-
-    /// `message`, from `bot`, one of its bots: its reply, kept until one of those following it takes
-    /// it; that its turn ended with none; or what it's doing meanwhile, shown to them. Refused from
-    /// anyone who isn't one of its bots.
-    public distributed func receive<Bot: ConversationParticipant>(_ message: BotMessage, from bot: Bot) async throws {
-        guard case .bot(let id) = try await bot.participant, state.bots.contains(id) else {
-            throw ConversationRefusal.notInIt
-        }
-        switch message {
-        case .reply(let reply):
-            answering[id] = nil
-            try await changing { state in (state.replying(reply), ()) }
-            deliverPendingReplies()
-        case .failure(let failed):
-            answering[id] = nil
-            let kept = try await changing { state in
-                let events = state.failing(failed)
+                    by: .participant(speaker), author: said.author, text: said.text, attachments: said.attachments,
+                    at: said.at, to: said.to, replyingTo: said.replyingTo, asking: said.asking,
+                    actions: said.asking.map(Self.answers(to:)) ?? [], through: said.through, context: said.context,
+                    kind: said.kind))
+        case .writing(let message):
+            let writer = try await participant.participant
+            guard state.participants.contains(writer) else { throw ConversationRefusal.notInIt }
+            // Its text as it last stood is what a new follower is told: its bytes aren't.
+            if case .text = message.content {
+                writing[message.id] = (message, writer)
+            } else if writing[message.id] == nil {
+                writing[message.id] = (message, writer)
+            }
+            tellFollowers(.writing(conversationID: conversationID, message, by: writer))
+        case .withdrawn(let id):
+            guard let (message, writer) = writing.removeValue(forKey: id) else { return }
+            tellFollowers(
+                .withdrawn(conversationID: conversationID, id, replyingTo: message.replyingTo, by: writer))
+        case .seen(let read):
+            let reader = try await participant.participant
+            let seen = try await changing { state in
+                let events = try state.seeing(read, by: reader, at: Date())
                 return (events, !events.isEmpty)
             }
-            if kept {
-                tellFollowers(
-                    .reply(
-                        .failed(conversationID: conversationID, turnID: failed.turnID, message: failed.failure.message))
-                )
-            }
-        case .show(let event):
-            if case .reply(let reply) = event { shown(reply, by: id) }
-            tellFollowers(event)
+            if seen { tellFollowers(.seen(conversationID: conversationID, read, by: reader)) }
         }
     }
 
-    /// What `bot` shows of the turn it's answering: what anyone following it from now on is shown
-    /// of it, until it ends.
-    private func shown(_ reply: ReplyEvent, by bot: BotID) {
-        switch reply {
-        case .started(_, let turnID), .phase(_, let turnID, _), .keepAlive(_, let turnID, _),
-            .status(_, let turnID, _):
-            answering[bot] = (turnID, reply)
-        case .completed, .failed:
-            answering[bot] = nil
-        case .step, .partial, .finished:
-            break
-        }
+    /// `text`, which `person` gave it in bytes, such as their voice, and one of its bots made out,
+    /// said as theirs under `id`, made as `kind` says.
+    public func say(_ id: MessageID, _ text: String, at: Date, by person: Person, kind: MessageKind) async throws {
+        _ = try state.reading(by: person)
+        try await say(
+            TurgaiConversations.Message(
+                id: id, conversationID: conversationID, by: .participant(.person(person)), text: text, at: at,
+                kind: kind))
+    }
+
+    /// The buttons that answer `request`.
+    private static func answers(to request: AccessRequest) -> [MessageAction] {
+        [
+            MessageAction(label: "Allow once", command: "allow-once:\(request.id.rawValue.uuidString)"),
+            MessageAction(label: "Always", command: "allow-always:\(request.id.rawValue.uuidString)"),
+            MessageAction(label: "Deny", command: "deny:\(request.id.rawValue.uuidString)"),
+        ]
     }
 
     /// The actor `follower` no longer following it.
     private func unfollowed(_ follower: VirtualActorID) async throws {
         try await changing { state in (state.followers[follower] == nil ? [] : [.unfollowed(follower)], ()) }
-    }
-
-    /// What it's doing now, as one who starts following it is told: the turns its bots are answering
-    /// and how far each has got, and what its space still asks.
-    private func now() async throws -> [OutboundEvent] {
-        var now: [OutboundEvent] = []
-        for turn in answering.values {
-            now.append(.reply(.started(conversationID: conversationID, turnID: turn.turnID)))
-            switch turn.shown {
-            case .phase, .keepAlive, .status: now.append(.reply(turn.shown))
-            default: break
-            }
-        }
-        // What was asked in it and still waits.
-        let address = conversationID.address(in: home)
-        return now
-            + (try await itsSpace().waiting()).filter { $0.place == address }.map {
-                .asked(conversationID: conversationID, $0)
-            }
     }
 
     /// Those following it told `event`, after what they were told before, and all at once, each
@@ -435,133 +400,89 @@ public distributed actor Conversation {
         return telling
     }
 
-    /// `message`, said in it: kept, and told to those following it, answered by its bots in a round
-    /// named after it when it's said to them, or to no one in particular. Refused when it's said to
-    /// someone not in it.
-    private func say(_ message: InboundMessage) async throws {
+    /// `message`, said in it: kept until one of those following it takes it, and told to everyone
+    /// following it, each of whom decides what to do with it. Refused when its speaker isn't in it,
+    /// or it names someone who isn't.
+    private func say(_ message: TurgaiConversations.Message) async throws {
         guard message.conversationID == conversationID else { throw ConversationActorError.conversationMismatch }
         guard !message.text.trimmed().isEmpty || !message.attachments.isEmpty else {
             throw ConversationActorError.emptyMessage
         }
-        // A round is named after what opened it: said again, a message opens the same round.
-        let turnID = try state.answers(message) ? RoundID(openedBy: message.id) : nil
-        if turnID != nil {
-            // A mark a restart left is taken off with the next message to its bots.
-            await unnote()
-        }
         let said = try await changing { state in
-            let events = state.saying(message, answeredIn: turnID)
+            let events = try state.saying(message)
             return (events, !events.isEmpty)
         }
-        // Not back to where it came through, which shows it already.
-        if said { tellFollowers(.said(message, answeredIn: turnID), skipping: message.through) }
+        // Written, it's said: no longer being written.
+        writing[message.id] = nil
+        if said { deliver(message) }
     }
 
-    /// Marks `message` as noted for its author's memory, for a moment: a mark already shown is
-    /// taken off first. It's kept until it's taken off, so one a restart leaves goes with the next
-    /// message.
-    public distributed func noted(_ message: NotedMessage) async {
-        await unnote()
-        do {
-            try await emit { _ in ([.noted(message)], ()) }
-        } catch {
-            actorSystem.log.warning(
-                "Could not mark a noted message", metadata: ["error": .string(String(describing: error))])
-            return
-        }
-        tellFollowers(.noted(conversationID: conversationID, message))
-        unnoting = Task {
-            do {
-                try await Task.sleep(for: Self.notedFor)
-            } catch {
-                return
-            }
-            unnoting = nil
-            await takeMarkOff()
-        }
-    }
-
-    /// Takes the noted message's mark off now, if one is shown.
-    private func unnote() async {
-        unnoting?.cancel()
-        unnoting = nil
-        await takeMarkOff()
-    }
-
-    private func takeMarkOff() async {
-        let taken: NotedMessage?
-        do {
-            taken = try await emit { state in state.noted.map { ([.unnoted], $0) } ?? ([], nil) }
-        } catch {
-            actorSystem.log.warning(
-                "Could not take a noted mark off", metadata: ["error": .string(String(describing: error))])
-            return
-        }
-        guard let taken else { return }
-        tellFollowers(.unnoted(conversationID: conversationID, taken))
-    }
-
-    /// `text` told to those following it, as something its space runs on its people's behalf,
-    /// such as a reminder, says: not kept, so until one of them takes it, whoever told it tries
-    /// again.
+    /// `text` said in it by its space, as something it runs on its people's behalf, such as a
+    /// reminder, says.
     public distributed func notify(_ text: String) async throws {
-        let text = text.trimmed()
-        guard !text.isEmpty else { throw ConversationActorError.emptyNotification }
-        let notice = OutboundEvent.notice(conversationID: conversationID, turnID: nil, text: text)
-        guard await tellFollowers(notice).value else { throw ConversationActorError.noConnection }
+        try await say(
+            TurgaiConversations.Message(conversationID: conversationID, by: .space, text: text.trimmed(), at: Date()))
     }
 
-    /// `text` posted in it by one of its space's objects, as its code says: kept, and told to those
-    /// following it.
+    /// `request` asked in it by its space, for one of its own actors working by itself: shown with
+    /// the buttons that answer it.
+    public distributed func ask(_ request: AccessRequest) async throws {
+        try await say(
+            TurgaiConversations.Message(
+                id: MessageID(rawValue: request.id.rawValue), conversationID: conversationID, by: .space,
+                text: "May I: \(request.request.description)?", at: Date(), asking: request,
+                actions: Self.answers(to: request)))
+    }
+
+    /// `text` posted in it by one of its space's objects, as its code says.
     public distributed func post(_ text: String, by poster: ObjectPoster) async throws {
-        let text = text.trimmed()
-        guard !text.isEmpty else { throw ConversationActorError.emptyNotification }
-        let post = ObjectPost(by: poster, text: text, at: Date())
-        try await changing { _ in ([.posted(post)], ()) }
-        tellFollowers(.posted(conversationID: conversationID, post))
+        try await say(
+            TurgaiConversations.Message(conversationID: conversationID, by: .object(poster), text: text.trimmed(), at: Date()))
     }
 
-    /// Emptied by `person`: refused unless they're one of its people. Its bots empty theirs too.
+    /// Emptied by `person`: refused unless they're one of its people. Everyone in it empties theirs
+    /// too.
     public distributed func reset(by person: Person) async throws {
         _ = try state.reading(by: person)
         try await changing { _ in ([.reset], ()) }
-        answering.removeAll()
+        writing.removeAll()
         tellFollowers(.reset(conversationID: conversationID))
     }
 
-    /// What its bots are doing stopped by `person`, everything said kept: refused unless they're
-    /// one of its people.
+    /// Everyone in it asked to stop what they're doing by `person`, everything said kept: refused
+    /// unless they're one of its people.
     public distributed func stop(by person: Person) throws {
         _ = try state.reading(by: person)
         tellFollowers(.stopped(conversationID: conversationID, by: person))
     }
 
-    /// Its replies not yet taken told to its followers, each kept until one of them takes it: one
-    /// going out already isn't told again meanwhile.
-    private func deliverPendingReplies() {
+    /// Its messages no one has taken yet told to its followers again.
+    private func deliverUndelivered() {
         guard !state.followers.isEmpty else { return }
-        for pending in state.pendingReplies where !delivering.contains(pending.turnID) {
-            delivering.insert(pending.turnID)
-            let telling = tellFollowers(
-                .reply(
-                    .finished(
-                        conversationID: conversationID, turnID: pending.turnID, text: pending.text, at: pending.at)))
-            Task {
-                let taken = await telling.value
-                delivering.remove(pending.turnID)
-                guard taken else { return }
-                do {
-                    try await changing { state in
-                        (
-                            state.pendingReplies.contains { $0.turnID == pending.turnID }
-                                ? [.replyDelivered(pending.turnID)] : [], ()
-                        )
-                    }
-                } catch {
-                    actorSystem.log.warning(
-                        "A taken reply wasn't kept as delivered",
-                        metadata: ["turn": "\(pending.turnID.rawValue)", "error": "\(error)"])
+        for id in state.undelivered {
+            guard let message = state.messages.first(where: { $0.id == id }) else { continue }
+            deliver(message)
+        }
+    }
+
+    /// `message` told to those following it, but not back to where it came through, which shows it
+    /// already: kept as delivered once one of them takes it, and not told again meanwhile.
+    private func deliver(_ message: TurgaiConversations.Message) {
+        guard !delivering.contains(message.id) else { return }
+        delivering.insert(message.id)
+        let telling = tellFollowers(.said(message), skipping: message.through)
+        Task {
+            let taken = await telling.value
+            delivering.remove(message.id)
+            guard taken || message.through != nil else { return }
+            do {
+                try await changing { state in
+                    (state.undelivered.contains(message.id) ? [.delivered(message.id)] : [], ())
                 }
+            } catch {
+                actorSystem.log.warning(
+                    "A taken message wasn't kept as delivered",
+                    metadata: ["message": "\(message.id.rawValue)", "error": "\(error)"])
             }
         }
     }
@@ -574,22 +495,15 @@ public distributed actor Conversation {
 
 public enum ConversationActorError: Error, Codable, Sendable, Equatable, CustomStringConvertible {
     case conversationMismatch
-    case emptyNotification
     /// A message with no text and nothing attached.
     case emptyMessage
-    case noConnection
-    /// Its bots answer in turns of their own: they say nothing in it otherwise, for now.
-    case saidByABot
     /// What follows it is reached again wherever and whenever it runs: a virtual actor.
     case notLasting
 
     public var description: String {
         switch self {
         case .conversationMismatch: "the message is for another conversation"
-        case .emptyNotification: "the notification has no text"
         case .emptyMessage: "a message must have text, or something attached"
-        case .noConnection: "no one following the conversation took it"
-        case .saidByABot: "its bots answer in turns of their own"
         case .notLasting: "only what's reached again after a restart follows a conversation"
         }
     }

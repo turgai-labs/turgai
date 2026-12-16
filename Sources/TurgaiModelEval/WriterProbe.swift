@@ -148,7 +148,7 @@ enum PageProbe {
             model: model, configuration: try EvalNode.configuration(for: model), temperature: temperature)
         for ask in asks {
             for run in 1...runs {
-                let entries: [Transcript.Entry] = [.prompt(.init(segments: [.text(.init(content: ask))]))]
+                let entries: [ModelEntry] = [.prompt(try Content(ask))]
                 let stream = endpoint.stream(
                     request: ModelRequest(input: entries, entries: entries), tools: [], authority: FullAuthority(),
                     generating: Layout.self, purpose: .generation)

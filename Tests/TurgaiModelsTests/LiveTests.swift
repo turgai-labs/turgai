@@ -19,13 +19,16 @@ struct LiveTests {
         #expect(decoded == request)
     }
 
-    /// A message says which conversation it's said in, and what was so when it was said: one that
-    /// tells nothing reads as telling nothing.
+    /// A message says which conversation it's said in, how it was made, and what was so when it
+    /// was said: one that tells nothing is written, and reads as telling nothing.
     @Test
     func aMessageTellsWhatWasSoWhenItWasSaid() throws {
         let dinner = ConversationID(rawValue: "dinner")
         let spoken = LiveCommand.message(
-            SendMessageRequest(id: MessageID(), text: "Hello", context: MessageContext(facts: [.spoken])),
+            SendMessageRequest(
+                id: MessageID(), text: "Hello",
+                context: MessageContext(facts: [.init(kind: .init(rawValue: "object"), description: "About the forecast.")]),
+                kind: .spoken),
             in: dinner)
         let sent = try JSONEncoder().encode(spoken)
         #expect(try JSONDecoder().decode(LiveCommand.self, from: sent) == spoken)
@@ -39,6 +42,7 @@ struct LiveTests {
             return
         }
         #expect(request.context == .none)
+        #expect(request.kind == .written)
         #expect(conversation == dinner)
 
         // A conversation is joined as a topic of the connection, by its space and its id.
@@ -50,65 +54,51 @@ struct LiveTests {
     @Test
     func eventEncodesConversationAndMessage() throws {
         let conversationID = ConversationID(rawValue: "bot-default-AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")
-        let event = LiveEvent(
-            payload: .messageAccepted(
-                conversationID: conversationID,
-                turnID: nil,
-                message: Message(
-                    id: MessageID(rawValue: UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!),
-                    role: .user,
-                    text: "Hello",
-                    at: Date(timeIntervalSince1970: 1_000)
-                )
-            )
-        )
+        let message = Message(
+            id: MessageID(rawValue: UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!), text: "Hello",
+            author: ParticipantSummary(kind: .person, id: "ann", name: "Ann"), at: Date(timeIntervalSince1970: 1_000))
+        // Said, and being written, a message goes the same: under its id, which stays.
+        let making = Writing(id: message.id, content: .text("Hello"), author: message.author)
+        for (payload, type) in [
+            (LiveEvent.Payload.message(conversationID: conversationID, message: message), "message"),
+            (.writing(conversationID: conversationID, making), "writing"),
+        ] {
+            let event = LiveEvent(payload: payload)
+            let data = try JSONEncoder().encode(event)
+            let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
 
-        let data = try JSONEncoder().encode(event)
-        let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-
-        #expect(json["type"] as? String == "message.accepted")
-        #expect(json["conversationID"] as? String == conversationID.rawValue)
-        let message = try #require(json["message"] as? [String: Any])
-        #expect(message["role"] as? String == "user")
-        #expect(message["text"] as? String == "Hello")
-        #expect(try JSONDecoder().decode(LiveEvent.self, from: data) == event)
+            #expect(json["type"] as? String == type)
+            #expect(json["conversationID"] as? String == conversationID.rawValue)
+            let said = json["message"] as? [String: Any]
+            #expect((said?["text"] ?? (said?["content"] as? [String: Any])?["text"]) as? String == "Hello")
+            #expect(try JSONDecoder().decode(LiveEvent.self, from: data) == event)
+        }
     }
 
-    /// A reply being typed goes as what's written so far, apart from a message said.
+    /// Bytes of a message being made are its content, frame by frame: the first says what they
+    /// are, and the message is the same one, under its id, from whoever sends it as from whoever is
+    /// told of it.
     @Test
-    func replySoFarGoesApartFromAMessage() throws {
-        let event = LiveEvent(
-            payload: .turnPartial(
-                conversationID: ConversationID(rawValue: "bot-default"),
-                turnID: TurnID(rawValue: UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!),
-                reply: ReplySoFar(
-                    id: MessageID(rawValue: UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!), text: "Here")
-            )
-        )
-
+    func bytesAreContentOfTheMessageBeingMade() throws {
+        let conversationID = ConversationID(rawValue: "bot-default")
+        let making = Writing(
+            id: MessageID(rawValue: UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!),
+            content: .bytes(Data([1, 2, 3, 4]), of: "audio/pcm;rate=24000", final: false),
+            author: ParticipantSummary(kind: .person, id: "ann", name: "Ann"))
+        let event = LiveEvent(payload: .writing(conversationID: conversationID, making))
         let data = try JSONEncoder().encode(event)
         let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-
-        #expect(json["type"] as? String == "turn.partial")
-        #expect((json["reply"] as? [String: Any])?["text"] as? String == "Here")
+        #expect(json["type"] as? String == "writing")
+        let content = (json["message"] as? [String: Any])?["content"] as? [String: Any]
+        #expect(content?["of"] as? String == "audio/pcm;rate=24000")
+        #expect(content?["final"] as? Bool == false)
         #expect(try JSONDecoder().decode(LiveEvent.self, from: data) == event)
-    }
 
-    @Test
-    func eventEncodesTurnPhase() throws {
-        let event = LiveEvent(
-            payload: .turnPhase(
-                conversationID: ConversationID(rawValue: "bot-default"),
-                turnID: TurnID(rawValue: UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!),
-                phase: .thinking
-            )
-        )
-
-        let data = try JSONEncoder().encode(event)
-        let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-
-        #expect(json["type"] as? String == "turn.phase")
-        #expect(json["phase"] as? String == "thinking")
+        // What continues it has only bytes, and whether they're the last.
+        for content in [making.content, .continuation(Data([5, 6]), final: true)] {
+            let command = LiveCommand.writing(Writing(id: making.id, content: content), in: conversationID)
+            #expect(try JSONDecoder().decode(LiveCommand.self, from: JSONEncoder().encode(command)) == command)
+        }
     }
 
     /// A push names what it asks, and its ref; its reply carries the ref back, with how it went.
@@ -257,7 +247,7 @@ struct LiveTests {
                 configureSpace: false),
             status: .active)
         let dinner = Conversation(
-            id: ConversationID(rawValue: "dinner"), botID: BotID(rawValue: "conversation"), title: "plan dinner",
+            id: ConversationID(rawValue: "dinner"), title: "plan dinner",
             spaceID: family.id, people: 2)
         for (payload, type) in [
             (LiveEvent.Payload.spaces([family]), "spaces"),

@@ -25,7 +25,7 @@
                                 ServerCard(store: store.scope(\.server, action: \.server))
                                     .transition(.blurReplace)
                             case .signIn:
-                                if let signIn = store.scope(state: \.session.signIn, action: \.session.signIn) {
+                                if let signIn = store.scope(\.session.signIn, action: \.session.signIn) {
                                     SignInForm(store: signIn)
                                         .transition(.blurReplace)
                                 }
@@ -34,7 +34,7 @@
                     }
                     .transition(.opacity)
                 case .workspace:
-                    if let workspace = store.scope(state: \.session.signedIn, action: \.session.signedIn) {
+                    if let workspace = store.scope(\.session.signedIn, action: \.session.signedIn) {
                         SpacesScreen(store: workspace)
                             .transition(.opacity)
                     }

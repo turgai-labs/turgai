@@ -53,7 +53,7 @@ package struct AddSpaceSheet: View {
                             .typedVerbatim()
                             .onSubmit { send(.confirmTapped) }
                     }
-                    if store.bot == nil, let error = store.error { ProblemText(error) }
+                    if let error = store.error { ProblemText(error) }
                 }
             }
             .navigationTitle("Add Space")
@@ -63,18 +63,29 @@ package struct AddSpaceSheet: View {
                     Button(store.confirmTitle) { send(.confirmTapped) }.disabled(!store.canConfirm)
                 }
             }
-            .navigationDestination(item: botStep) { (bot: StoreOf<BotForm>) in
-                FormStep(
-                    title: "Its Bot", error: store.error, confirm: "Make Space", readiness: store.makeReadiness,
-                    save: { send(.makeTapped) }
-                ) { BotFields(store: bot) }
+            .navigationDestination(item: making) { (making: StoreOf<SpacesFeature.MakingSpace>) in
+                MakingSpacePage(store: making)
             }
         }
         .presentationSizing(.form)
     }
 
     /// The new space's bot, pushed over its name.
-    private var botStep: Binding<StoreOf<BotForm>?> { $store.scope(\.bot, action: \.bot) }
+    private var making: Binding<StoreOf<SpacesFeature.MakingSpace>?> { $store.scope(\.making, action: \.making) }
+}
+
+/// A new space's first bot, pushed over its name: the space made with it, while it can be, or left
+/// with Back.
+@ViewAction(for: SpacesFeature.MakingSpace.self)
+private struct MakingSpacePage: View {
+    let store: StoreOf<SpacesFeature.MakingSpace>
+
+    var body: some View {
+        FormStep(
+            title: "Its Bot", error: store.error, confirm: "Make Space", readiness: store.readiness,
+            save: { send(.makeTapped) }
+        ) { BotFields(store: store.scope(\.bot, action: \.bot)) }
+    }
 }
 
 /// An invite to a space: its link, to copy or share, while it's made a moment, or why it couldn't be.

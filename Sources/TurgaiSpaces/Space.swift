@@ -219,7 +219,7 @@ public distributed actor Space {
         // does too, where whoever decides in it answers it.
         if chain.scope.person == nil, let place = chain.place {
             do {
-                try await conversation(try ConversationID(place)).asks(asked)
+                try await conversation(try ConversationID(place)).ask(asked)
             } catch {
                 actorSystem.log.warning(
                     "Request not shown in its chat", metadata: ["chat": "\(place)", "error": "\(error)"])

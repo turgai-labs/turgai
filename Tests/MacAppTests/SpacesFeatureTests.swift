@@ -41,10 +41,10 @@ struct SpacesFeatureTests {
     let turgai = SpaceSummary(
         id: turgaiSpace, name: "Turgai", permissions: memberMay, status: .active)
     let dinner = Conversation(
-        id: ConversationID(rawValue: "dinner"), botID: BotID(rawValue: "conversation"), title: "plan dinner",
+        id: ConversationID(rawValue: "dinner"), title: "plan dinner",
         spaceID: turgaiSpace, people: 1)
     let trip = Conversation(
-        id: ConversationID(rawValue: "trip"), botID: BotID(rawValue: "conversation"), title: "trip",
+        id: ConversationID(rawValue: "trip"), title: "trip",
         spaceID: turgaiSpace, people: 1)
 
     /// The latest conversation is opened as the window shows.
@@ -84,7 +84,7 @@ struct SpacesFeatureTests {
         $preferences.withLock { $0.lastSpace = familySpace }
         let family = SpaceSummary(id: familySpace, name: "Family", permissions: memberMay, status: .active)
         let supper = Conversation(
-            id: ConversationID(rawValue: "supper"), botID: BotID(rawValue: "conversation"), title: "supper",
+            id: ConversationID(rawValue: "supper"), title: "supper",
             spaceID: familySpace, people: 1)
         let store = TestStore(initialState: SpacesFeature.State()) {
             SpacesFeature()
@@ -281,7 +281,7 @@ struct SpacesFeatureTests {
         let store = TestStore(initialState: state) { SpacesFeature() }
 
         let changed = Conversation(
-            id: trip.id, botID: trip.botID, title: "trip to Rome", spaceID: turgaiSpace, people: 1)
+            id: trip.id, title: "trip to Rome", spaceID: turgaiSpace, people: 1)
         await store.send(.conversationSaid(changed)) {
             $0.lists.conversations = [
                 .init(id: self.trip.id, title: "trip to Rome", spaceID: turgaiSpace, people: 1, news: .new),
@@ -373,27 +373,35 @@ struct SpacesFeatureTests {
         await store.send(.destination(.presented(.addSpace(.binding(.set(\.text, "Family")))))) {
             $0.destination = .addSpace(.init(text: "Family"))
         }
-        // A name: Next, and its bot, as the bot step writes it.
+        // A name: Next, and the step that makes the space with its bot, which it writes.
         var named = SpacesFeature.AddSpace.State(text: "Family")
-        named.bot = BotForm.State(name: "Family")
+        named.making = SpacesFeature.MakingSpace.State(name: "Family")
         await store.send(.destination(.presented(.addSpace(.view(.confirmTapped))))) {
             $0.destination = .addSpace(named)
         }
-        named.bot?.models = .asking
-        await store.receive(\.destination.presented.addSpace.bot.presented.shown) { $0.destination = .addSpace(named) }
-        // The provider's first model, picked.
-        named.bot?.models = .found(["llama3"])
-        named.bot?.model = "llama3"
-        await store.receive(\.destination.presented.addSpace.bot.presented.modelsAnswered) {
+        await store.receive(\.destination.presented.addSpace.making.presented.shown)
+        named.making?.bot.models = .asking
+        await store.receive(\.destination.presented.addSpace.making.presented.bot.shown) {
             $0.destination = .addSpace(named)
         }
-        named.progress = .sending
-        await store.send(.destination(.presented(.addSpace(.view(.makeTapped))))) { $0.destination = .addSpace(named) }
+        // The provider's first model, picked.
+        named.making?.bot.models = .found(["llama3"])
+        named.making?.bot.model = "llama3"
+        await store.receive(\.destination.presented.addSpace.making.presented.bot.modelsAnswered) {
+            $0.destination = .addSpace(named)
+        }
+        named.making?.progress = .sending
+        await store.send(.destination(.presented(.addSpace(.making(.presented(.view(.makeTapped))))))) {
+            $0.destination = .addSpace(named)
+        }
+        // The space shown is kept at once, as the step says it's made: shared, it's seen first here.
+        await store.receive(\.destination.presented.addSpace.making.presented.delegate, .made(family)) {
+            $0.$preferences.withLock { $0.lastSpace = familySpace }
+        }
         await store.receive(\.destination.presented.addSpace.delegate, .added(family)) {
             $0.destination = nil
             $0.lists.spaces = [self.turgai, family]
             $0.shownSpaceID = familySpace
-            $0.$preferences.withLock { $0.lastSpace = familySpace }
             $0.selected = self.dinner.id
         }
         await store.receive(\.delegate, .open(dinner.id, in: family))
@@ -508,8 +516,9 @@ struct SpacesFeatureTests {
         await store.receive(\.delegate, .spacesChanged([home]))
     }
 
-    /// Bots… lists the shown space's bots; one added, changed, made main or removed is saved, and
-    /// they're read again; a refusal says why, the form still open.
+    /// Bots… lists the shown space's bots; one added or changed is saved by its form, which says
+    /// why when it's refused, still open, and they're read again once it's saved; one made main or
+    /// removed is saved too.
     @Test
     func aSpacesBotsAreConfigured() async {
         let family = SpaceSummary(id: familySpace, name: "Family", permissions: adminMay, status: .active)
@@ -541,18 +550,18 @@ struct SpacesFeatureTests {
 
         await store.send(.shown)
         await store.receive(\.read) { $0.bots = [helper] }
-        await store.send(.view(.addTapped)) { $0.editing = BotForm.State() }
-        await store.receive(\.editing.presented.shown) { $0.editing?.models = .asking }
-        await store.receive(\.editing.presented.modelsAnswered) {
-            $0.editing?.models = .found(["gpt-5"])
-            $0.editing?.model = "gpt-5"
+        await store.send(.view(.addTapped)) { $0.editing = BotForm.State(adding: familySpace) }
+        await store.receive(\.editing.presented.shown)
+        await store.receive(\.editing.presented.draft.shown) { $0.editing?.draft.models = .asking }
+        await store.receive(\.editing.presented.draft.modelsAnswered) {
+            $0.editing?.draft.models = .found(["gpt-5"])
+            $0.editing?.draft.model = "gpt-5"
         }
-        await store.send(.editing(.presented(.binding(.set(\.name, "Chef"))))) { $0.editing?.name = "Chef" }
-        await store.send(.view(.saveTapped)) { $0.progress = .sending }
-        await store.receive(\.saved) {
-            $0.editing = nil
-            $0.progress = .editing
+        await store.send(.editing(.presented(.draft(.binding(.set(\.name, "Chef")))))) {
+            $0.editing?.draft.name = "Chef"
         }
+        await store.send(.editing(.presented(.view(.saveTapped)))) { $0.editing?.progress = .sending }
+        await store.receive(\.editing.presented.delegate, .saved) { $0.editing = nil }
         await store.receive(\.read) { $0.bots = [helper, chef] }
 
         // Changed with a key typed, it's refused, and says why; its saved key is kept when none is.
@@ -561,16 +570,19 @@ struct SpacesFeatureTests {
         await store.send(.view(.changeTapped(chef))) {
             $0.editing = BotForm.State(changing: chef, in: familySpace)
         }
-        await store.send(.editing(.presented(.binding(.set(\.apiKey, "sk-new")))))
-        await store.send(.view(.saveTapped))
-        await store.receive(\.failed) { $0.error = "No." }
-        await store.send(.editing(.presented(.binding(.set(\.apiKey, "")))))
-        await store.send(.view(.saveTapped))
-        await store.receive(\.saved)
+        await store.send(.editing(.presented(.draft(.binding(.set(\.apiKey, "sk-new"))))))
+        await store.send(.editing(.presented(.view(.saveTapped))))
+        await store.receive(\.editing.presented.failed) {
+            $0.editing?.error = "No."
+            $0.editing?.progress = .editing
+        }
+        await store.send(.editing(.presented(.draft(.binding(.set(\.apiKey, ""))))))
+        await store.send(.editing(.presented(.view(.saveTapped))))
+        await store.receive(\.editing.presented.delegate, .saved) { $0.editing = nil }
         await store.send(.view(.mainTapped(chef)))
-        await store.receive(\.saved)
+        await store.receive(\.changed)
         await store.send(.view(.removeTapped(helper)))
-        await store.receive(\.saved)
+        await store.receive(\.changed)
         await store.finish()
         #expect(
             saved.value == [
@@ -579,7 +591,7 @@ struct SpacesFeatureTests {
     }
 
     /// Integrations… lists the shown space's integrations; one added with the chats written, or
-    /// changed, is saved and they're read again; chats that aren't ids can't be saved.
+    /// changed, is saved by its form, and they're read again; chats that aren't ids can't be saved.
     @Test
     func aSpacesIntegrationsAreConfigured() async {
         let family = SpaceSummary(id: familySpace, name: "Family", permissions: adminMay, status: .active)
@@ -597,28 +609,22 @@ struct SpacesFeatureTests {
 
         await store.send(.shown)
         await store.receive(\.read)
-        await store.send(.view(.addTapped)) { $0.editing = SpacesFeature.IntegrationForm.State() }
+        await store.send(.view(.addTapped)) { $0.editing = SpacesFeature.IntegrationForm.State(in: familySpace) }
         await store.send(.editing(.presented(.binding(.set(\.label, "Kids"))))) { $0.editing?.label = "Kids" }
         await store.send(.editing(.presented(.binding(.set(\.power, .on))))) { $0.editing?.power = .on }
         await store.send(.editing(.presented(.binding(.set(\.chatIDs, "42, x"))))) { $0.editing?.chatIDs = "42, x" }
-        #expect(store.state.readiness == .notYet)
+        #expect(store.state.editing?.readiness == .notYet)
         await store.send(.editing(.presented(.binding(.set(\.chatIDs, "42"))))) { $0.editing?.chatIDs = "42" }
         await store.send(.editing(.presented(.binding(.set(\.token, "123:abc"))))) { $0.editing?.token = "123:abc" }
-        await store.send(.view(.saveTapped)) { $0.progress = .sending }
-        await store.receive(\.saved) {
-            $0.editing = nil
-            $0.progress = .editing
-        }
+        await store.send(.editing(.presented(.view(.saveTapped)))) { $0.editing?.progress = .sending }
+        await store.receive(\.editing.presented.delegate, .saved) { $0.editing = nil }
         await store.receive(\.read) { $0.integrations = [kids] }
 
         await store.send(.view(.changeTapped(kids))) {
-            $0.editing = SpacesFeature.IntegrationForm.State(changing: kids)
+            $0.editing = SpacesFeature.IntegrationForm.State(in: familySpace, changing: kids)
         }
-        await store.send(.view(.saveTapped)) { $0.progress = .sending }
-        await store.receive(\.saved) {
-            $0.editing = nil
-            $0.progress = .editing
-        }
+        await store.send(.editing(.presented(.view(.saveTapped)))) { $0.editing?.progress = .sending }
+        await store.receive(\.editing.presented.delegate, .saved) { $0.editing = nil }
         await store.receive(\.read)
         #expect(
             saved.value == [
@@ -678,11 +684,11 @@ struct SpacesFeatureTests {
         state.selected = dinner.id
         let store = TestStore(initialState: state) { SpacesFeature() }
 
-        let rome = Conversation(id: trip.id, botID: trip.botID, title: "Rome", spaceID: turgaiSpace, people: 1)
+        let rome = Conversation(id: trip.id, title: "Rome", spaceID: turgaiSpace, people: 1)
         await store.send(.conversationTitled(rome)) { $0.lists.conversations[id: self.trip.id]?.title = "Rome" }
         await store.send(.conversationJoined(rome))
         let lunch = Conversation(
-            id: ConversationID(rawValue: "lunch"), botID: trip.botID, spaceID: turgaiSpace, people: 1)
+            id: ConversationID(rawValue: "lunch"), spaceID: turgaiSpace, people: 1)
         await store.send(.conversationJoined(lunch)) {
             $0.lists.conversations.insert(
                 .init(id: lunch.id, title: nil, spaceID: turgaiSpace, people: 1, news: .new), at: 0)
@@ -729,7 +735,7 @@ struct SpacesFeatureTests {
         #expect(state.shownSpacePeople == 3)
 
         let lunch = Conversation(
-            id: ConversationID(rawValue: "lunch"), botID: trip.botID, spaceID: workSpace, people: 1)
+            id: ConversationID(rawValue: "lunch"), spaceID: workSpace, people: 1)
         let store = TestStore(initialState: state) {
             SpacesFeature()
         } withDependencies: {
@@ -976,9 +982,9 @@ struct ChatOpeningTests {
         await store.send(.start)
         #expect(store.state.messageList == .loading)
 
-        let late = Message(id: MessageID(), role: .user, text: "late", at: Date(timeIntervalSince1970: 2))
+        let late = Message(id: MessageID(), text: "late", author: .you, at: Date(timeIntervalSince1970: 2))
         await store.send(
-            .received(LiveEvent(payload: .messageAccepted(conversationID: dinner, turnID: nil, message: late))))
+            .received(LiveEvent(payload: .message(conversationID: dinner, message: late))))
         #expect(store.state.messageList == .loading)
         await store.skipInFlightEffects()
         #expect(asked.value.contains(.join(.conversation(space: turgaiSpace, id: trip))))
@@ -991,7 +997,7 @@ struct ChatOpeningTests {
         let trip = ConversationID(rawValue: "trip")
         let store = TestStore(
             initialState: ChatFeature.State(
-                connection: .connected(botID: BotID(rawValue: "conversation")), open: .init(id: trip))
+                connection: .connected, open: .init(id: trip))
         ) {
             ChatFeature()
         } withDependencies: {
@@ -1003,7 +1009,7 @@ struct ChatOpeningTests {
         }
         #expect(store.state.messageList == .empty)
         let busy = ChatError(code: "busy", message: "It's busy.")
-        await store.send(.received(LiveEvent(payload: .notice(conversationID: trip, turnID: nil, error: busy)))) {
+        await store.send(.received(LiveEvent(payload: .notice(conversationID: trip, error: busy)))) {
             $0.open.error = busy
         }
         #expect(store.state.messageList == .empty)
@@ -1015,12 +1021,12 @@ struct ChatOpeningTests {
         let gone = ConversationID(rawValue: "gone")
         let store = TestStore(
             initialState: ChatFeature.State(
-                connection: .connected(botID: BotID(rawValue: "conversation")), open: .init(id: gone))
+                connection: .connected, open: .init(id: gone))
         ) {
             ChatFeature()
         }
         let missing = ChatError(code: "conversation_not_found", message: "The conversation does not exist.")
-        await store.send(.received(LiveEvent(payload: .notice(conversationID: gone, turnID: nil, error: missing)))) {
+        await store.send(.received(LiveEvent(payload: .notice(conversationID: gone, error: missing)))) {
             $0.open.history = .failed(.refused(missing))
         }
         #expect(store.state.messageList == .failed(.refused(missing)))
@@ -1063,7 +1069,7 @@ struct MentionTests {
         let bob = ParticipantSummary(kind: .person, id: "account-bob", name: "bob")
         let cat = ParticipantSummary(kind: .person, id: "account-cat", name: "cat")
         var state = ChatFeature.State(
-            connection: .connected(botID: BotID(rawValue: "conversation")),
+            connection: .connected,
             space: SpaceSummary(id: familySpace, name: "Family", permissions: memberMay, status: .active),
             open: .told(ConversationID(rawValue: "dinner"), participants: [bob], you: "account-ann"))
         state.open.spacePeople = [
@@ -1081,7 +1087,7 @@ struct MentionTests {
         #expect(state.integrationNotice == nil)
         state.connection = .disconnected(why: "gone")
         #expect(state.integrationNotice == "Reconnecting…")
-        state.connection = .connected(botID: BotID(rawValue: "conversation"))
+        state.connection = .connected
         state.draft = "@"
         #expect(state.suggestions == [bob, cat])
         #expect(
@@ -1111,14 +1117,37 @@ struct MentionTests {
             $0.to = []
             $0.open.pending = [request]
         }
-        let taken = Message(id: request.id, role: .user, text: "@cat", at: Date(timeIntervalSince1970: 1))
+        let taken = Message(id: request.id, text: "@cat", author: .you, at: Date(timeIntervalSince1970: 1))
         let accepted = LiveEvent(
-            payload: .messageAccepted(conversationID: ConversationID(rawValue: "dinner"), turnID: nil, message: taken))
+            payload: .message(conversationID: ConversationID(rawValue: "dinner"), message: taken))
         await store.send(.received(accepted)) {
             $0.open.pending = []
             $0.open.history = .loaded(ChatFeature.History(messages: [taken], today: Date(timeIntervalSince1970: 2)))
         }
         await store.receive(\.participantsLoaded) { $0.open.participants = [bob, cat] }
+    }
+
+    /// A bot of the space that isn't in the conversation is suggested too, as one who joins by being
+    /// mentioned, as a person is: the second bot, not only the one already answering.
+    @Test
+    func aBotOfTheSpaceIsSuggested() {
+        let helper = ParticipantSummary(kind: .agent, id: "helperrole", name: "Helper")
+        var state = ChatFeature.State(
+            connection: .connected,
+            open: .told(ConversationID(rawValue: "dinner"), participants: [helper], you: "account-ann"))
+        state.open.spaceBots = [
+            SpaceBot(
+                id: BotID(rawValue: "helperrole"), name: "Helper", instructions: "", provider: .ollama, address: nil,
+                hasKey: false, model: "llama3", contextWindow: nil, isMain: true),
+            SpaceBot(
+                id: BotID(rawValue: "chefrole"), name: "Chef", instructions: "", provider: .ollama, address: nil,
+                hasKey: false, model: "llama3", contextWindow: nil, isMain: false),
+        ]
+        state.draft = "@"
+        #expect(state.suggestions.map(\.name) == ["Helper", "Chef"])
+        state.draft = "@c"
+        let chef = ParticipantSummary(kind: .agent, id: "chefrole", name: "Chef")
+        #expect(state.suggesting == .some([ShownSuggestion(participant: chef, membership: .joins)], picked: chef))
     }
 
     /// A suggestion picked is who the message is said to, while its name is still in the message.
@@ -1129,7 +1158,7 @@ struct MentionTests {
         let cat = ParticipantSummary(kind: .person, id: "account-cat", name: "cat")
         let store = TestStore(
             initialState: ChatFeature.State(
-                connection: .connected(botID: BotID(rawValue: "conversation")),
+                connection: .connected,
                 open: .told(ConversationID(rawValue: "dinner")))
         ) {
             ChatFeature()
@@ -1138,7 +1167,10 @@ struct MentionTests {
             $0.uuid = .incrementing
         }
 
-        await store.send(.binding(.set(\.draft, "@b"))) { $0.draft = "@b" }
+        await store.send(.binding(.set(\.draft, "@b"))) {
+            $0.draft = "@b"
+            $0.toldTyping = true
+        }
         await store.send(.view(.mentioned(bob))) {
             $0.draft = "@bob "
             $0.to = [bob]
@@ -1157,8 +1189,11 @@ struct MentionTests {
             $0.draft = ""
             $0.to = []
             $0.open.pending = [request]
+            $0.toldTyping = false
         }
-        #expect(sent.value == [.message(request, in: ConversationID(rawValue: "dinner"))])
+        // Typing once they start, the message, then that they stopped: not on every key.
+        let dinner = ConversationID(rawValue: "dinner")
+        #expect(sent.value == [.status(.typing, in: dinner), .message(request, in: dinner), .status(.idle, in: dinner)])
     }
 
     /// ↑ and ↓ move the mark round the suggestions; Return picks the one marked while someone is
@@ -1170,7 +1205,7 @@ struct MentionTests {
         let bea = ParticipantSummary(kind: .person, id: "account-bea", name: "bea")
         let store = TestStore(
             initialState: ChatFeature.State(
-                connection: .connected(botID: BotID(rawValue: "conversation")),
+                connection: .connected,
                 open: .told(ConversationID(rawValue: "dinner"), participants: [bob, bea]))
         ) {
             ChatFeature()
@@ -1179,7 +1214,10 @@ struct MentionTests {
             $0.uuid = .incrementing
         }
 
-        await store.send(.binding(.set(\.draft, "@b"))) { $0.draft = "@b" }
+        await store.send(.binding(.set(\.draft, "@b"))) {
+            $0.draft = "@b"
+            $0.toldTyping = true
+        }
         #expect(store.state.picked == bob)
         await store.send(.view(.markMoved(by: 1))) { $0.marked = bea }
         await store.send(.view(.markMoved(by: 1))) { $0.marked = bob }
@@ -1189,7 +1227,8 @@ struct MentionTests {
             $0.to = [bea]
             $0.marked = nil
         }
-        #expect(sent.value.isEmpty)
+        let dinner = ConversationID(rawValue: "dinner")
+        #expect(sent.value == [.status(.typing, in: dinner)])
 
         let request = SendMessageRequest(
             id: MessageID(rawValue: UUID(0)), text: "@bea", to: [ParticipantRef(kind: .person, id: "account-bea")])
@@ -1197,7 +1236,8 @@ struct MentionTests {
             $0.draft = ""
             $0.to = []
             $0.open.pending = [request]
+            $0.toldTyping = false
         }
-        #expect(sent.value == [.message(request, in: ConversationID(rawValue: "dinner"))])
+        #expect(sent.value == [.status(.typing, in: dinner), .message(request, in: dinner), .status(.idle, in: dinner)])
     }
 }

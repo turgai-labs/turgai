@@ -42,12 +42,12 @@ struct ConversationStateTests {
     func whatAnObjectPostsIsKept() throws {
         let space = SpaceAddress("family")
         let object = SpaceActor(in: space, SpaceActor.Step("object", "open-meteo"))
-        let post = ObjectPost(by: ObjectPoster(object, named: "open-meteo"), text: "Berlin: 4°", at: Date())
-        let state = ConversationState(conversationID: conversationID).applying([.posted(post)])
-        let kept = try #require(state.history.last)
+        let poster = ObjectPoster(object, named: "open-meteo")
+        let post = Message(conversationID: conversationID, by: .object(poster), text: "Berlin: 4°", at: Date())
+        let state = ConversationState(conversationID: conversationID).applying([.said(post)])
+        let kept = try #require(state.messages.last)
         #expect(kept.text == "Berlin: 4°")
-        #expect(kept.role == .assistant)
-        #expect(kept.postedBy == ObjectPoster(object, named: "open-meteo"))
+        #expect(kept.by == .object(poster))
         #expect(kept.author == nil)
     }
 

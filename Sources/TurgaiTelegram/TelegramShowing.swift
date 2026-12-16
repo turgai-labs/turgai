@@ -39,8 +39,6 @@ public enum TelegramAnswerButton {
 public enum TelegramShowingError: Error, Equatable, Sendable {
     /// A chat id that isn't Telegram's.
     case invalidChat(ChatID)
-    /// A message id that isn't Telegram's.
-    case invalidMessage(ChatMessageID)
 }
 
 /// Transport limits for Telegram's streaming and activity endpoints: how quickly Telegram can be
@@ -98,12 +96,11 @@ actor TelegramShower {
         self.delivery = delivery
     }
 
-    /// `message`, in `chat`, asks for `answer`: it's marked as seen, and the answer is shown on it
-    /// and as a reply to it. A chat that shows drafts shows the answer as it's written.
+    /// `message`, in `chat`, asks for `answer`: the answer is shown on it and as a reply to it. A
+    /// chat that shows drafts shows the answer as it's written.
     func asked(_ answer: AnswerID, by message: Int64, in chat: Int64, showingDrafts: Bool) async throws {
         showDrafts(showingDrafts, in: chat)
         asked[Answer(chat: chat, id: answer)] = message
-        try await client.setMessageReaction(chat, message, .seen)
     }
 
     /// Whether `chat` shows an answer as it's written.
@@ -195,11 +192,8 @@ actor TelegramShower {
                 }
             _ = try await sendMessage(text: "\(said):\n\n\(request.request)", chatID: chat, replyParameters: nil)
 
-        case .noted(let message):
-            try await client.setMessageReaction(chat, try Self.message(message), .noted)
-
-        case .unnoted(let message):
-            try await client.setMessageReaction(chat, try Self.message(message), nil)
+        case .seen(let answer):
+            await react(.seen, to: answer, in: chat)
 
         case .emptied:
             asked = asked.filter { $0.key.chat != chat }
@@ -222,11 +216,6 @@ actor TelegramShower {
         asked[key] = nil
         drafts[key] = nil
         lastDraft[key] = nil
-    }
-
-    private static func message(_ id: ChatMessageID) throws(TelegramShowingError) -> Int64 {
-        guard let message = Int64(id.rawValue) else { throw .invalidMessage(id) }
-        return message
     }
 
     private func sendMessage(

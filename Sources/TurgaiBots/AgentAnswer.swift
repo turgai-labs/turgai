@@ -36,6 +36,22 @@ extension AgentTurnID {
     }
 }
 
+/// What a bot's agent answers with: its text, whole, and as far as it's written.
+public protocol BotAnswer: Codable & Sendable & Generable where PartiallyGenerated: Codable & Sendable {
+    var text: String { get }
+    /// The text of one as far as it's written, `soFar`: none when none of it is yet.
+    static func text(of soFar: PartiallyGenerated) -> String?
+}
+
+extension AgentReply: BotAnswer {
+    public static func text(of soFar: PartiallyGenerated) -> String? { soFar.text }
+}
+
+/// Said aloud: its text, written as any is.
+extension Spoken: BotAnswer {
+    public static func text(of soFar: String) -> String? { soFar }
+}
+
 /// What an agent does in a turn, translated into values that can be consumed by the application
 /// layer. Hail's own run events stay inside this target.
 public enum HailModelEvent: Sendable {
@@ -55,7 +71,7 @@ public enum HailModelEvent: Sendable {
 }
 
 public enum HailRunMapper {
-    private static func text(_ content: GeneratedContent) -> String {
+    static func text(_ content: GeneratedContent) -> String {
         if case .string(let value) = content.kind {
             return value
         }
@@ -82,7 +98,7 @@ public enum HailRunMapper {
 
     /// What the agent did in a turn, as the turn's call brought it back: refused when a call's
     /// refusal carries a request that doesn't read.
-    public static func map(_ update: AgentRunUpdate<AgentReply>) throws -> [HailModelEvent] {
+    public static func map<Answer: BotAnswer>(_ update: AgentRunUpdate<Answer>) throws -> [HailModelEvent] {
         switch update.event {
         case .runStarted:
             [.started(AgentTurnID(update.turn))]
@@ -93,7 +109,7 @@ public enum HailRunMapper {
         case .reasoning(let fragment, _):
             [.reasoning(text(fragment))]
         case .modelOutputPartialUpdated(let reply, _):
-            reply.text.map { [.reply($0)] } ?? []
+            Answer.text(of: reply).map { [.reply($0)] } ?? []
         case .toolRequested(let call, let at):
             [.toolCalled(name: call.name, arguments: call.arguments.jsonString, at: at)]
         case .toolCompleted(let result, let at):
@@ -107,10 +123,35 @@ public enum HailRunMapper {
         // What it was given, its reply and that it's idle again, its bot reads as they are.
         case .received, .modelOutputGenerated, .modelOutputDiscarded, .responseRecorded, .idle:
             []
+        // Pieces a model adds to its reply, such as its audio, its bot reads as they are too.
+        case .modelOutputAdded:
+            []
         }
     }
 }
 
 public enum HailAdapterError: Error, Hashable, Sendable {
     case emptyResponse
+}
+
+extension ParticipantStatus.Doing {
+    /// What a bot's agent is doing, as `activity` says it, in the words a conversation shows: none
+    /// for what says nothing of it.
+    public init?(_ activity: AgentActivity) {
+        switch activity {
+        case .turn(.started, _), .turn(.progress(.reasoning), _), .turn(.progress(.toolFinished), _):
+            self = .thinking
+        case .turn(.progress(.partial), _):
+            self = .typing
+        case .turn(.progress(.status(let what)), _):
+            self = .working(HailRunMapper.text(what))
+        case .turn(.progress(.toolCalled(let call)), _):
+            self = .working("Using \(call.name)…")
+        case .turn(.completed, _):
+            self = .idle
+        case .turn(.progress(.usage), _), .turn(.progress(.contextUsage), _), .turn(.progress(.compaction), _),
+            .status:
+            return nil
+        }
+    }
 }

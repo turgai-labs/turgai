@@ -3,8 +3,8 @@ import Foundation
 import TurgaiModels
 
 extension SpacesFeature {
-    /// A space's bots, as whoever may configure them sees them: one added, one changed, one removed,
-    /// and which is the main one; the bot form open while one's written.
+    /// A space's bots, as whoever may configure them sees them: one added or changed in the bot form
+    /// it opens, which saves it; one removed, and which is the main one.
     @Reducer
     package struct SpaceBots {
         package init() {}
@@ -16,18 +16,10 @@ extension SpacesFeature {
             package var bots: [SpaceBot] = []
             /// The bot being written, while one is: new, or one of its bots changed.
             @Presents package var editing: BotForm.State?
-            /// Whether a bot's written, or being saved.
-            package var progress = Progress.editing
-            /// What went wrong, when something did.
+            /// What went wrong with its bots, when something did.
             package var error: String?
 
-            /// Whether what's written can be saved: once it's written, while nothing's being saved.
-            package var readiness: Readiness {
-                progress == .editing && editing?.canSave == true ? .ready : .notYet
-            }
-            /// What the form saves: a new bot, or the one it changes.
-            package var formTitle: String { editing?.saved == nil ? "New Bot" : "Change Bot" }
-            /// What its sheet is called: the bot being written, or the space's bots.
+            /// What its sheet is called.
             package var title: String { "Bots" }
         }
 
@@ -35,7 +27,8 @@ extension SpacesFeature {
             case shown
             case read([SpaceBot])
             case editing(PresentationAction<BotForm.Action>)
-            case saved
+            /// Its bots changed: they're read again.
+            case changed
             /// Something failed, and why.
             case failed(String)
             case view(View)
@@ -46,7 +39,6 @@ extension SpacesFeature {
                 case changeTapped(SpaceBot)
                 case removeTapped(SpaceBot)
                 case mainTapped(SpaceBot)
-                case saveTapped
             }
         }
 
@@ -55,9 +47,7 @@ extension SpacesFeature {
         package var body: some ReducerOf<Self> {
             Reduce { state, action in
                 switch action {
-                case .shown, .saved:
-                    state.editing = nil
-                    state.progress = .editing
+                case .shown, .changed:
                     return read(state)
 
                 case .read(let bots):
@@ -66,7 +56,7 @@ extension SpacesFeature {
 
                 case .view(.addTapped):
                     state.error = nil
-                    state.editing = BotForm.State()
+                    state.editing = BotForm.State(adding: state.space.id)
                     return .send(.editing(.presented(.shown)))
 
                 case .view(.changeTapped(let bot)):
@@ -74,25 +64,12 @@ extension SpacesFeature {
                     state.editing = BotForm.State(changing: bot, in: state.space.id)
                     return .send(.editing(.presented(.shown)))
 
-                case .editing(.dismiss):
-                    state.error = nil
-                    return .none
+                case .editing(.presented(.delegate(.saved))):
+                    state.editing = nil
+                    return read(state)
 
                 case .editing:
                     return .none
-
-                case .view(.saveTapped):
-                    guard state.readiness == .ready, let form = state.editing else { return .none }
-                    state.progress = .sending
-                    state.error = nil
-                    let bot = form.configuration
-                    return run(state, otherwise: "Couldn't save the bot.") { space in
-                        if let saved = form.saved {
-                            _ = try await server.changeBot(space, saved.bot, bot)
-                        } else {
-                            _ = try await server.addBot(space, bot)
-                        }
-                    }
 
                 case .view(.removeTapped(let bot)):
                     state.error = nil
@@ -108,7 +85,6 @@ extension SpacesFeature {
 
                 case .failed(let why):
                     state.error = why
-                    state.progress = .editing
                     return .none
                 }
             }
@@ -134,7 +110,7 @@ extension SpacesFeature {
             .run { [space = state.space.id] send in
                 do {
                     try await change(space)
-                    await send(.saved)
+                    await send(.changed)
                 } catch let refusal as ServerRefusal {
                     await send(.failed(refusal.error.message))
                 } catch {

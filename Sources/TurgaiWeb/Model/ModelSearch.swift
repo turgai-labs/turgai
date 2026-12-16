@@ -60,7 +60,7 @@ enum ModelWindow {
         let model = AgentModelID(rawValue: draft.modelID)
         let key = ModelSubmission.Key(typed: draft.settings.apiKey, at: location, saved: saved)
         let availability = try? await location.checkAvailability(of: model, key: try await key.value(in: credentials))
-        let details: ModelDetails?
+        let details: ModelCapabilities?
         if case .available(let checked)? = availability { details = checked } else { details = nil }
         let takes = details?.contextSize
         guard location.choosesWindow(for: model) else {

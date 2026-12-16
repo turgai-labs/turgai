@@ -103,8 +103,6 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
 
 public struct Conversation: Codable, Equatable, Sendable, Identifiable {
     public let id: ConversationID
-    /// The bot that answers in it: none once its bot has left, until another is brought in.
-    public let botID: BotID?
     /// Its title, or else the first line of the first thing said in it: none until either.
     public let title: String?
     /// The space it's in.
@@ -112,9 +110,8 @@ public struct Conversation: Codable, Equatable, Sendable, Identifiable {
     /// How many people are in it.
     public let people: Int
 
-    public init(id: ConversationID, botID: BotID?, title: String? = nil, spaceID: SpaceID, people: Int) {
+    public init(id: ConversationID, title: String? = nil, spaceID: SpaceID, people: Int) {
         self.id = id
-        self.botID = botID
         self.title = title
         self.spaceID = spaceID
         self.people = people
@@ -141,6 +138,93 @@ public struct ParticipantSummary: Codable, Hashable, Sendable {
     }
 }
 
+/// How a message is made: written; or spoken, as what's said in a call is, whether it's sent as the
+/// words heard or as the voice itself.
+public enum MessageKind: String, Codable, Hashable, Sendable {
+    case written
+    case spoken
+}
+
+/// What a participant is doing now in a conversation, as it says while it does it.
+public enum ParticipantStatus: Codable, Equatable, Sendable {
+    /// Nothing, now.
+    case idle
+    case thinking
+    case typing
+    /// Something it says, such as the tool it's using.
+    case working(String)
+}
+
+/// A message being made, as far as it's made: under the id it's said with.
+public struct Writing: Codable, Equatable, Sendable, Identifiable {
+    /// What a message being made has so far, or has more of.
+    public enum Content: Codable, Equatable, Sendable {
+        /// Its text so far, whole: it takes the place of what came before.
+        case text(String)
+        /// The first bytes of what it has that isn't text, such as what's said aloud, what they
+        /// are, as a media type says it, and whether they're all of it: as a WebSocket's first
+        /// frame of a message.
+        case bytes(Data, of: String, final: Bool)
+        /// More bytes of what its first bytes began, and whether they're the last.
+        case continuation(Data, final: Bool)
+
+        private enum CodingKeys: String, CodingKey {
+            case text, bytes, of, continuation, final
+        }
+
+        public init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            if let text = try values.decodeIfPresent(String.self, forKey: .text) {
+                self = .text(text)
+            } else if let bytes = try values.decodeIfPresent(Data.self, forKey: .bytes) {
+                self = .bytes(
+                    bytes, of: try values.decode(String.self, forKey: .of),
+                    final: try values.decode(Bool.self, forKey: .final))
+            } else {
+                self = .continuation(
+                    try values.decode(Data.self, forKey: .continuation),
+                    final: try values.decode(Bool.self, forKey: .final))
+            }
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var values = encoder.container(keyedBy: CodingKeys.self)
+            switch self {
+            case .text(let text): try values.encode(text, forKey: .text)
+            case .bytes(let bytes, let type, let final):
+                try values.encode(bytes, forKey: .bytes)
+                try values.encode(type, forKey: .of)
+                try values.encode(final, forKey: .final)
+            case .continuation(let bytes, let final):
+                try values.encode(bytes, forKey: .continuation)
+                try values.encode(final, forKey: .final)
+            }
+        }
+    }
+
+    public let id: MessageID
+    public let kind: MessageKind
+    public let content: Content
+    /// Who's making it: none where whoever sends it is.
+    public let author: ParticipantSummary?
+    /// Whom it names: none for no one in particular.
+    public let to: [ParticipantRef]
+    /// What it answers: none for something new.
+    public let replyingTo: [MessageID]
+
+    public init(
+        id: MessageID, kind: MessageKind = .written, content: Content, author: ParticipantSummary? = nil,
+        to: [ParticipantRef] = [], replyingTo: [MessageID] = []
+    ) {
+        self.id = id
+        self.kind = kind
+        self.content = content
+        self.author = author
+        self.to = to
+        self.replyingTo = replyingTo
+    }
+}
+
 /// Someone in a conversation, or to be: a person, by their id, or an agent, by its bot id. What adding
 /// one takes, and who a message is said to.
 public struct ParticipantRef: Codable, Hashable, Sendable {
@@ -162,46 +246,50 @@ public struct TitleConversationRequest: Codable, Equatable, Sendable {
     }
 }
 
-public enum MessageRole: String, Codable, Sendable {
-    case user
-    case assistant
+/// A button on a message: pressing it sends its command.
+public struct MessageButton: Codable, Equatable, Sendable {
+    public let label: String
+    public let command: String
+
+    public init(label: String, command: String) {
+        self.label = label
+        self.command = command
+    }
 }
 
+/// Something said in a conversation, by anyone in it.
 public struct Message: Codable, Equatable, Sendable, Identifiable {
     public let id: MessageID
-    public let role: MessageRole
     public let text: String
-    /// Who said it: the person who wrote it, or the agent that answered.
+    /// Who said it: a person, a bot or an object; none for the space itself, as a reminder says.
     public let author: ParticipantSummary?
-    /// Who it was said to: none for no one in particular.
+    /// Whom it names: none for no one in particular.
     public let to: [ParticipantRef]
+    /// What it answers: none for something new.
+    public let replyingTo: [MessageID]
+    /// What it asks the space's admins for, when it asks: its buttons answer it.
+    public let asking: AccessRequest?
+    /// Its buttons: none for most.
+    public let buttons: [MessageButton]
+    /// Who read it.
+    public let seenBy: [ParticipantRef]
     /// When it was said.
     public let at: Date
 
     public init(
-        id: MessageID, role: MessageRole, text: String, author: ParticipantSummary? = nil, to: [ParticipantRef] = [],
-        at: Date
+        id: MessageID, text: String, author: ParticipantSummary? = nil, to: [ParticipantRef] = [],
+        replyingTo: [MessageID] = [], asking: AccessRequest? = nil, buttons: [MessageButton] = [],
+        seenBy: [ParticipantRef] = [], at: Date
     ) {
         self.id = id
-        self.role = role
         self.text = text
         self.author = author
         self.to = to
+        self.replyingTo = replyingTo
+        self.asking = asking
+        self.buttons = buttons
+        self.seenBy = seenBy
         self.at = at
-    }
-}
-
-/// An agent's reply while it's typed: what's written so far, under the id it's said with.
-public struct ReplySoFar: Codable, Equatable, Sendable, Identifiable {
-    public let id: MessageID
-    public let text: String
-    /// The agent typing it.
-    public let author: ParticipantSummary?
-
-    public init(id: MessageID, text: String, author: ParticipantSummary? = nil) {
-        self.id = id
-        self.text = text
-        self.author = author
     }
 }
 
@@ -254,13 +342,6 @@ public struct MessageContext: Codable, Equatable, Sendable {
             self.description = description
             self.reference = reference
         }
-
-        /// It was said aloud in a call, where the reply is spoken.
-        public static let spoken = Fact(
-            kind: .call,
-            description: "Spoken in a voice call, and your reply is read aloud:"
-                + " answer simply and naturally, the way you'd say it in conversation,"
-                + " in short plain sentences, with no formatting, lists or links.")
     }
 
     public var facts: [Fact]
@@ -281,15 +362,20 @@ public struct SendMessageRequest: Codable, Equatable, Sendable, Identifiable {
     public let to: [ParticipantRef]
     /// What was so when it was said.
     public let context: MessageContext
+    public let kind: MessageKind
 
-    public init(id: MessageID, text: String, to: [ParticipantRef] = [], context: MessageContext = .none) {
+    public init(
+        id: MessageID, text: String, to: [ParticipantRef] = [], context: MessageContext = .none,
+        kind: MessageKind = .written
+    ) {
         self.id = id
         self.text = text
         self.to = to
         self.context = context
+        self.kind = kind
     }
 
-    private enum CodingKeys: String, CodingKey { case id, text, to, context }
+    private enum CodingKeys: String, CodingKey { case id, text, to, context, kind }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -299,6 +385,8 @@ public struct SendMessageRequest: Codable, Equatable, Sendable, Identifiable {
         to = try values.decodeIfPresent([ParticipantRef].self, forKey: .to) ?? []
         // Nothing told unless it tells.
         context = try values.decodeIfPresent(MessageContext.self, forKey: .context) ?? .none
+        // Written unless it says it's spoken.
+        kind = try values.decodeIfPresent(MessageKind.self, forKey: .kind) ?? .written
     }
 }
 
@@ -329,17 +417,6 @@ public struct AccessRequest: Codable, Equatable, Sendable, Identifiable {
         self.request = request
         self.fromNowOn = fromNowOn
     }
-}
-
-public enum ConversationStatus: String, Codable, Sendable {
-    case idle
-    case running
-    case failed
-}
-
-public enum ConversationPhase: String, Codable, Sendable {
-    case thinking
-    case typing
 }
 
 public struct ChatError: Codable, Equatable, Sendable {

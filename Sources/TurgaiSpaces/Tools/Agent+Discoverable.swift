@@ -83,13 +83,13 @@ extension Agent: @retroactive DiscoverableActor {
         throw DiscoveryError.unknownProperty(name)
     }
 
-    public distributed func _subscribe(_ subscriber: _SubscriberID, to event: String) async throws {
+    public distributed func _subscribe(
+        _ subscriber: _SubscriberID, to event: String, sendingTo receiver: ActorReference, demand: Int
+    ) async throws {
         throw DiscoveryError.unknownEvent(event)
     }
 
-    public distributed func _nextEvent(for subscriber: _SubscriberID) async throws -> _EventDelivery {
-        .ended(.notSubscribed)
-    }
+    public distributed func _request(_ demand: Int, for subscriber: _SubscriberID) async throws {}
 
     public distributed func _unsubscribe(_ subscriber: _SubscriberID) async throws {}
 }

@@ -15,7 +15,9 @@ import TurgaiCalls
 /// tell; with what was so when it was said, and what's attached, when there is.
 struct RoundInputTests {
     private func input(_ message: Round.Message) -> GeneratedContent {
-        Round(opening: .said(message), behalf: .person(UserAddress("ann"))).input.content
+        guard case .round(_, let said) = Round(opening: .said(message), behalf: .person(UserAddress("ann"))).input
+        else { return GeneratedContent("") }
+        return said
     }
 
     @Test("something typed, with nothing else to tell, is given as its words")

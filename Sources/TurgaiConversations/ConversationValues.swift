@@ -72,45 +72,6 @@ public struct MessageID: Hashable, Codable, Sendable {
     }
 }
 
-public struct RoundID: Hashable, Codable, Sendable {
-    public let rawValue: UUID
-
-    public init(rawValue: UUID = UUID()) {
-        self.rawValue = rawValue
-    }
-}
-
-extension RoundID {
-    /// The round `message` opens: made from the message's id, so the same message always opens the
-    /// same round, but not that id itself, which the message is known by. A round's own id is what
-    /// its reply is known by.
-    public init(openedBy message: MessageID) {
-        self.init(rawValue: message.rawValue.counterpart)
-    }
-}
-
-extension MessageID {
-    /// The message that opens the round `round`: the other way round from ``RoundID/init(openedBy:)``.
-    public init(opening round: RoundID) {
-        self.init(rawValue: round.rawValue.counterpart)
-    }
-}
-
-extension UUID {
-    /// The id paired with this one: each is the other's, and never itself. It tells a message from
-    /// the round it opens while either gives the other.
-    fileprivate var counterpart: UUID {
-        let mask: [UInt8] = Array("turgai-round-id!".utf8)
-        var bytes = withUnsafeBytes(of: uuid) { Array($0) }
-        for index in bytes.indices { bytes[index] ^= mask[index] }
-        return UUID(
-            uuid: (
-                bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7], bytes[8], bytes[9],
-                bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
-            ))
-    }
-}
-
 /// Stable event-store identity for a conversation.
 ///
 /// The raw string is used only at the EventSourcing boundary. Keeping the
@@ -225,131 +186,83 @@ public struct MessageAuthor: Hashable, Codable, Sendable {
     }
 }
 
-/// A person's message something was noted from for their memory: by its id, and by its id in its
-/// channel, when the channel gave it one.
-public struct NotedMessage: Hashable, Codable, Sendable {
-    public let id: MessageID
-    public let channelID: ChannelMessageID?
+/// Who says something in a conversation: one of its participants, one of its space's objects, or
+/// its space, as a reminder it runs on its people's behalf says.
+public enum Speaker: Hashable, Codable, Sendable {
+    case participant(Participant)
+    case object(ObjectPoster)
+    case space
 
-    public init(id: MessageID, channelID: ChannelMessageID?) {
-        self.id = id
-        self.channelID = channelID
+    /// The person who said it, when a person did.
+    public var person: Person? {
+        if case .participant(.person(let person)) = self { person } else { nil }
+    }
+
+    /// The bot that said it, when a bot did.
+    public var bot: BotID? {
+        if case .participant(.bot(let bot)) = self { bot } else { nil }
     }
 }
 
-public struct InboundMessage: Hashable, Codable, Sendable {
+/// A button on a message: whoever presses it sends its command.
+public struct MessageAction: Hashable, Codable, Sendable {
+    public let label: String
+    public let command: String
+
+    public init(label: String, command: String) {
+        self.label = label
+        self.command = command
+    }
+}
+
+/// Something said in a conversation, by anyone in it, kept and told to everyone following it.
+public struct Message: Hashable, Codable, Sendable {
     public let id: MessageID
     /// Its id in the channel it came through, when the channel gave it one.
     public let channelMessageID: ChannelMessageID?
     public let conversationID: ConversationID
-    public let participantID: ParticipantID
-    public let person: Person
+    public let by: Speaker
+    /// Who wrote it, as where it was said names them.
     public let author: MessageAuthor?
     public let text: String
     public let attachments: [Attachment]
-    public let receivedAt: Date
-    /// Who it's said to: none for no one in particular, which its bots answer.
+    public let at: Date
+    /// Whom it names: none for no one in particular.
     public let to: Set<Participant>
+    /// What it answers: none for something new.
+    public let replyingTo: [MessageID]
+    /// What it asks its space's admins for, which they answer with buttons: none for most.
+    public let asking: AccessRequest?
+    /// Its buttons: none for most.
+    public let actions: [MessageAction]
     /// The follower it came through, which shows it already: none from its writer's own apps.
     public let through: VirtualActorID?
     /// What was so when it was said.
     public let context: [MessageFact]
+    public let kind: MessageKind
 
     public init(
-        id: MessageID = MessageID(),
-        channelMessageID: ChannelMessageID? = nil,
-        conversationID: ConversationID,
-        participantID: ParticipantID,
-        person: Person,
-        author: MessageAuthor? = nil,
-        text: String,
-        attachments: [Attachment] = [],
-        receivedAt: Date,
-        to: Set<Participant> = [],
-        through: VirtualActorID? = nil,
-        context: [MessageFact] = []
+        id: MessageID = MessageID(), channelMessageID: ChannelMessageID? = nil, conversationID: ConversationID,
+        by speaker: Speaker, author: MessageAuthor? = nil, text: String, attachments: [Attachment] = [], at: Date,
+        to: Set<Participant> = [], replyingTo: [MessageID] = [], asking: AccessRequest? = nil,
+        actions: [MessageAction] = [], through: VirtualActorID? = nil, context: [MessageFact] = [],
+        kind: MessageKind = .written
     ) {
+        self.kind = kind
         self.id = id
         self.channelMessageID = channelMessageID
         self.conversationID = conversationID
-        self.participantID = participantID
-        self.person = person
+        self.by = speaker
         self.author = author?.isEmpty == true ? nil : author
         self.text = text
         self.attachments = attachments
-        self.receivedAt = receivedAt
+        self.at = at
         self.to = to
+        self.replyingTo = replyingTo
+        self.asking = asking
+        self.actions = actions
         self.through = through
         self.context = context
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case id, channelMessageID, conversationID, participantID, person, author, text, attachments, receivedAt
-        case to, through, context
-    }
-
-    public init(from decoder: Decoder) throws {
-        let values = try decoder.container(keyedBy: CodingKeys.self)
-        id = try values.decode(MessageID.self, forKey: .id)
-        channelMessageID = try values.decodeIfPresent(ChannelMessageID.self, forKey: .channelMessageID)
-        conversationID = try values.decode(ConversationID.self, forKey: .conversationID)
-        participantID = try values.decode(ParticipantID.self, forKey: .participantID)
-        person = try values.decode(Person.self, forKey: .person)
-        author = try values.decodeIfPresent(MessageAuthor.self, forKey: .author)
-        text = try values.decode(String.self, forKey: .text)
-        attachments = try values.decode([Attachment].self, forKey: .attachments)
-        receivedAt = try values.decode(Date.self, forKey: .receivedAt)
-        to = try values.decode(Set<Participant>.self, forKey: .to)
-        through = try values.decodeIfPresent(VirtualActorID.self, forKey: .through)
-        // Nothing told of one said before a message could tell.
-        context = try values.decodeIfPresent([MessageFact].self, forKey: .context) ?? []
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(id, forKey: .id)
-        try container.encodeIfPresent(channelMessageID, forKey: .channelMessageID)
-        try container.encode(conversationID, forKey: .conversationID)
-        try container.encode(participantID, forKey: .participantID)
-        try container.encode(person, forKey: .person)
-        try container.encodeIfPresent(author, forKey: .author)
-        try container.encode(text, forKey: .text)
-        try container.encode(attachments, forKey: .attachments)
-        try container.encode(receivedAt, forKey: .receivedAt)
-        try container.encode(to, forKey: .to)
-        try container.encodeIfPresent(through, forKey: .through)
-        try container.encode(context, forKey: .context)
-    }
-}
-
-/// A reply that satisfies the conversational channel contract.
-public struct ConversationReply: Hashable, Codable, Sendable {
-    public let text: String
-
-    public init?(_ text: String) {
-        let normalized = text.trimmed()
-        guard !normalized.isEmpty else {
-            return nil
-        }
-        self.text = normalized
-    }
-
-    public init(from decoder: Decoder) throws {
-        let text = try decoder.singleValueContainer().decode(String.self)
-        guard let reply = Self(text) else {
-            throw DecodingError.dataCorrupted(
-                .init(
-                    codingPath: decoder.codingPath,
-                    debugDescription: "Conversation reply cannot be empty"
-                )
-            )
-        }
-        self = reply
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encode(text)
     }
 }
 
@@ -401,9 +314,9 @@ public struct ConversationOutline: Hashable, Codable, Sendable {
         participants.count { if case .person = $0 { true } else { false } }
     }
 
-    /// The bot that answers in it, when it has one: for now, a conversation has one at most.
-    public var bot: BotID? {
-        participants.lazy.compactMap { if case .bot(let bot) = $0 { bot } else { nil } }.first
+    /// The bots in it.
+    public var bots: Set<BotID> {
+        Set(participants.compactMap { if case .bot(let bot) = $0 { bot } else { nil } })
     }
 }
 
@@ -433,8 +346,6 @@ public enum ConversationRefusal: Error, Equatable, Codable, Sendable, CustomStri
     case notInIt
     /// A guest neither adds anyone to a conversation nor is added to one.
     case guestsStayOut
-    /// It has its bot: for now, a conversation has one.
-    case oneBotForNow
     /// Someone a message is said to isn't in it.
     case addresseeNotInIt
     /// It was deleted: no one reads it any more.
@@ -450,7 +361,6 @@ public enum ConversationRefusal: Error, Equatable, Codable, Sendable, CustomStri
         case .alreadyStarted: "This conversation has started already."
         case .notInIt: "You're not in this conversation."
         case .guestsStayOut: "A guest can't add anyone to a conversation, or be added to one."
-        case .oneBotForNow: "This conversation has its bot: for now, a conversation has one."
         case .addresseeNotInIt: "Someone it's said to isn't in this conversation."
         case .deleted: "This conversation was deleted."
         case .othersAreInIt: "Others are in this conversation: only its space's admins can delete it. You can leave it."
@@ -462,37 +372,28 @@ public enum ConversationRefusal: Error, Equatable, Codable, Sendable, CustomStri
 public enum ConversationEvent: Codable, Sendable, Equatable {
     /// It started.
     case started
-    /// Someone is in it: a person, who reads it and writes in it, or an agent, who answers in it.
+    /// Someone is in it: a person or a bot, who reads it and says things in it.
     case joined(Participant)
     /// Someone left it: it's off their list, and they no longer read it.
     case left(Participant)
     /// It's called that now: one of its people titled it, or one of its bots named it.
     case titled(ConversationTitle)
-    /// One of its people said something in it: answered by its bots in the turn `answeredIn` when
-    /// it's said to them, or to no one in particular; by no one otherwise.
-    case said(InboundMessage, answeredIn: RoundID?)
-    /// An admin answered what one of its bots asked its space: the bot goes on from it in a round.
-    case answered(AccessRequest, AccessAnswer, by: Person, answeredIn: RoundID)
-    /// One of its bots replied, in a turn of its own: kept until one of those following it takes it.
-    case replied(BotReply)
-    /// One of its bots' turns ended with no reply, as it says why.
-    case unanswered(BotFailure)
-    /// One of those following it took the reply of the turn `turnID`.
-    case replyDelivered(RoundID)
+    /// Something was said in it: kept until one of those following it takes it.
+    case said(Message)
+    /// `participant` read the message `message`.
+    case seen(MessageID, by: Participant, at: Date)
+    /// An admin answered what a message in it asked: its buttons go, and whoever asked goes on.
+    case settled(AccessRequest, AccessAnswer, by: Person)
+    /// One of those following it took the message `message`.
+    case delivered(MessageID)
     case reset
     /// One of its people deleted it: no one reads it any more.
     case deleted(by: Person)
-    /// Something was noted from `message` for its author's memory: it's marked until it's unmarked.
-    case noted(NotedMessage)
-    /// The noted message's mark was taken off.
-    case unnoted
     /// The actor `follower` follows it from now on, reached by `reference` wherever and whenever
     /// it runs: told what happens in it as it happens.
     case followed(VirtualActorID, StoredReference)
     /// The actor `follower` no longer follows it.
     case unfollowed(VirtualActorID)
-    /// One of its space's objects posted in it, as its code says: kept, as what's said is.
-    case posted(ObjectPost)
 }
 
 /// One of a space's objects, as what it posts in a conversation is shown: by its name there.
@@ -503,77 +404,6 @@ public struct ObjectPoster: Hashable, Codable, Sendable {
     public init(_ object: SpaceActor, named name: String) {
         self.object = object
         self.name = name
-    }
-}
-
-/// What one of a space's objects posted in a conversation, and when.
-public struct ObjectPost: Hashable, Codable, Sendable {
-    public let id: MessageID
-    public let by: ObjectPoster
-    public let text: String
-    public let at: Date
-
-    public init(id: MessageID = MessageID(), by poster: ObjectPoster, text: String, at: Date) {
-        self.id = id
-        self.by = poster
-        self.text = text
-        self.at = at
-    }
-}
-
-public enum ConversationFailureKind: String, Codable, Sendable {
-    case model
-    case cancelled
-    case invalidInput
-    case unknown
-}
-
-public struct ConversationFailure: Error, Hashable, Codable, Sendable {
-    public let kind: ConversationFailureKind
-    public let message: String
-
-    public init(kind: ConversationFailureKind, message: String) {
-        self.kind = kind
-        self.message = message
-    }
-}
-
-public enum ConversationStatus: Hashable, Codable, Sendable {
-    case idle
-    case running(RoundID)
-    case failed(ConversationFailure)
-}
-
-public enum ConversationHistoryRole: String, Codable, Sendable {
-    case user
-    case assistant
-}
-
-public struct ConversationHistoryEntry: Hashable, Codable, Sendable, Identifiable {
-    public let id: String
-    public let role: ConversationHistoryRole
-    public let text: String
-    /// Who said it: the person who wrote it, or the agent that answered; none for what no one said,
-    /// such as a turn that failed, or what an object posted.
-    public let author: Participant?
-    /// The object that posted it, when one of its space's objects did.
-    public let postedBy: ObjectPoster?
-    /// Who it was said to: none for no one in particular.
-    public let to: Set<Participant>
-    /// When it was said.
-    public let at: Date
-
-    public init(
-        id: String, role: ConversationHistoryRole, text: String, author: Participant? = nil,
-        postedBy: ObjectPoster? = nil, to: Set<Participant> = [], at: Date
-    ) {
-        self.id = id
-        self.role = role
-        self.text = text
-        self.author = author
-        self.postedBy = postedBy
-        self.to = to
-        self.at = at
     }
 }
 
@@ -591,15 +421,14 @@ public struct ConversationState: Hashable, Codable, Sendable {
     public internal(set) var participants: Set<Participant> = []
     /// What it's called, once one of its people titled it.
     public internal(set) var title: ConversationTitle?
-    /// Its bots' replies none of those following it has taken yet.
-    public internal(set) var pendingReplies: [BotReply] = []
-    public internal(set) var history: [ConversationHistoryEntry] = []
-    /// Why its bots' last turn ended with no reply, until one replies again.
-    public internal(set) var lastFailure: ConversationFailure?
+    /// What's been said in it, in order.
+    public internal(set) var messages: [Message] = []
+    /// Who read each message, and when.
+    public internal(set) var seen: [MessageID: [Participant: Date]] = [:]
+    /// The messages none of those following it has taken yet.
+    public internal(set) var undelivered: [MessageID] = []
     /// Whether it goes on.
     public internal(set) var life: ConversationLife = .open
-    /// The message marked as noted for its author's memory, until its mark is taken off.
-    public internal(set) var noted: NotedMessage?
     /// Who follows it, each with what reaches them: told what happens in it as it happens.
     public internal(set) var followers: [VirtualActorID: StoredReference] = [:]
 
@@ -621,51 +450,30 @@ public struct ConversationState: Hashable, Codable, Sendable {
         case .titled(let title):
             self.title = title
 
-        case .said(let message, _):
-            appendUserMessage(message)
+        case .said(let message):
+            guard !messages.contains(where: { $0.id == message.id }) else { return }
+            messages.append(message)
+            undelivered.append(message.id)
 
-        case .answered:
-            // Kept as what happened: its bot goes on from it, in the round it names.
-            break
+        case .seen(let message, let participant, let at):
+            seen[message, default: [:]][participant] = at
 
-        case .replied(let reply):
-            if !pendingReplies.contains(where: { $0.turnID == reply.turnID }) { pendingReplies.append(reply) }
-            lastFailure = nil
-            appendHistory(
-                ConversationHistoryEntry(
-                    id: "reply:\(reply.turnID.rawValue.uuidString)", role: .assistant, text: reply.text,
-                    author: .bot(reply.bot), at: reply.at))
+        case .settled(let request, _, _):
+            // What asked for it has no buttons any more.
+            guard let index = messages.firstIndex(where: { $0.asking?.id == request.id }) else { return }
+            messages[index] = messages[index].settled()
 
-        case .unanswered(let failed):
-            lastFailure = failed.failure
-            appendHistory(
-                ConversationHistoryEntry(
-                    id: "failure:\(failed.turnID.rawValue.uuidString)", role: .assistant, text: failed.failure.message,
-                    at: failed.at))
-
-        case .replyDelivered(let turnID):
-            pendingReplies.removeAll { $0.turnID == turnID }
-
-        case .posted(let post):
-            appendHistory(
-                ConversationHistoryEntry(
-                    id: "post:\(post.id.rawValue.uuidString)", role: .assistant, text: post.text, postedBy: post.by,
-                    at: post.at))
+        case .delivered(let message):
+            undelivered.removeAll { $0 == message }
 
         case .reset:
-            pendingReplies.removeAll(keepingCapacity: true)
-            history.removeAll(keepingCapacity: true)
-            lastFailure = nil
+            messages.removeAll(keepingCapacity: true)
+            seen.removeAll(keepingCapacity: true)
+            undelivered.removeAll(keepingCapacity: true)
 
         case .deleted:
             life = .deleted
-            pendingReplies.removeAll(keepingCapacity: true)
-
-        case .noted(let message):
-            noted = message
-
-        case .unnoted:
-            noted = nil
+            undelivered.removeAll(keepingCapacity: true)
 
         case .followed(let follower, let reference):
             followers[follower] = reference
@@ -680,13 +488,13 @@ public struct ConversationState: Hashable, Codable, Sendable {
         Set(participants.compactMap { if case .person(let person) = $0 { person } else { nil } })
     }
 
-    /// The bots in it: who answers in it. For now, one at most.
+    /// The bots in it.
     public var bots: Set<BotID> {
         Set(participants.compactMap { if case .bot(let bot) = $0 { bot } else { nil } })
     }
 
-    /// It started, with `bot` answering in it and `person` the first of its people: refused when it
-    /// has started already.
+    /// It started, with `bot` and `person` its first participants: refused when it has started
+    /// already.
     public func starting(with bot: BotID, by person: Person) throws(ConversationRefusal) -> [ConversationEvent] {
         guard !isStarted else { throw .alreadyStarted }
         return [.started, .joined(.bot(bot)), .joined(.person(person))]
@@ -698,61 +506,42 @@ public struct ConversationState: Hashable, Codable, Sendable {
     }
 
     /// `participant` in it, as `adder`, one of its people, adds them: refused for a guest either
-    /// way, and for a second agent; none for someone in it already.
+    /// way; none for someone in it already.
     public func adding(_ participant: Participant, by adder: Person) throws(ConversationRefusal) -> [ConversationEvent]
     {
         _ = try reading(by: adder)
         guard !participants.contains(participant) else { return [] }
-        switch participant {
-        case .person(let person):
-            guard !adder.isGuest, !person.isGuest else { throw .guestsStayOut }
-        case .bot:
-            guard bots.isEmpty else { throw .oneBotForNow }
-        }
+        if case .person(let person) = participant, adder.isGuest || person.isGuest { throw .guestsStayOut }
         return [.joined(participant)]
     }
 
-    /// Whether its bots answer `message`, said by one of its people: when it's said to no one in
-    /// particular, or to one of its bots among others. Refused when it's said to someone not in it.
-    public func answers(_ message: InboundMessage) throws(ConversationRefusal) -> Bool {
-        _ = try reading(by: message.person)
+    /// `message` said in it: none when it's been said already. Refused when it's said by a
+    /// participant who isn't in it, or names someone who isn't.
+    public func saying(_ message: Message) throws(ConversationRefusal) -> [ConversationEvent] {
+        guard isStarted else { throw .notStarted }
+        guard life == .open else { throw .deleted }
+        if case .participant(let participant) = message.by, !participants.contains(participant) {
+            throw .notInIt
+        }
         guard message.to.isSubset(of: participants) else { throw .addresseeNotInIt }
-        return message.to.isEmpty || message.to.contains { if case .bot = $0 { true } else { false } }
+        return messages.contains { $0.id == message.id } ? [] : [.said(message)]
     }
 
-    /// `message` said in it, answered in the turn `answeredIn` when its bots answer it: none when
-    /// it's been said already.
-    public func saying(_ message: InboundMessage, answeredIn turnID: RoundID?) -> [ConversationEvent] {
-        history.contains { $0.id == "message:\(message.id.rawValue.uuidString)" }
-            ? [] : [.said(message, answeredIn: turnID)]
+    /// `message` read by `participant`, one of its participants: none when they read it already,
+    /// or it isn't one of its messages.
+    public func seeing(_ message: MessageID, by participant: Participant, at: Date) throws(ConversationRefusal)
+        -> [ConversationEvent]
+    {
+        guard participants.contains(participant) else { throw .notInIt }
+        guard messages.contains(where: { $0.id == message }), seen[message]?[participant] == nil else { return [] }
+        return [.seen(message, by: participant, at: at)]
     }
 
-    /// The round `answer`, an admin's to `request`, opens for its bots, under the request's own id:
-    /// none when it has no bot to go on from it, or the round has its reply already.
-    public func answering(_ request: AccessRequest, _ answer: AccessAnswer, by person: Person) -> [ConversationEvent] {
-        let round = RoundID(rawValue: request.id.rawValue)
-        let key = round.rawValue.uuidString
-        guard !bots.isEmpty, !history.contains(where: { $0.id == "reply:\(key)" || $0.id == "failure:\(key)" })
-        else { return [] }
-        return [.answered(request, answer, by: person, answeredIn: round)]
-    }
-
-    /// `reply`, one of its bots' in a turn of its own: none when it's been said already, or the bot
-    /// isn't in it.
-    public func replying(_ reply: BotReply) -> [ConversationEvent] {
-        guard bots.contains(reply.bot),
-            !history.contains(where: { $0.id == "reply:\(reply.turnID.rawValue.uuidString)" })
-        else { return [] }
-        return [.replied(reply)]
-    }
-
-    /// `failed`, one of its bots' turns with no reply: none when it's been said already, or the bot
-    /// isn't in it.
-    public func failing(_ failed: BotFailure) -> [ConversationEvent] {
-        guard bots.contains(failed.bot),
-            !history.contains(where: { $0.id == "failure:\(failed.turnID.rawValue.uuidString)" })
-        else { return [] }
-        return [.unanswered(failed)]
+    /// `answer`, an admin's to `request`, which a message in it asked: none when it's not one of
+    /// its messages' asks, or was answered already.
+    public func settling(_ request: AccessRequest, _ answer: AccessAnswer, by person: Person) -> [ConversationEvent] {
+        messages.contains { $0.asking?.id == request.id && !$0.actions.isEmpty }
+            ? [.settled(request, answer, by: person)] : []
     }
 
     /// It deleted by `person`, one of its people: by the only one in it, or by someone its space
@@ -763,7 +552,7 @@ public struct ConversationState: Hashable, Codable, Sendable {
         return [.deleted(by: person)]
     }
 
-    /// `person` leaving it: refused unless they're one of its people. Its agent stays.
+    /// `person` leaving it: refused unless they're one of its people.
     public func leaving(_ person: Person) throws(ConversationRefusal) -> [ConversationEvent] {
         _ = try reading(by: person)
         return [.left(.person(person))]
@@ -777,8 +566,8 @@ public struct ConversationState: Hashable, Codable, Sendable {
         return self.title == title ? [] : [.titled(title)]
     }
 
-    /// Its agent naming it `title`: only while it has none, so a title one of its people gave it
-    /// stays.
+    /// One of its bots naming it `title`: only while it has none, so a title one of its people gave
+    /// it stays.
     public func naming(_ title: ConversationTitle) -> [ConversationEvent] {
         self.title == nil ? [.titled(title)] : []
     }
@@ -789,138 +578,44 @@ public struct ConversationState: Hashable, Codable, Sendable {
         guard isStarted else { throw .notStarted }
         guard life == .open else { throw .deleted }
         guard participants.contains(.person(person)) else { throw .notInIt }
-        let firstLine = history.first { $0.role == .user }.flatMap { entry in
-            entry.text.split(whereSeparator: \.isNewline).lazy.map { String($0).trimmed() }.first { !$0.isEmpty }
+        let firstLine = messages.first { $0.by.person != nil }.flatMap { message in
+            message.text.split(whereSeparator: \.isNewline).lazy.map { String($0).trimmed() }.first { !$0.isEmpty }
         }
         return ConversationOutline(
             participants: participants,
             title: title?.rawValue ?? firstLine.map { String($0.prefix(ConversationTitle.maximumLength)) })
     }
-
-    private mutating func appendUserMessage(_ message: InboundMessage) {
-        appendHistory(
-            ConversationHistoryEntry(
-                id: "message:\(message.id.rawValue.uuidString)",
-                role: .user,
-                text: message.text,
-                author: .person(message.person),
-                to: message.to,
-                at: message.receivedAt
-            )
-        )
-    }
-
-    private mutating func appendHistory(_ entry: ConversationHistoryEntry) {
-        guard !history.contains(where: { $0.id == entry.id }) else { return }
-        history.append(entry)
-    }
 }
 
-public enum ReplyPhase: String, Hashable, Codable, Sendable {
-    case thinking
-    case typing
-}
-
-public enum ReplyEvent: Hashable, Codable, Sendable {
-    case started(conversationID: ConversationID, turnID: RoundID)
-    case phase(conversationID: ConversationID, turnID: RoundID, phase: ReplyPhase)
-    case status(conversationID: ConversationID, turnID: RoundID, message: String)
-    /// One thing the agent did, for those watching the turn step by step.
-    case step(conversationID: ConversationID, turnID: RoundID, step: ReplyStep)
-    case partial(conversationID: ConversationID, turnID: RoundID, text: String)
-    case keepAlive(conversationID: ConversationID, turnID: RoundID, phase: ReplyPhase)
-    /// The reply, said `at` then.
-    case finished(conversationID: ConversationID, turnID: RoundID, text: String, at: Date)
-    case completed(conversationID: ConversationID, turnID: RoundID)
-    case failed(conversationID: ConversationID, turnID: RoundID?, message: String)
-}
-
-extension ReplyEvent {
-    /// The conversation it happened in.
-    public var conversationID: ConversationID {
-        switch self {
-        case .started(let conversation, _),
-            .phase(let conversation, _, _), .status(let conversation, _, _), .step(let conversation, _, _),
-            .partial(let conversation, _, _), .keepAlive(let conversation, _, _), .finished(let conversation, _, _, _),
-            .completed(let conversation, _), .failed(let conversation, _, _):
-            conversation
-        }
-    }
-}
-
-public struct ConversationRound: Hashable, Codable, Sendable {
-    public enum Outcome: Hashable, Codable, Sendable {
-        case running
-        case replied(String, at: Date)
-        case failed(String, at: Date)
-        case cancelled(at: Date)
-        /// Cut off by a restart, and closed instead of resumed.
-        case interrupted(at: Date)
-    }
-
-    /// The turn's own ID, as its turn events carry it: two turns for one message are two turns.
-    public let id: RoundID
-    public let message: String
-    public let startedAt: Date
-    public var steps: [ReplyStep]
-    public var outcome: Outcome
-
-    public init(id: RoundID, message: String, startedAt: Date, steps: [ReplyStep] = [], outcome: Outcome = .running) {
-        self.id = id
-        self.message = message
-        self.startedAt = startedAt
-        self.steps = steps
-        self.outcome = outcome
-    }
-}
-
-/// One thing the agent did during a turn.
-public enum ReplyStep: Hashable, Codable, Sendable {
-    /// A tool it called, with its arguments as the model wrote them.
-    case toolCalled(name: String, arguments: String, at: Date)
-    /// A tool call's result; `failure` says why it failed, when it did.
-    case toolFinished(name: String, output: String, failure: String?, at: Date)
-    /// What the runtime told the model in the turn, in the words it was told.
-    case noticed(words: String, at: Date)
-}
-
-public struct OutboundAction: Hashable, Codable, Sendable {
-    public let label: String
-    public let command: String
-
-    public init(label: String, command: String) {
-        self.label = label
-        self.command = command
+extension Message {
+    /// It, its ask answered: no buttons any more.
+    func settled() -> Message {
+        Message(
+            id: id, channelMessageID: channelMessageID, conversationID: conversationID, by: by, author: author,
+            text: text, attachments: attachments, at: at, to: to, replyingTo: replyingTo, asking: asking,
+            actions: [], through: through, context: context)
     }
 }
 
 public enum OutboundEvent: Hashable, Codable, Sendable {
-    /// One of its people said `message`: answered by its bots in the turn `answeredIn` when it's
-    /// said to them.
-    case said(InboundMessage, answeredIn: RoundID?)
-    case reply(ReplyEvent)
-    /// Someone asked its space's admins for access: each link shows it to them.
-    case asked(conversationID: ConversationID, AccessRequest)
-    /// An admin answered it: every link hears the answer, so each stops asking.
-    case answered(conversationID: ConversationID, AccessRequest, AccessAnswer, by: Person, answeredIn: RoundID?)
-    case notice(conversationID: ConversationID, turnID: RoundID?, text: String)
-    /// One of its space's objects posted in it.
-    case posted(conversationID: ConversationID, ObjectPost)
-    case noticeWithActions(
-        conversationID: ConversationID,
-        turnID: RoundID?,
-        text: String,
-        actions: [OutboundAction]
-    )
-    case reset(conversationID: ConversationID)
-    /// Something was noted from `message` for its author's memory: it's marked so for a moment.
-    case noted(conversationID: ConversationID, NotedMessage)
-    /// The mark on `message` is taken off.
-    case unnoted(conversationID: ConversationID, NotedMessage)
-    /// One of its people stopped what its bots are doing.
+    /// Something was said in it.
+    case said(Message)
+    /// `by` is writing a message in it, as far as it's written: it's said once it's written.
+    case writing(conversationID: ConversationID, Writing, by: Participant)
+    /// `by` stopped making a message, which answered `replyingTo`, without saying it.
+    case withdrawn(conversationID: ConversationID, MessageID, replyingTo: [MessageID], by: Participant)
+    /// `participant` read the message `message`.
+    case seen(conversationID: ConversationID, MessageID, by: Participant)
+    /// An admin answered what a message in it asked: its buttons go, and whoever asked goes on.
+    case settled(conversationID: ConversationID, AccessRequest, AccessAnswer, by: Person)
+    /// One of its people asked everyone in it to stop what they're doing.
     case stopped(conversationID: ConversationID, by: Person)
+    /// Someone is in it now.
+    case joined(conversationID: ConversationID, Participant)
     /// `participant` isn't in it any more.
     case left(conversationID: ConversationID, Participant)
+    /// It was emptied: everything said in it is gone.
+    case reset(conversationID: ConversationID)
     /// It was deleted: no one reads it any more.
     case deleted(conversationID: ConversationID)
 }
@@ -929,12 +624,11 @@ extension OutboundEvent {
     /// The conversation it's from.
     public var conversationID: ConversationID {
         switch self {
-        case .said(let message, _): message.conversationID
-        case .reply(let reply): reply.conversationID
-        case .asked(let conversation, _), .answered(let conversation, _, _, _, _), .notice(let conversation, _, _),
-            .noticeWithActions(let conversation, _, _, _), .reset(let conversation), .noted(let conversation, _),
-            .unnoted(let conversation, _), .stopped(let conversation, _), .left(let conversation, _),
-            .deleted(let conversation), .posted(let conversation, _):
+        case .said(let message): message.conversationID
+        case .writing(let conversation, _, _), .withdrawn(let conversation, _, _, _), .seen(let conversation, _, _),
+            .settled(let conversation, _, _, _), .stopped(let conversation, _),
+            .joined(let conversation, _), .left(let conversation, _), .reset(let conversation),
+            .deleted(let conversation):
             conversation
         }
     }
@@ -947,46 +641,4 @@ extension ConversationState {
         for event in events { next.apply(event) }
         return next
     }
-}
-
-/// A reply one of its bots said in a conversation, in a turn of its own.
-public struct BotReply: Hashable, Codable, Sendable {
-    public let turnID: RoundID
-    public let bot: BotID
-    public let reply: ConversationReply
-    /// When it was said.
-    public let at: Date
-
-    public init(turnID: RoundID, bot: BotID, reply: ConversationReply, at: Date) {
-        self.turnID = turnID
-        self.bot = bot
-        self.reply = reply
-        self.at = at
-    }
-
-    public var text: String { reply.text }
-}
-
-/// One of a conversation's bots' turns that ended with no reply, and why.
-public struct BotFailure: Hashable, Codable, Sendable {
-    public let turnID: RoundID
-    public let bot: BotID
-    public let failure: ConversationFailure
-    /// When it ended.
-    public let at: Date
-
-    public init(turnID: RoundID, bot: BotID, failure: ConversationFailure, at: Date) {
-        self.turnID = turnID
-        self.bot = bot
-        self.failure = failure
-        self.at = at
-    }
-}
-
-/// What one of a conversation's bots sends it: its reply, or that its turn ended with none, kept
-/// in it; or what it's doing meanwhile, shown to those following it.
-public enum BotMessage: Hashable, Codable, Sendable {
-    case reply(BotReply)
-    case failure(BotFailure)
-    case show(OutboundEvent)
 }

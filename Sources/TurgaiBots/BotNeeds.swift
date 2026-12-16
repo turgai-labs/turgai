@@ -26,6 +26,8 @@ public protocol BotAccess: DistributedActor where ActorSystem == ClusterSystem {
     /// Whoever the current chain is on behalf of needing exactly `request`, which their scope didn't
     /// allow: the request it opens, when it opens one.
     distributed func needed(_ request: ExactRequest) async throws -> AccessRequest?
+    /// Whether `bot` is its main bot, who answers what's said to no one in particular.
+    distributed func isMain(_ bot: Role) async throws -> Bool
 }
 
 /// Who keeps what a bot heard, for whoever said it to remember.

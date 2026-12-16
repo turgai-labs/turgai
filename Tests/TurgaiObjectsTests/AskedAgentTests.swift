@@ -99,13 +99,13 @@ private func withAgentNodes(
 ) async throws {
     let store = MemoryEventStore()
     let workspace = FileManager.default.temporaryDirectory.appendingPathComponent("turgai-agents-\(UUID())").path
-    let agents = try HailRuntimeConfiguration(contextWindow: 16_384).makeAgentRuntimePlugin(
+    let agents = try HailRuntimeConfiguration().makeAgentRuntimePlugin(
         workspaceRoot: workspace,
         spawnConfigProvider: { agentID in
             await started.start(agentID)
             return AgentSpawnConfig(agentID: agentID)
         },
-        modelSelectionProvider: { _, _ in ModelConfiguration(model: try AgentModel("ollama/test")) },
+        modelSelectionProvider: { _, _ in NonEmpty<[Model]>(Model(id: try AgentModel("ollama/test"), abilities: [.text])) },
         authority: { _ in TurgaiAuthority() })
     try await withClusterSystem(
         "objects", store: store, hostsVirtualActors: true, installing: { $0.plugins.install(plugin: agents) }

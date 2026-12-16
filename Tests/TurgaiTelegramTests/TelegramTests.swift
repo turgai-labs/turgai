@@ -424,6 +424,8 @@ struct TelegramTests {
         let answer = AnswerID()
 
         try await shower.asked(answer, by: 123, in: 42, showingDrafts: true)
+        // Seen as its conversation says the bot read it: the mark is on the message that asked.
+        try await shower.show(.seen(answer), in: 42)
         try await shower.show(.started(answer), in: 42)
         try await shower.show(.phase(answer, .typing), in: 42)
         try await shower.show(.finished(answer, text: "done"), in: 42)
@@ -433,19 +435,6 @@ struct TelegramTests {
         #expect(await recorder.sentReactions == [.seen, .thinking, .typing, nil])
         #expect(await recorder.sentMessages == ["done"])
         #expect(await recorder.sentReplyMessageIDs == [123])
-    }
-
-    /// A noted message is marked by its Telegram id, and its mark is taken off again.
-    @Test
-    func aNotedMessageIsMarkedAndItsMarkTakenOff() async throws {
-        let recorder = TelegramCallRecorder(responses: [])
-        let shower = TelegramShower(client: makeClient(recorder: recorder))
-
-        try await shower.show(.noted(ChatMessageID(rawValue: "123")), in: 42)
-        try await shower.show(.unnoted(ChatMessageID(rawValue: "123")), in: 42)
-
-        #expect(await recorder.reactionMessageIDs == [123, 123])
-        #expect(await recorder.sentReactions == [.noted, nil])
     }
 
     @Test

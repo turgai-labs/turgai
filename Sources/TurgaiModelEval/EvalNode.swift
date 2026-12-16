@@ -35,7 +35,7 @@ struct EvalNode: Sendable {
         let endpoints = AgentModelEndpointFactory(
             credentials: AgentCredentialStore(storage: .test),
             transports: ModelTransports(limits: RequestLimitStore.defaultLimits))
-        let runtime = HailRuntimeConfiguration(temperature: temperature, contextWindow: configuration.contextWindow)
+        let runtime = HailRuntimeConfiguration(temperature: temperature)
         let plugin = try runtime.makeAgentRuntimePlugin(
             workspaceRoot: workspace.path,
             spawnConfigProvider: { AgentSpawnConfig(agentID: $0, interruptedTurns: .close, snapshotPolicy: .disabled) },
@@ -47,7 +47,7 @@ struct EvalNode: Sendable {
                     ? EvalDumpEndpoint(base: endpoint)
                     : endpoint
             },
-            modelSelectionProvider: { _, _ in ModelConfiguration(model: model) },
+            modelSelectionProvider: { _, _ in NonEmpty<[Model]>(Model(id: model, abilities: [.text])) },
             definitionProvider: { config, _ in
                 // A profile's instructions, as given; blank by default. What the agent can do comes
                 // with its tools.
@@ -89,7 +89,7 @@ struct EvalNode: Sendable {
             system: system, virtualNode: await VirtualNode(actorSystem: system, tags: HailNodeTags.current), workspace: workspace,
             bot: Bot(
                 name: BotName("Eval")!, instructions: instructions,
-                model: BotModel(location: configuration, name: modelName)))
+                models: NonEmpty(BotModel(location: configuration, name: modelName, abilities: [.text]))))
     }
 
     /// A turn's tools: the objects, made and found, and the task's other agents, which it can ask.
@@ -249,7 +249,7 @@ private struct EvalDumpEndpoint: ModelEndpoint {
                         write("=== EVAL GENERATED ===\n\(output)\n=== END EVAL GENERATED ===\n")
                     case .failed(let error):
                         write("=== EVAL FAILED: \(error)\n=== LAST PARTIAL ===\n\(last)\n=== END LAST PARTIAL ===\n")
-                    case .usage, .contextUsage: break
+                    case .usage, .contextUsage, .toolRound, .added: break
                     }
                     continuation.yield(event)
                 }

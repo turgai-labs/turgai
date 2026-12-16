@@ -93,7 +93,7 @@ struct AppFeatureTests {
     func theChatHearsHowTheConnectionStands() async {
         let (statuses, standing) = AsyncStream.makeStream(of: LiveStatus.self)
         var state = ChatFeature.State()
-        state.connection = .connected(botID: nil)
+        state.connection = .connected
         let store = TestStore(initialState: state) {
             ChatFeature()
         } withDependencies: {
@@ -364,10 +364,10 @@ struct ChatFeatureTests {
     @Test
     func historyEndsSendingWhatItHas() async {
         let request = SendMessageRequest(id: MessageID(rawValue: UUID(0)), text: "hi")
-        let taken = Message(id: request.id, role: .user, text: "hi", at: Date(timeIntervalSince1970: 1))
+        let taken = Message(id: request.id, text: "hi", author: .you, at: Date(timeIntervalSince1970: 1))
         let store = TestStore(
             initialState: ChatFeature.State(
-                connection: .connected(botID: BotID(rawValue: "turgai")),
+                connection: .connected,
                 open: .told(ConversationID(rawValue: "c"), pending: [request]))
         ) {
             ChatFeature()
@@ -388,7 +388,7 @@ struct ChatFeatureTests {
         let sent = LockIsolated<[LiveCommand]>([])
         let store = TestStore(
             initialState: ChatFeature.State(
-                connection: .connected(botID: BotID(rawValue: "turgai")), open: .told(ConversationID(rawValue: "c")),
+                connection: .connected, open: .told(ConversationID(rawValue: "c")),
                 draft: " hi ")
         ) {
             ChatFeature()
@@ -405,12 +405,11 @@ struct ChatFeatureTests {
         }
         #expect(sent.value == [.message(request, in: store.state.open.id)])
 
-        let accepted = Message(id: request.id, role: .user, text: "hi", at: Date(timeIntervalSince1970: 1))
+        let accepted = Message(id: request.id, text: "hi", author: .you, at: Date(timeIntervalSince1970: 1))
         await store.send(
             .received(
                 LiveEvent(
-                    payload: .messageAccepted(
-                        conversationID: ConversationID(rawValue: "c"), turnID: nil, message: accepted))
+                    payload: .message(conversationID: ConversationID(rawValue: "c"), message: accepted))
             )
         ) {
             $0.open.pending = []
@@ -481,7 +480,7 @@ struct ChatFeatureTests {
     @Test
     func aReplyTypedIsItsOwnRowUntilItsSaid() async {
         let at = Date(timeIntervalSince1970: 1_000_000)
-        let asked = Message(id: MessageID(), role: .user, text: "Dinner?", at: at)
+        let asked = Message(id: MessageID(), text: "Dinner?", author: .you, at: at)
         var state = ChatFeature.State()
         state.open = .init(id: chatDinner)
         let store = TestStore(initialState: state) {
@@ -493,22 +492,19 @@ struct ChatFeatureTests {
         store.exhaustivity = .off
 
         await store.send(.received(LiveEvent(payload: .history(conversationID: chatDinner, messages: [asked]))))
-        let turn = TurnID(rawValue: UUID())
         let reply = MessageID()
-        await store.send(.received(LiveEvent(payload: .turnStarted(conversationID: chatDinner, turnID: turn))))
         let said = store.state.said
         for words in ["Pasta", "Pasta at", "Pasta at eight"] {
             await store.send(
                 .received(
                     LiveEvent(
-                        payload: .turnPartial(
-                            conversationID: chatDinner, turnID: turn, reply: ReplySoFar(id: reply, text: words)))))
+                        payload: .writing(conversationID: chatDinner, Writing(id: reply, content: .text(words))))))
             #expect(store.state.said == said)
             #expect(store.state.typing?.text == words)
         }
-        let replied = Message(id: reply, role: .assistant, text: "Pasta at eight", at: at)
+        let replied = Message(id: reply, text: "Pasta at eight", at: at)
         await store.send(
-            .received(LiveEvent(payload: .turnCompleted(conversationID: chatDinner, turnID: turn, message: replied))))
+            .received(LiveEvent(payload: .message(conversationID: chatDinner, message: replied))))
         #expect(store.state.said.map(\.id) == [asked.id, reply])
         #expect(store.state.typing == nil)
     }
@@ -536,9 +532,9 @@ struct ShownMessageTests {
             open: .told(
                 ConversationID(rawValue: "dinner"),
                 [
-                    Message(id: MessageID(rawValue: UUID(0)), role: .user, text: "pasta?", author: ann, at: at),
-                    Message(id: MessageID(rawValue: UUID(1)), role: .user, text: "yes", author: bob, at: at),
-                    Message(id: reply, role: .assistant, text: "Here's one.", author: turgai, at: at),
+                    Message(id: MessageID(rawValue: UUID(0)), text: "pasta?", author: ann, at: at),
+                    Message(id: MessageID(rawValue: UUID(1)), text: "yes", author: bob, at: at),
+                    Message(id: reply, text: "Here's one.", author: turgai, at: at),
                 ], participants: [ann, bob, turgai], you: "account-ann", today: on(hour: 18)))
 
         let time = at.formatted(date: .omitted, time: .shortened)
@@ -563,7 +559,7 @@ struct ShownMessageTests {
         let bob = ParticipantSummary(kind: .person, id: "account-bob", name: "bob")
         let said = { (id: Int, author: ParticipantSummary, minute: Int) in
             Message(
-                id: MessageID(rawValue: UUID(id)), role: .user, text: "\(id)", author: author,
+                id: MessageID(rawValue: UUID(id)), text: "\(id)", author: author,
                 at: self.on(hour: 14, minute: minute))
         }
         let state = ChatFeature.State(
@@ -636,7 +632,7 @@ struct ShownMessageTests {
         #expect(state.sending.map(\.caption) == ["sending…"])
 
         let said = on(hour: 14)
-        state.open.told = [Message(id: request.id, role: .user, text: "hi", at: said)]
+        state.open.told = [Message(id: request.id, text: "hi", author: .you, at: said)]
         #expect(state.sending.isEmpty)
         #expect(state.said.map(\.id) == [request.id])
         #expect(state.said.map(\.delivery) == [.said])
@@ -667,15 +663,14 @@ struct ShownMessageTests {
     @Test
     func theReplyBeingTypedIsTheMessageItBecomes() {
         let asked = on(hour: 14)
-        let question = Message(id: MessageID(rawValue: UUID(0)), role: .user, text: "pasta?", at: asked)
+        let question = Message(id: MessageID(rawValue: UUID(0)), text: "pasta?", author: .you, at: asked)
         let reply = MessageID(rawValue: UUID(1))
         var state = ChatFeature.State(
-            open: .told(ConversationID(rawValue: "dinner"), [question], turn: ChatFeature.Turn(), today: on(hour: 18)))
-        #expect(state.working == "Thinking…")
-        state.open.turn = ChatFeature.Turn(activity: "Using search…")
+            open: .told(
+                ConversationID(rawValue: "dinner"), [question], working: "Using search…", today: on(hour: 18)))
         #expect(state.working == "Using search…")
 
-        state.open.turn = ChatFeature.Turn(phase: .typing, partial: ReplySoFar(id: reply, text: "Here"))
+        state.open.writing = [Message(id: reply, text: "Here", at: asked)]
         #expect(state.said.map(\.id) == [question.id])
         #expect(state.typing?.id == reply)
         #expect(state.typing?.text == "Here")
@@ -683,7 +678,7 @@ struct ShownMessageTests {
         #expect(state.working == nil)
 
         let said = on(hour: 14, minute: 1)
-        state.open.told.append(Message(id: reply, role: .assistant, text: "Here's one.", at: said))
+        state.open.told.append(Message(id: reply, text: "Here's one.", at: said))
         #expect(state.said.map(\.id) == [question.id, reply])
         #expect(state.typing == nil)
         #expect(state.said.last?.text == "Here's one.")

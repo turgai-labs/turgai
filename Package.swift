@@ -30,8 +30,10 @@ let package = Package(
             traits: ["ClusterSystem"]),
         .package(url: "https://github.com/akbashev/cluster-durable-workflows.git", branch: "turgai-integration"),
         .package(url: "https://github.com/turgai-labs/cluster-running-actors.git", branch: "main"),
+        // What a participant is doing, read as an async sequence wherever it runs.
+        .package(url: "https://github.com/turgai-labs/distributed-actor-sequence.git", branch: "main"),
         // Speech on the device, for the apps: what's said is heard, and what's answered is spoken, there.
-        .package(url: "https://github.com/turgai-labs/any-speech-model.git", branch: "main", traits: ["LocalSpeech"]),
+        .package(url: "https://github.com/turgai-labs/any-speech-model.git", branch: "main", traits: ["LocalSpeech", "AsyncHTTPClient"]),
         // Objects are Swift actors, checked as Swift checks them and run by Doppel.
         .package(url: "https://github.com/turgai-labs/doppel.git", branch: "main"),
         .package(url: "https://github.com/turgai-labs/mosaic.git", branch: "main"),
@@ -158,6 +160,7 @@ let package = Package(
                 "TurgaiMemory",
                 "TurgaiPersistence",
                 .product(name: "AnyLanguageModel", package: "AnyLanguageModel"),
+                .product(name: "DistributedActorSequence", package: "distributed-actor-sequence"),
                 .product(name: "Hail", package: "hail"),
                 .product(name: "SQLiteNIO", package: "sqlite-nio"),
                 .product(name: "DistributedCluster", package: "swift-distributed-actors"),
@@ -229,6 +232,7 @@ let package = Package(
                 "TurgaiPersistence",
                 .product(name: "SQLiteNIO", package: "sqlite-nio"),
                 .product(name: "AnyLanguageModel", package: "AnyLanguageModel"),
+                .product(name: "AnySpeechModel", package: "any-speech-model"),
                 .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
                 .product(name: "AsyncHTTPClient", package: "async-http-client"),
                 .product(name: "Hail", package: "hail"),
@@ -254,11 +258,13 @@ let package = Package(
         .target(
             name: "TurgaiWeb",
             dependencies: [
+                .product(name: "DistributedActorSequence", package: "distributed-actor-sequence"),
                 "TurgaiEssentials",
                 "TurgaiAccounts",
                 "TurgaiTimers",
                 .product(name: "DurableWorkflows", package: "cluster-durable-workflows"),
                 "TurgaiAgents",
+                "TurgaiBots",
                 "TurgaiCalls",
                 "TurgaiSpaces",
                 "TurgaiPeople",

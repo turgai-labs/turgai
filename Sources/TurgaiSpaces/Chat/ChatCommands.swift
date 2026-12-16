@@ -55,9 +55,9 @@ extension Space {
 /// A chat command's answer: what's said, and the buttons under it.
 public struct CommandAnswer: Codable, Hashable, Sendable {
     public let text: String
-    public let actions: [OutboundAction]
+    public let actions: [MessageAction]
 
-    init(_ text: String, actions: [OutboundAction] = []) {
+    init(_ text: String, actions: [MessageAction] = []) {
         self.text = text
         self.actions = actions
     }
@@ -131,7 +131,7 @@ struct ChatCommands {
         }
         return CommandAnswer(
             objects.isEmpty ? "No objects." : "Objects:",
-            actions: objects.map { OutboundAction(label: $0.description, command: "/object \($0)") })
+            actions: objects.map { MessageAction(label: $0.description, command: "/object \($0)") })
     }
 
     /// The card of `person`'s object `written`, as they may read it here: refused, with why, when
@@ -188,17 +188,17 @@ enum DuePresentation {
         static let cancelTask = "/cancel-task"
     }
 
-    static func reminders(_ timers: TimersInChat) -> (String, [OutboundAction]) {
+    static func reminders(_ timers: TimersInChat) -> (String, [MessageAction]) {
         guard !timers.chat.isEmpty || !timers.objects.isEmpty else { return ("No active reminders.", []) }
         var lines: [String] = []
-        var actions: [OutboundAction] = []
+        var actions: [MessageAction] = []
         for timer in timers.chat {
             switch timer.then {
             case .say(let text): lines.append("\(timer.name): says \(text)")
             case .ask(let instruction): lines.append("\(timer.name): asks \(instruction)")
             }
             lines.append("  At: \(timer.date.formatted(date: .abbreviated, time: .shortened))")
-            actions.append(OutboundAction(label: "Cancel", command: "\(Command.cancelReminder) \(timer.name)"))
+            actions.append(MessageAction(label: "Cancel", command: "\(Command.cancelReminder) \(timer.name)"))
         }
         // An object's own timers, which its code changes.
         for timer in timers.objects {
@@ -208,10 +208,10 @@ enum DuePresentation {
         return (lines.joined(separator: "\n"), actions)
     }
 
-    static func tasks(_ scheduled: SchedulesInChat) -> (String, [OutboundAction]) {
+    static func tasks(_ scheduled: SchedulesInChat) -> (String, [MessageAction]) {
         guard !scheduled.chat.isEmpty || !scheduled.objects.isEmpty else { return ("No active tasks.", []) }
         var lines: [String] = []
-        var actions: [OutboundAction] = []
+        var actions: [MessageAction] = []
         func next(_ date: Date?) -> String { date?.formatted(date: .abbreviated, time: .shortened) ?? "unknown" }
         for schedule in scheduled.chat {
             switch schedule.then {
@@ -222,10 +222,10 @@ enum DuePresentation {
             lines.append("  Next: \(next(schedule.next))")
             lines.append("  Status: \(schedule.paused ? "paused" : "active")")
             actions.append(
-                OutboundAction(
+                MessageAction(
                     label: schedule.paused ? "Resume" : "Pause",
                     command: "\(schedule.paused ? Command.unpauseTask : Command.pauseTask) \(schedule.name)"))
-            actions.append(OutboundAction(label: "Cancel", command: "\(Command.cancelTask) \(schedule.name)"))
+            actions.append(MessageAction(label: "Cancel", command: "\(Command.cancelTask) \(schedule.name)"))
         }
         // An object's own schedules, which its code changes.
         for schedule in scheduled.objects {

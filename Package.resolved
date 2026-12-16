@@ -1,5 +1,5 @@
 {
-  "originHash" : "711c54f97cb29e968e11ab40fb798bf94d3defa50891a48049e2d038fea421d8",
+  "originHash" : "55edb01b5940284644c6ffada05ba963ddc7550c2d67623725623f47514a01ab",
   "pins" : [
     {
       "identity" : "any-speech-model",
@@ -7,7 +7,7 @@
       "location" : "https://github.com/turgai-labs/any-speech-model.git",
       "state" : {
         "branch" : "main",
-        "revision" : "89df621e9e8e341efdf7d71bd835b6de2877e80a"
+        "revision" : "6023df3d2517c4c6a42be0a4fd6195b1f5fa1b2f"
       }
     },
     {
@@ -16,7 +16,7 @@
       "location" : "https://github.com/akbashev/AnyLanguageModel.git",
       "state" : {
         "branch" : "turgai-integration",
-        "revision" : "04e750e2b4493037b684c3890190febb67adbf2b"
+        "revision" : "0f1979703099254f8a41b8c14a9a8c59fd781d2a"
       }
     },
     {
@@ -97,7 +97,16 @@
       "location" : "https://github.com/akbashev/discoverable-distributed-actors.git",
       "state" : {
         "branch" : "turgai-integration",
-        "revision" : "125e8e84b68d7d78d03e1f8c4842f8052a5f78b3"
+        "revision" : "7f2fdb64b26f57e326b1bb07ea7e51c1a7fd4b33"
+      }
+    },
+    {
+      "identity" : "distributed-actor-sequence",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/turgai-labs/distributed-actor-sequence.git",
+      "state" : {
+        "branch" : "main",
+        "revision" : "aa64f0317f0bac2f4b99a63c55e1166a82f31b70"
       }
     },
     {
@@ -142,7 +151,7 @@
       "location" : "https://github.com/akbashev/hail.git",
       "state" : {
         "branch" : "main",
-        "revision" : "32b9c9f69b82709f2b1bb19a5413125633d77e24"
+        "revision" : "2c3ce3e9c7aded6ff46f08566c44d96c34bec1e1"
       }
     },
     {

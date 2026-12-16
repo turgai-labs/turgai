@@ -24,11 +24,11 @@ struct AgentBusyTests {
             return try await actorSystem.agent(agentID).respond(to: "again")
         }
         let workspace = FileManager.default.temporaryDirectory.appendingPathComponent("turgai-probe-\(UUID())").path
-        let agents = try HailRuntimeConfiguration(contextWindow: 16_384).makeAgentRuntimePlugin(
+        let agents = try HailRuntimeConfiguration().makeAgentRuntimePlugin(
             workspaceRoot: workspace,
             spawnConfigProvider: { AgentSpawnConfig(agentID: $0) },
             modelEndpointProvider: { _, _ in endpoint },
-            modelSelectionProvider: { _, _ in ModelConfiguration(model: try AgentModel("ollama/test")) },
+            modelSelectionProvider: { _, _ in NonEmpty<[Model]>(Model(id: try AgentModel("ollama/test"), abilities: [.text])) },
             authority: { _ in TurgaiAuthority() })
         try await withClusterSystem(
             "probe", store: MemoryEventStore(), hostsVirtualActors: true,

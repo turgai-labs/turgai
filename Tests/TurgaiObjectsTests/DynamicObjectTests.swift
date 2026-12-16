@@ -158,6 +158,36 @@ struct DynamicObjectTests {
         }
     }
 
+    /// Whoever follows an object from another node gets its event however long it was quiet:
+    /// longer than a call between nodes may wait.
+    @Test(.timeLimit(.minutes(2)))
+    func anObjectIsFollowedFromAnotherNodePastAQuietStretch() async throws {
+        let store = MemoryEventStore()
+        try await withShopNodes(store: store) { _, customers in
+            try await withDynamicNode(joining: customers, store: store) { node in
+                let objects = try await DynamicObjects.of(AsAPerson.person.space, on: node)
+                let counter =
+                    "actor CoffeeCounter {\n    var count = 0\n\n    @Event\n    struct CupAdded {\n        var count: Int\n    }\n\n    func addCup() {\n        count += 1\n        announce(CupAdded(count: count))\n    }\n}"
+                let counterID = try await objects.create(
+                    name: "CoffeeCounter", spec: .new(try Script(code: counter, type: "CoffeeCounter")))
+                let coffee = try await DynamicObjects.of(AsAPerson.person.space, on: node).held(counterID)
+
+                // Followed from the customers' node, which isn't where the object runs.
+                let remote = try $DiscoverableActor<ClusterSystem>.resolve(id: coffee.id, using: customers)
+                let cups = try await remote.subscribe(toEventNamed: "CupAdded")
+                let heard = Task { () -> JSONValue? in
+                    for try await cup in cups { return cup }
+                    return nil
+                }
+                // Longer than a call between nodes may wait (5 seconds by default).
+                try await Task.sleep(for: .seconds(7))
+                _ = try await coffee.respond("addCup", arguments: [:])
+                #expect(try await heard.value?["count"] == 1)
+                await cups.cancel()
+            }
+        }
+    }
+
     /// An object that may not read what it follows says it waits to, while its space asks; once
     /// it's shared with it, it follows, gets its events, and says so no longer.
     @Test(.timeLimit(.minutes(2)))

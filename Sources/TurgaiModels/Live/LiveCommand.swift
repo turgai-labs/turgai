@@ -10,16 +10,26 @@ import Mosaic
 public enum LiveCommand: Codable, Equatable, Sendable {
     /// Something said in the conversation with this id, one the connection has joined.
     case message(SendMessageRequest, in: ConversationID)
+    /// A message being made, as far as it's made, in the conversation with this id, one the
+    /// connection has joined.
+    case writing(Writing, in: ConversationID)
+    /// The message with this id, which was being made in that conversation, won't come.
+    case withdrawn(MessageID, in: ConversationID)
+    /// What the person is doing in the conversation with this id, now: typing, or nothing.
+    case status(ParticipantStatus, in: ConversationID)
     /// Something asked, answered by a reply carrying `ref`.
     case request(id: LiveRequestID, LiveRequest)
 
     private enum Kind: String, Codable {
         case message
+        case writing
+        case withdrawn
+        case status
         case push
     }
 
     private enum CodingKeys: String, CodingKey {
-        case type, id, text, to, context, answer, conversationID
+        case type, id, text, to, context, kind, answer, conversationID, message, status
         case ref, ask, topic, remembering, preferences, space, chat, name, change, path, version, event
     }
 
@@ -32,8 +42,21 @@ public enum LiveCommand: Codable, Equatable, Sendable {
                     id: try values.decode(MessageID.self, forKey: .id),
                     text: try values.decode(String.self, forKey: .text),
                     to: try values.decodeIfPresent([ParticipantRef].self, forKey: .to) ?? [],
-                    context: try values.decodeIfPresent(MessageContext.self, forKey: .context) ?? .none
+                    context: try values.decodeIfPresent(MessageContext.self, forKey: .context) ?? .none,
+                    kind: try values.decodeIfPresent(MessageKind.self, forKey: .kind) ?? .written
                 ),
+                in: try values.decode(ConversationID.self, forKey: .conversationID))
+        case .writing:
+            self = .writing(
+                try values.decode(Writing.self, forKey: .message),
+                in: try values.decode(ConversationID.self, forKey: .conversationID))
+        case .withdrawn:
+            self = .withdrawn(
+                try values.decode(MessageID.self, forKey: .id),
+                in: try values.decode(ConversationID.self, forKey: .conversationID))
+        case .status:
+            self = .status(
+                try values.decode(ParticipantStatus.self, forKey: .status),
                 in: try values.decode(ConversationID.self, forKey: .conversationID))
         case .push:
             self = .request(id: try values.decode(LiveRequestID.self, forKey: .ref), try Self.ask(in: values))
@@ -122,6 +145,19 @@ public enum LiveCommand: Codable, Equatable, Sendable {
             try values.encode(request.text, forKey: .text)
             try values.encode(request.to, forKey: .to)
             try values.encode(request.context, forKey: .context)
+            try values.encode(request.kind, forKey: .kind)
+        case .writing(let message, let conversation):
+            try values.encode(Kind.writing, forKey: .type)
+            try values.encode(conversation, forKey: .conversationID)
+            try values.encode(message, forKey: .message)
+        case .withdrawn(let id, let conversation):
+            try values.encode(Kind.withdrawn, forKey: .type)
+            try values.encode(conversation, forKey: .conversationID)
+            try values.encode(id, forKey: .id)
+        case .status(let status, let conversation):
+            try values.encode(Kind.status, forKey: .type)
+            try values.encode(conversation, forKey: .conversationID)
+            try values.encode(status, forKey: .status)
         case .request(let ref, let ask):
             try values.encode(Kind.push, forKey: .type)
             try values.encode(ref, forKey: .ref)

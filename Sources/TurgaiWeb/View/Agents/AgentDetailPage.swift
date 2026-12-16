@@ -160,6 +160,15 @@ struct AgentConfigurationSummary: HTML, Sendable {
 }
 
 extension Bot {
+    /// The model its pages show and change: the one that answers, or else its first.
+    var model: BotModel { model(for: .text) ?? models.first }
+
+    /// Its models with `changed` in that model's place.
+    func models(with changed: BotModel) -> NonEmpty<[BotModel]> {
+        let shown = model
+        return models.map { $0 == shown ? changed : $0 }
+    }
+
     /// Its model, as people read it: where it runs, then which.
     var modelIdentifier: String {
         (try? TurgaiModelPresentation.displayName(for: model.agentModel)) ?? model.name.rawValue

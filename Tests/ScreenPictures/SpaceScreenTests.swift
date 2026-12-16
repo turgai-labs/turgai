@@ -256,15 +256,14 @@ enum Sample {
         open.history = .loaded(
             ChatFeature.History(
                 messages: [
-                    Message(id: id(1), role: .user, text: "Plan a 5k for Saturday morning?", at: start),
+                    Message(id: id(1), text: "Plan a 5k for Saturday morning?", author: .you, at: start),
                     Message(
-                        id: id(2), role: .assistant,
-                        text: "Saturday at 8:00: an easy **5 km** loop by the river, warm up for ten minutes first.",
+                        id: id(2), text: "Saturday at 8:00: an easy **5 km** loop by the river, warm up for ten minutes first.",
                         at: start + 30),
-                    Message(id: id(3), role: .assistant, text: "It's on your workout page.", at: start + 40),
-                    Message(id: id(4), role: .user, text: "Perfect, thanks!", at: start + 300),
+                    Message(id: id(3), text: "It's on your workout page.", at: start + 40),
+                    Message(id: id(4), text: "Perfect, thanks!", author: .you, at: start + 300),
                 ], today: start))
-        return ChatFeature.State(connection: .connected(botID: BotID(rawValue: "conversation")), open: open)
+        return ChatFeature.State(connection: .connected, open: open)
     }
 
     /// Their task: a weekly plan, from a chat's schedule.

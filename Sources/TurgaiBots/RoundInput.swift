@@ -30,26 +30,42 @@ extension Round {
     /// when it was; or the admin's answer, said with exactly what it answers.
     var input: RoundInput {
         switch opening {
-        case .said(let message): RoundInput(id: InputID(id), content: RoundInput.Content(message).given)
+        case .said(let message): .round(InputID(id), said: RoundInput.Said(message).given)
         case .answered(let request, let answer):
-            RoundInput(id: InputID(id), content: GeneratedContent(answer.said(about: request.request)))
+            .round(InputID(id), said: GeneratedContent(answer.said(about: request.request)))
         }
     }
 }
 
-/// A round, as the agent is given it: under the round's id, so one given again isn't answered twice.
-struct RoundInput: ConvertibleToGeneratedContent, Codable, Sendable, Identifiable {
-    let id: InputID
+/// What the agent is given: a round, under the round's id, so one given again isn't answered
+/// twice; or bytes of what someone is saying, as they come.
+enum RoundInput: FrameRepresentable, Identifiable {
     /// What the agent reads: the words alone, for something said with nothing else to tell.
-    let content: GeneratedContent
+    case round(InputID, said: GeneratedContent)
+    case bytes(InputID, Round.Bytes)
 
-    var generatedContent: GeneratedContent { content }
+    var id: InputID {
+        switch self {
+        case .round(let id, _), .bytes(let id, _): id
+        }
+    }
+
+    var frame: Frame {
+        get throws(EmptyText) {
+            switch self {
+            case .round(_, let said): .content(try Content(answer: said))
+            case .bytes(_, .first(let data, let type, let final)):
+                .bytes(data, of: MediaType(rawValue: type), final: final)
+            case .bytes(_, .more(let data, let final)): .continuation(data, final: final)
+            }
+        }
+    }
 }
 
 extension RoundInput {
     /// Something said, as the agent reads it when there's more to it than its words.
     @Generable
-    struct Content: Sendable {
+    struct Said: Sendable {
         @Guide(description: "What the person said")
         let text: String
         @Guide(description: "What was so when they said it, as their app tells it: how it was said, or what they pointed at")
@@ -60,7 +76,9 @@ extension RoundInput {
         /// `message`, as the agent reads it.
         init(_ message: Round.Message) {
             text = message.text.trimmed()
-            context = message.context.isEmpty ? nil : message.context.map(Fact.init)
+            // Spoken, its answer is heard: the agent is told so with it.
+            let facts = message.context.map(Fact.init) + (message.kind == .spoken ? [Fact(.spoken)] : [])
+            context = facts.isEmpty ? nil : facts
             attachments = message.attachments.isEmpty ? nil : message.attachments.map(Attachment.init)
         }
     }
@@ -101,7 +119,16 @@ extension RoundInput {
     }
 }
 
-extension RoundInput.Content {
+extension Round.Fact {
+    /// It was said aloud, where the reply is heard.
+    static let spoken = Round.Fact(
+        kind: "call",
+        description: "Spoken in a voice call, and your reply is read aloud:"
+            + " answer simply and naturally, the way you'd say it in conversation,"
+            + " in short plain sentences, with no formatting, lists or links.")
+}
+
+extension RoundInput.Said {
     /// What the agent is given: the words alone when there's nothing else to tell, as typed.
     var given: GeneratedContent {
         context == nil && attachments == nil ? GeneratedContent(text) : generatedContent

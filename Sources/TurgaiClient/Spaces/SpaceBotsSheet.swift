@@ -15,14 +15,9 @@ package struct SpaceBotsPage: View {
     }
 
     package var body: some View {
-        BotsForm(bots: store.bots, error: store.editing == nil ? store.error : nil, actions: formActions)
+        BotsForm(bots: store.bots, error: store.error, actions: formActions)
             .navigationTitle(store.title)
-            .navigationDestination(item: editing) { (form: StoreOf<BotForm>) in
-                FormStep(
-                    title: store.formTitle, error: store.error, confirm: "Save", readiness: store.readiness,
-                    save: { send(.saveTapped) }
-                ) { BotFields(store: form) }
-            }
+            .navigationDestination(item: editing) { (form: StoreOf<BotForm>) in BotFormPage(store: form) }
             // Bots come and go smoothly.
             .animation(.smooth, value: store.bots.map(\.id))
     }
@@ -38,8 +33,24 @@ package struct SpaceBotsPage: View {
     private var editing: Binding<StoreOf<BotForm>?> { $store.scope(\.editing, action: \.editing) }
 }
 
-/// The bots' form: each a row, one added under them, and what went wrong last, while no bot's being
-/// written.
+/// A space's bot being written, pushed over its bots: saved, while it can be, or left with Back.
+@ViewAction(for: BotForm.self)
+package struct BotFormPage: View {
+    package let store: StoreOf<BotForm>
+
+    package init(store: StoreOf<BotForm>) {
+        self.store = store
+    }
+
+    package var body: some View {
+        FormStep(
+            title: store.title, error: store.error, confirm: "Save", readiness: store.readiness,
+            save: { send(.saveTapped) }
+        ) { BotFields(store: store.scope(\.draft, action: \.draft)) }
+    }
+}
+
+/// The bots' form: each a row, one added under them, and what went wrong last.
 private struct BotsForm: View {
     struct Actions {
         let change: (SpaceBot) -> Void

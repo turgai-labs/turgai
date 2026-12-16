@@ -55,7 +55,7 @@ public distributed actor DynamicObject: DiscoverableActor, AccessControlled {
     /// subscribers find theirs ended, and subscribe again.
     /// Who's subscribed to its events, and whoever observes what it holds: one for its whole life,
     /// offering the events its code announces now.
-    private let hub = _DiscoveryEventHub(events: [])
+    private let hub = _DiscoveryEventHub<ClusterSystem>(events: [])
     /// What it follows: by the `@Subscribed` field holding each, the object it held and the task
     /// following it.
     private var followers: [String: Follower] = [:]
@@ -649,14 +649,17 @@ public distributed actor DynamicObject: DiscoverableActor, AccessControlled {
         return try await running().read(name)
     }
 
-    /// Following one that isn't made yet, or was removed, says so: what it announces is its code's.
-    public distributed func _subscribe(_ subscriber: UUID, to event: String) async throws {
+    /// Following one that isn't made yet, or was removed, says so: what it announces is its code's,
+    /// sent to `receiver` as it's announced.
+    public distributed func _subscribe(
+        _ subscriber: UUID, to event: String, sendingTo receiver: ActorReference, demand: Int
+    ) async throws {
         _ = try state.live
-        try hub.subscribe(subscriber, to: event)
+        try hub.subscribe(subscriber, to: event, sendingTo: receiver, demand: demand, using: actorSystem)
     }
 
-    public distributed func _nextEvent(for subscriber: UUID) async throws -> _EventDelivery {
-        await hub.next(for: subscriber)
+    public distributed func _request(_ demand: Int, for subscriber: UUID) async throws {
+        try hub.request(demand, for: subscriber)
     }
 
     public distributed func _unsubscribe(_ subscriber: UUID) async throws {

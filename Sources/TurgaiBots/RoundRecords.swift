@@ -14,7 +14,7 @@ public enum RoundRecords {
             guard let round = input.id.flatMap(Round.ID.init) else { return }
             if records[round] == nil { order.append(round) }
             records[round] = RoundRecord(
-                id: round, message: text(input.content), startedAt: input.at, steps: steps.map(step), outcome: outcome)
+                id: round, message: input.content.asText, startedAt: input.at, steps: steps.map(step), outcome: outcome)
         }
         for turn in history.closed { keep(turn.input, turn.steps, outcome(turn.outcome)) }
         if let turn = history.open { keep(turn.input, turn.steps, .running) }
@@ -35,21 +35,16 @@ public enum RoundRecords {
         case .said(let more):
             // More said while the turn ran: shown as what the turn was told, until rounds show it
             // as their own kind of step.
-            .noticed(words: text(more.content), at: more.at)
+            .noticed(words: more.content.asText, at: more.at)
         }
     }
 
     private static func outcome(_ outcome: AgentHistory.Outcome) -> RoundRecord.Outcome {
         switch outcome {
-        case .replied(let reply): .replied(text(reply.content), at: reply.at)
+        case .replied(let reply): .replied(reply.content.asText, at: reply.at)
         case .failed(let failure): .failed(String(describing: failure.error), at: failure.at)
         case .cancelled(let at): .cancelled(at: at)
         case .interrupted(let at): .interrupted(at: at)
         }
-    }
-
-    private static func text(_ content: GeneratedContent) -> String {
-        if case .string(let value) = content.kind { return value }
-        return content.jsonString
     }
 }

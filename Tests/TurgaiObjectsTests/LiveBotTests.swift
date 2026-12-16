@@ -17,8 +17,8 @@ import TurgaiSpaces
 /// `ollama/deepseek-v4.1-flash:cloud`. Without it, they don't run.
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["TURGAI_LIVE_MODEL"] != nil))
 struct LiveBotTests {
-    /// A person's message reaches the conversation's bot, which answers in a turn of its own: its
-    /// reply reaches the person's app, and is kept as delivered once it's taken.
+    /// A person's message reaches the conversation's bot, which answers: its reply reaches the
+    /// person's app, and is kept as delivered once it's taken.
     @Test(.timeLimit(.minutes(3)))
     func aBotAnswersInATurnOfItsOwn() async throws {
         let store = MemoryEventStore()
@@ -34,10 +34,10 @@ struct LiveBotTests {
 
             let reply = try #require(await heard.reply(within: .seconds(150)))
             #expect(reply.text.lowercased().contains("pong"), "the bot replied \(reply.text)")
-            let history = try await family.history(of: chat, for: .ann)
-            #expect(history.first?.author == .person(Person(UserID.ann)))
-            #expect(history.last.flatMap(\.author).map { if case .bot = $0 { true } else { false } } == true)
-            #expect(await delivered(reply.turnID, in: Conversation.persistenceID(for: chat, in: id.address), of: store))
+            let messages = try await family.messages(of: chat, for: .ann)
+            #expect(messages.first?.by == .participant(.person(Person(UserID.ann))))
+            #expect(messages.last.map { if case .participant(.bot) = $0.by { true } else { false } } == true)
+            #expect(await delivered(reply.id, in: Conversation.persistenceID(for: chat, in: id.address), of: store))
             try await ann.user.disconnect(ann.connection)
         }
     }
@@ -60,11 +60,9 @@ struct LiveBotTests {
                 to: bob.room)
 
             let asked = try #require(await heard.asked(within: .seconds(150)), "the turn asked for nothing")
-            // The turn the conversation named for Bob's message: the one that goes on is another.
-            let first = try #require(await heard.answering(within: .seconds(10)))
             try await family.answer(asked.id, .once, by: .ann)
             let goneOn = try #require(
-                await heard.reply(within: .seconds(150), besides: first), "the bot didn't go on once it was allowed")
+                await heard.reply(within: .seconds(150)), "the bot didn't go on once it was allowed")
             // Allowed, it ran: the page's title is in the reply.
             #expect(goneOn.text.contains("Example Domain"), "the bot replied \(goneOn.text)")
             try await bob.user.disconnect(bob.connection)
@@ -134,7 +132,7 @@ private func liveNode(recovering: [RunningActors.Recovery] = []) throws
     let endpoints = AgentModelEndpointFactory(
         credentials: AgentCredentialStore(storage: .test),
         transports: ModelTransports(limits: RequestLimitStore.defaultLimits))
-    let runtime = HailRuntimeConfiguration(contextWindow: 16_384)
+    let runtime = HailRuntimeConfiguration()
     let configuration = AgentProviderConfiguration.server(
         ModelServer(software: .ollama, address: .localOllama, key: nil, context: .chosen(.standard)))
     let nodeTools = NodeTools(authority: { system in TurgaiAuthority(deciding: .bySpace(system)) })
@@ -147,7 +145,7 @@ private func liveNode(recovering: [RunningActors.Recovery] = []) throws
                 model: model, configuration: configuration, temperature: runtime.temperature,
                 ollamaKeepAlive: runtime.ollamaKeepAlive)
         },
-        modelSelectionProvider: { _, _ in ModelConfiguration(model: model) },
+        modelSelectionProvider: { _, _ in NonEmpty<[Model]>(Model(id: model, abilities: [.text])) },
         turnToolsProvider: { context, system in
             try await ConversationTools.make(
                 context: context, nodeTools: nodeTools, workspaceRoot: workspace, actorSystem: system)
@@ -166,48 +164,37 @@ private actor Replies {
 
     func add(_ change: UserChange) { changes.append(change) }
 
-    /// The finished replies it was told, in order.
-    func replies() -> [(turnID: RoundID, text: String)] {
+    /// What its bots said that asks for nothing, in order.
+    func replies() -> [(id: MessageID, text: String)] {
         changes.compactMap {
-            guard case .conversation(_, .reply(.finished(_, let turnID, let text, _))) = $0 else { return nil }
-            return (turnID, text)
+            guard case .conversation(_, .said(let message)) = $0, case .participant(.bot) = message.by,
+                message.asking == nil
+            else { return nil }
+            return (message.id, message.text)
         }
     }
 
-    /// The first finished reply it was told in a turn other than `besides`, once it is, or none
-    /// after `limit`.
-    func reply(
-        within limit: Duration, besides: RoundID? = nil
-    ) async -> (turnID: RoundID, text: String)? {
-        await waiting(limit) { $0.replies().first { $0.turnID != besides } }
+    /// The first thing one of its bots said that asks for nothing, once it's told it, or none after
+    /// `limit`.
+    func reply(within limit: Duration) async -> (id: MessageID, text: String)? {
+        await waiting(limit) { $0.replies().first }
     }
 
-    /// The turn the conversation named for the first message its bots answer, once it's told it,
-    /// or none after `limit`.
-    func answering(within limit: Duration) async -> RoundID? {
-        await waiting(limit) { replies in
-            replies.changes.lazy.compactMap {
-                guard case .conversation(_, .said(_, let turnID?)) = $0 else { return nil }
-                return turnID
-            }.first
-        }
-    }
-
-    /// What the conversation's turn asked its space for, once it does, or none after `limit`.
+    /// What one of its bots asked its space for, once it does, or none after `limit`.
     func asked(within limit: Duration) async -> AccessRequest? {
         await waiting(limit) { replies in
             replies.changes.lazy.compactMap {
-                guard case .conversation(_, .asked(_, let request)) = $0 else { return nil }
-                return request
+                guard case .conversation(_, .said(let message)) = $0 else { return nil }
+                return message.asking
             }.first
         }
     }
 
-    /// Whether a turn started, once one does, or after `limit`.
+    /// Whether one of its bots started writing an answer, once one does, or after `limit`.
     func started(within limit: Duration) async -> Bool {
         await waiting(limit) { replies in
             replies.changes.contains {
-                guard case .conversation(_, .reply(.started)) = $0 else { return false }
+                guard case .conversation(_, .writing(_, _, .bot)) = $0 else { return false }
                 return true
             } ? true : nil
         } ?? false
@@ -225,14 +212,14 @@ private actor Replies {
     }
 }
 
-/// Whether `turnID`'s reply is kept as delivered in `journal`, once it is, or after two seconds.
-private func delivered(_ turnID: RoundID, in journal: String, of store: MemoryEventStore) async
+/// Whether the message `message` is kept as delivered in `journal`, once it is, or after two seconds.
+private func delivered(_ message: MessageID, in journal: String, of store: MemoryEventStore) async
     -> Bool
 {
     for _ in 0..<100 {
         do {
             let events: EventStream<ConversationEvent> = try await store.eventStream(id: journal, fromSequenceNumber: 0)
-            for try await envelope in events where envelope.event == .replyDelivered(turnID) { return true }
+            for try await envelope in events where envelope.event == .delivered(message) { return true }
             try await Task.sleep(for: .milliseconds(20))
         } catch {
             Issue.record(error)
@@ -247,7 +234,7 @@ private func replied(in journal: String, of store: MemoryEventStore) async -> Bo
     do {
         let events: EventStream<ConversationEvent> = try await store.eventStream(id: journal, fromSequenceNumber: 0)
         for try await envelope in events {
-            if case .replied = envelope.event { return true }
+            if case .said(let message) = envelope.event, case .participant(.bot) = message.by { return true }
         }
     } catch {
         Issue.record(error)

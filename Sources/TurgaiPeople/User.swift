@@ -1,5 +1,6 @@
 import Distributed
 import DistributedCluster
+import DistributedActorSequence
 import EventSourcing
 import TurgaiCalls
 import TurgaiConversations
@@ -118,8 +119,11 @@ public enum UserEvent: Codable, Sendable, Equatable {
 /// here, but the actor never imports Telegram types.
 @EventSourced
 @VirtualActor
+@DistributedSequence
 public distributed actor User {
     public typealias Event = UserEvent
+    /// What they're doing, as their apps say: whoever shows them in a conversation reads it.
+    public typealias Element = ParticipantStatus
     public typealias ActorSystem = ClusterSystem
     public typealias State = UserRecord
     public typealias Dependency = Config
@@ -354,6 +358,12 @@ extension User {
 
     /// It stays while anyone follows it.
     public func shouldDeactivate() async -> Bool { connections.isEmpty }
+
+    /// They're doing what `doing` says in the conversation `place`, as one of their apps says: told to
+    /// whoever reads them, and kept nowhere.
+    public distributed func doing(_ doing: ParticipantStatus.Doing, in place: ConversationAddress) throws {
+        try continuation.yield(ParticipantStatus(doing, in: place))
+    }
 
     /// They're in `space` now, or not, as the space says: those following their spaces are told.
     public distributed func inSpace(_ space: SpaceAddress, _ in: Bool) async throws {

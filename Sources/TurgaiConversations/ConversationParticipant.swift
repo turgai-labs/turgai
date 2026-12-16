@@ -46,11 +46,57 @@ public enum Following: Hashable, Codable, Sendable {
     case disconnect
 }
 
-/// What a participant sends to a conversation: what a follower sends, or something they say in it.
+/// What a participant sends to a conversation: what a follower sends; something they say in it, or
+/// are writing, or stopped writing; or that they read one of its messages.
 public enum ConversationMessage: Hashable, Codable, Sendable {
     case join
     case message(Said)
+    case writing(Writing)
+    case withdrawn(MessageID)
+    case seen(MessageID)
     case disconnect
+}
+
+/// How a message is made: written; or spoken, as what's said in a call is, whether it's sent as the
+/// words heard or as the voice itself.
+public enum MessageKind: String, Hashable, Codable, Sendable {
+    case written
+    case spoken
+}
+
+/// A message a participant is making, as far as it's made: under the id it'll be said with. No
+/// one keeps it: whoever follows the conversation takes it as it comes.
+public struct Writing: Hashable, Codable, Sendable {
+    /// What a message being made has so far, or has more of.
+    public enum Content: Hashable, Codable, Sendable {
+        /// Its text so far, whole: it takes the place of what came before.
+        case text(String)
+        /// The first bytes of what it has that isn't text, such as what's said aloud, what they
+        /// are, as a media type says it, and whether they're all of it: as a WebSocket's first
+        /// frame of a message.
+        case bytes(Data, of: String, final: Bool)
+        /// More bytes of what its first bytes began, and whether they're the last.
+        case continuation(Data, final: Bool)
+    }
+
+    public let id: MessageID
+    public let kind: MessageKind
+    public let content: Content
+    /// Whom it names: none for no one in particular.
+    public let to: Set<Participant>
+    /// What it answers: none for something new.
+    public let replyingTo: [MessageID]
+
+    public init(
+        id: MessageID, kind: MessageKind = .written, content: Content, to: Set<Participant> = [],
+        replyingTo: [MessageID] = []
+    ) {
+        self.id = id
+        self.kind = kind
+        self.content = content
+        self.to = to
+        self.replyingTo = replyingTo
+    }
 }
 
 /// Something that was so when a message was said, as whoever sent it tells it: the conversation
@@ -79,18 +125,25 @@ public struct Said: Hashable, Codable, Sendable {
     public let text: String
     public let attachments: [Attachment]
     public let at: Date
-    /// Who it's said to: no one in particular when it's no one, whom its bot answers.
+    /// Whom it names: none for no one in particular.
     public let to: Set<Participant>
+    /// What it answers: none for something new.
+    public let replyingTo: [MessageID]
+    /// What it asks its space's admins for, which they answer with buttons: none for most.
+    public let asking: AccessRequest?
     /// The follower it came through, which shows it already: none from a participant's own apps.
     public let through: VirtualActorID?
     /// What was so when it was said.
     public let context: [MessageFact]
+    public let kind: MessageKind
 
     public init(
         id: MessageID = MessageID(), channelMessageID: ChannelMessageID? = nil, author: MessageAuthor? = nil,
         text: String, attachments: [Attachment] = [], at: Date = Date(), to: Set<Participant> = [],
-        through: VirtualActorID? = nil, context: [MessageFact] = []
+        replyingTo: [MessageID] = [], asking: AccessRequest? = nil, through: VirtualActorID? = nil,
+        context: [MessageFact] = [], kind: MessageKind = .written
     ) {
+        self.kind = kind
         self.id = id
         self.channelMessageID = channelMessageID
         self.author = author
@@ -98,6 +151,8 @@ public struct Said: Hashable, Codable, Sendable {
         self.attachments = attachments
         self.at = at
         self.to = to
+        self.replyingTo = replyingTo
+        self.asking = asking
         self.through = through
         self.context = context
     }

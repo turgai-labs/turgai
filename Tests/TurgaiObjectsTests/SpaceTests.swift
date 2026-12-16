@@ -1,4 +1,5 @@
 import Foundation
+import struct Hail.NonEmpty
 import Testing
 import TurgaiAgents
 import TurgaiCalls
@@ -30,10 +31,10 @@ struct SpaceTests {
     private static func makeBot(_ name: String) -> Bot {
         Bot(
             name: BotName(name)!, instructions: "",
-            model: BotModel(
+            models: NonEmpty(BotModel(
                 location: .server(
                     ModelServer(software: .ollama, address: .localOllama, key: nil, context: .chosen(.standard))),
-                name: ModelName("llama3")!))
+                name: ModelName("llama3")!, abilities: [.text])))
     }
 
     /// The groups whoever comes in as a member is in.

@@ -11,6 +11,7 @@ import Mosaic
 import NIOCore
 import TurgaiAccounts
 import TurgaiAgents
+import TurgaiBots
 import TurgaiCalls
 import TurgaiConversations
 import TurgaiEssentials
@@ -149,16 +150,11 @@ extension TurgaiMainWebApp {
             let names = ParticipantNames(auth: dependencies.auth, in: conversation.space, on: dependencies.system)
             do {
                 let space = try await conversation.reached(on: dependencies.system)
-                let history = try await publicAPIMessages(
-                    try await space.history(of: conversation.domainID, for: userID), names: names)
-                let status = try await space.status(of: conversation.domainID, for: userID)
+                let history = try await publicAPIMessages(of: conversation.domainID, in: space, for: userID, names: names)
                 // The durable snapshot before live delivery, which could otherwise come first and be
                 // replaced by it.
                 let writer = HTMLChatSocketWriter(outbound: outbound, viewer: userID, names: names)
-                try await writer.write(ChatLiveFragment.history(history.map { $0.shown(to: userID) }))
-                if case .running = status {
-                    try await writer.write(ChatLiveFragment.started())
-                }
+                try await writer.write(ChatLiveFragment.history(history, to: userID.key))
                 // The person follows it through this socket's connection, and joins it themselves, as
                 // swift-chat's participant joins its room.
                 let address = conversation.domainID.address(in: conversation.space.address)
@@ -238,6 +234,28 @@ extension TurgaiMainWebApp {
                                 try await say(
                                     request, in: conversation, as: person, through: topics, on: dependencies.system,
                                     writer: writer)
+                            case .writing(let message, let id):
+                                guard let conversation = await topics.conversation(id) else { continue }
+                                let content: TurgaiConversations.Writing.Content =
+                                    switch message.content {
+                                    case .text(let text): .text(text)
+                                    case .bytes(let data, let type, let final): .bytes(data, of: type, final: final)
+                                    case .continuation(let data, let final): .continuation(data, final: final)
+                                    }
+                                try await topics.say(
+                                    .writing(
+                                        TurgaiConversations.Writing(
+                                            id: .init(rawValue: message.id.rawValue),
+                                            kind: message.kind == .spoken ? .spoken : .written, content: content,
+                                            to: Set(message.to.compactMap(Participant.init)),
+                                            replyingTo: message.replyingTo.map { .init(rawValue: $0.rawValue) })),
+                                    in: conversation)
+                            case .status(let status, let id):
+                                guard let conversation = await topics.conversation(id) else { continue }
+                                try await topics.doing(status, in: conversation)
+                            case .withdrawn(let message, let id):
+                                guard let conversation = await topics.conversation(id) else { continue }
+                                try await topics.say(.withdrawn(.init(rawValue: message.rawValue)), in: conversation)
                             case .request(let ref, let request):
                                 let response = await respond(
                                     to: request, for: person, topics: topics, writer: writer, dependencies: dependencies)
@@ -300,9 +318,7 @@ extension TurgaiMainWebApp {
             }
             return try publicAPIResponse(
                 TurgaiModels.Conversation(
-                    id: .init(rawValue: conversationID.externalAddress.rawValue),
-                    botID: try await space.answeringBot(of: conversationID).map { .init(rawValue: $0.id.role) },
-                    spaceID: startedIn.api, people: 1),
+                    id: .init(rawValue: conversationID.externalAddress.rawValue), spaceID: startedIn.api, people: 1),
                 status: .created
             )
         }
@@ -367,7 +383,8 @@ extension TurgaiMainWebApp {
                 participants.sorted { ($0.kind == .agent ? 0 : 1, $0.name) < ($1.kind == .agent ? 0 : 1, $1.name) })
         }
 
-        // One of the agent's turns in it, step by step: the tools it called and what they gave back.
+        // One piece of work of one of its bots, step by step: the tools it called and what they gave
+        // back.
         conversations.get(":id/turns/:turn") { request, context in
             guard let owner = try await chatOwner(from: request, auth: dependencies.auth) else {
                 return signInRequired()
@@ -376,9 +393,13 @@ extension TurgaiMainWebApp {
                 return conversationNotFound()
             }
             let space = try await conversation.reached(on: dependencies.system)
-            let turns = try await space.turns(in: conversation.domainID, for: owner.person)
+            var work: [RoundRecord] = []
+            for bot in conversation.outline.bots {
+                guard let id = TurgaiAgents.BotID(role: bot.rawValue) else { continue }
+                work += try await space.work(of: id, in: conversation.domainID, for: owner.person)
+            }
             guard let asked = context.parameters.get("turn").flatMap(UUID.init(uuidString:)),
-                let turn = turns.first(where: { $0.id.rawValue == asked })
+                let turn = work.first(where: { $0.id.rawValue == asked })
             else {
                 return publicAPIErrorResponse(
                     status: .notFound, code: "turn_not_found", message: "The conversation has no such turn.")
@@ -978,9 +999,10 @@ extension TurgaiMainWebApp {
                     context.parameters.get("id"), in: context.parameters.get("space"), readBy: owner.person,
                     dependencies: dependencies)
             else { return conversationNotFound() }
-            let history = try await conversation.reached(on: dependencies.system).history(
-                of: conversation.domainID, for: owner.person)
-            return try publicAPIResponse(try await publicAPIMessages(history, names: conversation.names))
+            return try publicAPIResponse(
+                try await publicAPIMessages(
+                    of: conversation.domainID, in: try await conversation.reached(on: dependencies.system),
+                    for: owner.person, names: conversation.names))
         }
 
         messages.post { request, context in
@@ -1034,8 +1056,6 @@ struct APIConversation: Sendable {
     let domainID: TurgaiConversations.ConversationID
     /// Who's in it.
     let outline: ConversationOutline
-    /// The bot that answers in it, as its space has it now: none once it's left.
-    let bot: TurgaiAgents.Bot?
     /// What its participants are called.
     let names: ParticipantNames
 
@@ -1044,7 +1064,7 @@ struct APIConversation: Sendable {
 
     var info: TurgaiModels.Conversation {
         .init(
-            id: publicID, botID: bot.map { .init(rawValue: $0.id.role) }, spaceID: space.api,
+            id: publicID, spaceID: space.api,
             people: outline.participants.count { if case .person = $0 { true } else { false } })
     }
 
@@ -1074,7 +1094,7 @@ func apiConversation(
         return nil
     }
     return APIConversation(
-        space: spaceID, domainID: domainID, outline: outline, bot: try await reached.answeringBot(of: domainID),
+        space: spaceID, domainID: domainID, outline: outline,
         names: ParticipantNames(auth: dependencies.auth, in: spaceID, on: dependencies.system))
 }
 
@@ -1087,8 +1107,6 @@ private func conversationRefused(_ refusal: ConversationRefusal) -> Response {
         publicAPIErrorResponse(status: .forbidden, code: "guests_stay_out", message: refusal.description)
     case .alreadyStarted:
         publicAPIErrorResponse(status: .conflict, code: "already_started", message: refusal.description)
-    case .oneBotForNow:
-        publicAPIErrorResponse(status: .conflict, code: "one_bot_for_now", message: refusal.description)
     case .addresseeNotInIt:
         publicAPIErrorResponse(status: .badRequest, code: "addressee_not_in_it", message: refusal.description)
     case .deleted: conversationNotFound()
@@ -1192,16 +1210,6 @@ actor ParticipantNames {
     }
 }
 
-extension TurgaiModels.Message {
-    /// It as `viewer` is shown it in the web chat: with its author only when that's someone else,
-    /// a person.
-    func shown(to viewer: TurgaiPeople.UserID) -> Self {
-        guard let author, author.kind == .person, author.id != viewer.key else {
-            return Self(id: id, role: role, text: text, at: at)
-        }
-        return self
-    }
-}
 
 extension ParticipantSummary {
     /// The object `poster` names, as the API names it: by its name in the space.
@@ -1479,44 +1487,41 @@ private func chatOwner(from request: Request, auth: TurgaiAuth) async throws -> 
     }
 }
 
-/// `history`, as the API shows it, each message with its author.
+/// What's been said in the conversation `id` of `space`, as `person` reads it and the API shows
+/// it: each message with its author and who read it.
 func publicAPIMessages(
-    _ history: [ConversationHistoryEntry], names: ParticipantNames
+    of id: TurgaiConversations.ConversationID, in space: Space, for person: TurgaiPeople.UserID,
+    names: ParticipantNames
 ) async throws -> [TurgaiModels.Message] {
+    let seen = try await space.seen(in: id, for: person)
     var messages: [TurgaiModels.Message] = []
-    for entry in history {
-        let value = entry.id.split(separator: ":").last.map(String.init) ?? entry.id
-        let author: ParticipantSummary? =
-            if let poster = entry.postedBy {
-                ParticipantSummary(poster)
-            } else if let author = entry.author {
-                try await names.summary(of: author)
-            } else {
-                nil
-            }
+    for message in try await space.messages(of: id, for: person) {
         messages.append(
-            .init(
-                id: .init(rawValue: UUID(uuidString: value) ?? UUID()),
-                role: entry.role == .user ? .user : .assistant,
-                text: entry.text,
-                author: author,
-                to: entry.to.map(ParticipantRef.init),
-                at: entry.at
-            ))
+            TurgaiModels.Message(
+                message, author: try await author(of: message, names: names),
+                seenBy: (seen[message.id] ?? [:]).sorted { $0.value < $1.value }.map { ParticipantRef($0.key) }))
     }
     return messages
 }
 
-/// Who said what `event` carries, as the API names them: a person's message's author, or the agent
-/// that answers for what it says; none for the rest.
-func author(
-    of event: OutboundEvent, answeredBy bot: TurgaiAgents.BotID?, names: ParticipantNames
-) async throws -> ParticipantSummary? {
-    switch event {
-    case .said(let message, _): try await names.summary(of: .person(message.person))
-    case .reply(.partial), .reply(.finished):
-        if let bot { try await names.summary(of: .bot(TurgaiConversations.BotID(bot))) } else { nil }
-    default: nil
+/// Who said `message`, as the API names them: a person, a bot or an object; none for the space.
+func author(of message: TurgaiConversations.Message, names: ParticipantNames) async throws -> ParticipantSummary? {
+    switch message.by {
+    case .participant(let participant): try await names.summary(of: participant)
+    case .object(let poster): ParticipantSummary(poster)
+    case .space: nil
+    }
+}
+
+extension TurgaiModels.Message {
+    /// `message`, as the API shows it, said by `author` and read by `seenBy`.
+    init(_ message: TurgaiConversations.Message, author: ParticipantSummary?, seenBy: [ParticipantRef] = []) {
+        self.init(
+            id: .init(rawValue: message.id.rawValue), text: message.text, author: author,
+            to: message.to.map(ParticipantRef.init), replyingTo: message.replyingTo.map { .init(rawValue: $0.rawValue) },
+            asking: message.asking.map(TurgaiModels.AccessRequest.init),
+            buttons: message.actions.map { MessageButton(label: $0.label, command: $0.command) }, seenBy: seenBy,
+            at: message.at)
     }
 }
 
@@ -1587,33 +1592,18 @@ private func body<Body: Decodable & Sendable>(
     }
 }
 
-func publicConversationStatus(
-    _ status: TurgaiConversations.ConversationStatus
-) -> TurgaiModels.ConversationStatus {
-    switch status {
-    case .idle:
-        .idle
-    case .running:
-        .running
-    case .failed:
-        .failed
-    }
-}
-
 func publicAPIErrorEvent(
     conversationID: TurgaiModels.ConversationID,
     code: String,
     message: String
 ) -> TurgaiModels.LiveEvent {
     .init(
-        payload: .notice(
-            conversationID: conversationID,
-            turnID: nil,
-            error: .init(code: code, message: message)
-        )
+        payload: .notice(conversationID: conversationID, error: .init(code: code, message: message))
     )
 }
 
+/// `input` said by `person` in `conversation`, to whom it names, as the API sends it: once it's
+/// accepted. What's said in reply arrives as anyone's messages do, over the live connection.
 private func send(
     input: TurgaiModels.SendMessageRequest,
     text: String,
@@ -1626,73 +1616,29 @@ private func send(
     let system = dependencies.system
     let space = try await conversation.reached(on: system)
     let user = try await User.identified(by: person, on: system)
-    let address = conversation.domainID.address(in: conversation.space.address)
-    // What happens in it while the request waits: followed through the person, for this request.
-    let (events, heard) = AsyncStream<OutboundEvent>.makeStream()
-    let connection = UserConnection(actorSystem: system) { change in
-        guard case .conversation(address, let event) = change else { return }
-        heard.yield(event)
-    }
     let room = try await space.conversation(conversation.domainID, for: person)
-    _ = try await user.follow(.conversation(address), from: connection)
-    let receivedAt = Date()
+    let said = Said(
+        id: .init(rawValue: input.id.rawValue), text: text, at: Date(), to: to,
+        context: input.context.facts.map(MessageFact.init))
     do {
-        try await user.send(.join, to: room)
-        // Whoever it's said to is in it from then on: anyone in it may add someone from its space.
-        for case .person(let mentioned) in to {
-            try await space.add(.person(mentioned), to: conversation.domainID, by: person)
+        // Whoever it's said to is in it from then on, person or bot: anyone in it may add someone
+        // from its space, and one of its bots who may use them.
+        for mentioned in to {
+            try await space.add(mentioned, to: conversation.domainID, by: person)
         }
-        try await user.send(
-            .message(
-                Said(
-                    id: .init(rawValue: input.id.rawValue), text: text, at: receivedAt, to: to,
-                    context: input.context.facts.map(MessageFact.init))), to: room)
+        try await user.send(.message(said), to: room)
     } catch {
         system.log.warning(
             "A message didn't reach its conversation",
             metadata: ["conversation": "\(conversation.publicID.rawValue)", "error": "\(error)"])
-        try await leave(room, from: connection, of: user, address)
         throw PublicAPIChatError.messageRejected
     }
-    // Its answer: the turn's end, or, said only to people, the message taken.
-    var answered: TurgaiModels.LiveEvent?
-    for await event in events {
-        let author: ParticipantSummary?
-        do {
-            author = try await TurgaiWeb.author(of: event, answeredBy: conversation.bot?.id, names: names)
-        } catch {
-            system.log.warning("An author wasn't named", metadata: ["error": "\(error)"])
-            author = nil
-        }
-        guard
-            let shown = PublicChatEvent(event: event, publicConversationID: conversation.publicID, author: author).event
-        else { continue }
-        if shown.type == .turnCompleted || shown.type == .turnFailed {
-            answered = shown
-            break
-        }
-        if case .said(let message, nil) = event, message.id.rawValue == input.id.rawValue {
-            answered = shown
-            break
-        }
-    }
-    try await leave(room, from: connection, of: user, address)
-    return answered
-        ?? .init(
-            payload: .messageAccepted(
-                conversationID: conversation.publicID, turnID: nil,
-                message: .init(id: input.id, role: .user, text: text, at: receivedAt)))
-}
-
-/// `connection`, a request's, done: `user` no longer follows `room` unless another connection of
-/// theirs does.
-private func leave(
-    _ room: TurgaiConversations.Conversation, from connection: UserConnection, of user: User,
-    _ address: ConversationAddress
-) async throws {
-    if try await user.disconnect(connection).contains(.conversation(address)) {
-        try await user.send(.disconnect, to: room)
-    }
+    return .init(
+        payload: .message(
+            conversationID: conversation.publicID,
+            message: .init(
+                id: input.id, text: text, author: try await names.summary(of: .person(Person(person))),
+                to: to.map(ParticipantRef.init), at: said.at)))
 }
 
 private enum PublicAPIChatError: Error {
@@ -1724,7 +1670,6 @@ private actor HTMLChatSocketWriter {
     /// Who the chat is shown to: their own messages are shown without their name.
     private let viewer: TurgaiPeople.UserID
     private let names: ParticipantNames
-    private var activeTurns: Set<UUID> = []
 
     init(outbound: WebSocketOutboundWriter, viewer: TurgaiPeople.UserID, names: ParticipantNames) {
         self.outbound = outbound
@@ -1737,74 +1682,19 @@ private actor HTMLChatSocketWriter {
     }
 
     func write(_ event: OutboundEvent) async throws {
-        // Another person's message is shown with their name.
-        var author: ParticipantSummary?
-        if case .said(let message, _) = event, message.person != Person(viewer) {
-            author = try await names.summary(of: .person(message.person))
-        }
-        guard let fragment = fragment(for: event, author: author) else { return }
-        try await write(fragment)
-    }
-
-    /// The HTML for `event`, its message said by `author` when that's shown, or `nil` for what the
-    /// web chat doesn't show, such as a turn's steps.
-    private func fragment(for event: OutboundEvent, author: ParticipantSummary?) -> String? {
         switch event {
-        case .said(let message, _):
-            return ChatLiveFragment.accepted(
-                .init(
-                    id: .init(rawValue: message.id.rawValue), role: .user, text: message.text, author: author,
-                    at: message.receivedAt))
-        case .reply(let reply):
-            switch reply {
-            case .started:
-                return ChatLiveFragment.started()
-            case .phase(_, _, let phase), .keepAlive(_, _, let phase):
-                return ChatLiveFragment.phase(
-                    phase == .thinking ? .thinking : .typing
-                )
-            case .status(_, _, let message):
-                return ChatLiveFragment.status(message)
-            case .step:
-                return nil
-            case .partial(_, let turnID, let text):
-                let id = turnID.rawValue
-                let reply = ReplySoFar(id: .init(rawValue: id), text: text)
-                if activeTurns.insert(id).inserted {
-                    return ChatLiveFragment.appendedPartial(reply, turnID: .init(rawValue: id))
-                } else {
-                    return ChatLiveFragment.partial(reply, turnID: .init(rawValue: id))
-                }
-            case .finished(_, let turnID, let text, let at):
-                let id = turnID.rawValue
-                let message = TurgaiModels.Message(
-                    id: .init(rawValue: id), role: .assistant, text: text, at: at
-                )
-                let fragment =
-                    activeTurns.remove(id) == nil
-                    ? ChatLiveFragment.appendedCompleted(message, turnID: .init(rawValue: id))
-                    : ChatLiveFragment.completed(message, turnID: .init(rawValue: id))
-                return fragment
-            case .completed:
-                return ChatLiveFragment.cleared()
-            case .failed(_, _, let message):
-                return ChatLiveFragment.failed(message)
+        case .said(let message):
+            let shown = TurgaiModels.Message(message, author: try await author(of: message, names: names))
+            try await write(ChatLiveFragment.said(shown, to: viewer.key))
+            if let request = message.asking, !message.actions.isEmpty {
+                try await write(ChatLiveFragment.accessRequested(.init(request)))
             }
-        case .notice(_, _, let text), .noticeWithActions(_, _, let text, _):
-            return ChatLiveFragment.failed(text)
-        case .posted(_, let post):
-            return ChatLiveFragment.accepted(
-                .init(
-                    id: .init(rawValue: post.id.rawValue), role: .assistant, text: post.text,
-                    author: ParticipantSummary(post.by), at: post.at))
+        case .settled(_, let request, let answer, _):
+            try await write(ChatLiveFragment.accessAnswered(request.id.rawValue, answer: answer.public))
         case .reset:
-            return ChatLiveFragment.cleared()
-        case .asked(_, let request):
-            return ChatLiveFragment.accessRequested(.init(request))
-        case .answered(_, let request, let answer, _, _):
-            return ChatLiveFragment.accessAnswered(request.id.rawValue, answer: answer.public)
-        case .noted, .unnoted, .stopped, .left, .deleted:
-            return nil
+            try await write(ChatLiveFragment.cleared())
+        case .writing, .withdrawn, .seen, .stopped, .joined, .left, .deleted:
+            break
         }
     }
 }
@@ -1891,131 +1781,44 @@ struct PublicChatEvent: Sendable {
     let event: TurgaiModels.LiveEvent?
 
     /// `event` as the API sends it, its message said by `author`.
-    init(
-        event: OutboundEvent,
-        publicConversationID: TurgaiModels.ConversationID,
-        author: ParticipantSummary?
-    ) {
+    init(event: OutboundEvent, publicConversationID: TurgaiModels.ConversationID, author: ParticipantSummary?) {
         switch event {
-        case .said(let message, let turnID):
+        case .said(let message):
             self.event = .init(
-                payload: .messageAccepted(
+                payload: .message(conversationID: publicConversationID, message: .init(message, author: author)))
+        case .writing(_, let message, _):
+            let content: TurgaiModels.Writing.Content =
+                switch message.content {
+                case .text(let text): .text(text)
+                case .bytes(let data, let type, let final): .bytes(data, of: type, final: final)
+                case .continuation(let data, let final): .continuation(data, final: final)
+                }
+            self.event = .init(
+                payload: .writing(
                     conversationID: publicConversationID,
-                    turnID: turnID.map { .init(rawValue: $0.rawValue) },
-                    message: .init(
-                        id: .init(rawValue: message.id.rawValue), role: .user, text: message.text, author: author,
-                        to: message.to.map(ParticipantRef.init), at: message.receivedAt)))
-        case .reply(let reply):
-            // The connection hears what's said, not the tools the agent calls to say it.
-            self.event = Self.replyEvent(
-                reply,
-                publicConversationID: publicConversationID,
-                author: author
-            )
-        case .posted(_, let post):
+                    TurgaiModels.Writing(
+                        id: .init(rawValue: message.id.rawValue), kind: message.kind == .spoken ? .spoken : .written,
+                        content: content, author: author,
+                        to: message.to.map(ParticipantRef.init),
+                        replyingTo: message.replyingTo.map { .init(rawValue: $0.rawValue) })))
+        case .withdrawn(_, let message, _, _):
             self.event = .init(
-                payload: .messageAccepted(
-                    conversationID: publicConversationID, turnID: nil,
-                    message: .init(
-                        id: .init(rawValue: post.id.rawValue), role: .assistant, text: post.text,
-                        author: ParticipantSummary(post.by), at: post.at)))
-        case .notice(_, let turnID, let text),
-            .noticeWithActions(_, let turnID, let text, _):
+                payload: .withdrawn(conversationID: publicConversationID, messageID: .init(rawValue: message.rawValue)))
+        case .seen(_, let message, let participant):
             self.event = .init(
-                payload: .notice(
-                    conversationID: publicConversationID,
-                    turnID: turnID.map { .init(rawValue: $0.rawValue) },
-                    error: .init(code: "notice", message: text)
-                )
-            )
+                payload: .seen(
+                    conversationID: publicConversationID, messageID: .init(rawValue: message.rawValue),
+                    by: ParticipantRef(participant)))
+        case .settled(_, let request, let answer, _):
+            self.event = .init(
+                payload: .settled(
+                    conversationID: publicConversationID, requestID: request.id.rawValue, answer: answer.public))
         case .reset:
             self.event = .init(
                 payload: .notice(
-                    conversationID: publicConversationID,
-                    turnID: nil,
-                    error: .init(code: "reset", message: "Conversation reset.")
-                )
-            )
-        // An app asks what waits for an answer from its space, wherever it is, not in a conversation.
-        case .asked, .answered, .noted, .unnoted, .stopped, .left, .deleted:
+                    conversationID: publicConversationID, error: .init(code: "reset", message: "Conversation reset.")))
+        case .stopped, .joined, .left, .deleted:
             self.event = nil
-        }
-    }
-
-    private static func replyEvent(
-        _ reply: ReplyEvent,
-        publicConversationID: TurgaiModels.ConversationID,
-        author: ParticipantSummary?
-    ) -> TurgaiModels.LiveEvent? {
-        switch reply {
-        case .started(_, let turnID):
-            return .init(
-                payload: .turnStarted(
-                    conversationID: publicConversationID,
-                    turnID: .init(rawValue: turnID.rawValue)
-                )
-            )
-        case .phase(_, let turnID, let phase), .keepAlive(_, let turnID, let phase):
-            let publicPhase: TurgaiModels.ConversationPhase =
-                switch phase {
-                case .thinking: .thinking
-                case .typing: .typing
-                }
-            return .init(
-                payload: .turnPhase(
-                    conversationID: publicConversationID,
-                    turnID: .init(rawValue: turnID.rawValue),
-                    phase: publicPhase
-                )
-            )
-        case .status(_, let turnID, let message):
-            return .init(
-                payload: .turnStatus(
-                    conversationID: publicConversationID,
-                    turnID: .init(rawValue: turnID.rawValue),
-                    activity: message
-                )
-            )
-        case .step:
-            // A tool call, read over HTTP as its turn is.
-            return nil
-        case .partial(_, let turnID, let text):
-            return .init(
-                payload: .turnPartial(
-                    conversationID: publicConversationID,
-                    turnID: .init(rawValue: turnID.rawValue),
-                    reply: .init(id: .init(rawValue: turnID.rawValue), text: text, author: author)
-                )
-            )
-        case .finished(_, let turnID, let text, let at):
-            return .init(
-                payload: .turnCompleted(
-                    conversationID: publicConversationID,
-                    turnID: .init(rawValue: turnID.rawValue),
-                    message: .init(
-                        id: .init(rawValue: turnID.rawValue),
-                        role: .assistant,
-                        text: text,
-                        author: author,
-                        at: at
-                    )
-                )
-            )
-        case .failed(_, let turnID, let message):
-            return .init(
-                payload: .turnFailed(
-                    conversationID: publicConversationID,
-                    turnID: turnID.map { .init(rawValue: $0.rawValue) },
-                    error: .init(code: "turn_failed", message: message)
-                )
-            )
-        case .completed:
-            return .init(
-                payload: .notice(
-                    conversationID: nil,
-                    turnID: nil,
-                    error: .init(code: "completed", message: "Conversation completed.")
-                ))
         }
     }
 }
@@ -2052,8 +1855,8 @@ extension TurgaiModels.AccessRequest {
 }
 
 extension TurnStep {
-    /// The domain's step, as the chat protocol sends it.
-    init(_ step: ReplyStep) {
+    /// One thing a bot did, as the chat protocol sends it.
+    init(_ step: Step) {
         switch step {
         case .toolCalled(let name, let arguments, let at):
             self.init(at: at, kind: .toolCalled(name: name, arguments: arguments))
@@ -2066,10 +1869,10 @@ extension TurnStep {
 }
 
 extension TurnRecord {
-    /// A past turn, as the chat protocol sends it, identified as its live turn events identify it.
-    init(_ turn: ConversationRound) {
+    /// A bot's piece of work, as the chat protocol sends it.
+    init(_ record: RoundRecord) {
         let outcome: TurnOutcome =
-            switch turn.outcome {
+            switch record.outcome {
             case .running: .running
             case .replied(let text, let at): .replied(text, at: at)
             case .failed(let reason, let at): .failed(reason, at: at)
@@ -2077,8 +1880,8 @@ extension TurnRecord {
             case .interrupted(let at): .interrupted(at: at)
             }
         self.init(
-            id: TurnID(rawValue: turn.id.rawValue), message: turn.message, startedAt: turn.startedAt,
-            steps: turn.steps.map(TurnStep.init), outcome: outcome)
+            id: TurnID(rawValue: record.id.rawValue), message: record.message, startedAt: record.startedAt,
+            steps: record.steps.map(TurnStep.init), outcome: outcome)
     }
 }
 
@@ -2151,9 +1954,7 @@ extension TurgaiModels.Conversation {
     /// `listing`, a conversation in Turgai's apps, as the API gives it.
     init(_ listing: ConversationListing) {
         self.init(
-            id: .init(rawValue: listing.id.externalAddress.rawValue),
-            botID: listing.bot.map { .init(rawValue: $0.role) },
-            title: listing.title, spaceID: listing.space.api, people: listing.people)
+            id: .init(rawValue: listing.id.externalAddress.rawValue), title: listing.title, spaceID: listing.space.api, people: listing.people)
     }
 }
 

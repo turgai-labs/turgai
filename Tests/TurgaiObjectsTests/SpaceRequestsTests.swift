@@ -1,4 +1,5 @@
 import Foundation
+import struct Hail.NonEmpty
 import Testing
 import TurgaiAgents
 import TurgaiCalls
@@ -18,10 +19,10 @@ struct SpaceRequestsTests {
     private let forecast = ExactRequest.http(method: "GET", url: "https://example.com/forecast", body: Data())
     private let helper = Bot(
         name: BotName("Helper")!, instructions: "",
-        model: BotModel(
+        models: NonEmpty(BotModel(
             location: .server(
                 ModelServer(software: .ollama, address: .localOllama, key: nil, context: .chosen(.standard))),
-            name: ModelName("llama3")!))
+            name: ModelName("llama3")!, abilities: [.text])))
 
     // MARK: The space
 

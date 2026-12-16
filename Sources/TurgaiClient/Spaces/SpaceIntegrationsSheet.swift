@@ -23,7 +23,7 @@ package struct SpaceIntegrationsPage: View {
                         IntegrationRow(integration: integration, actions: actions(for: integration))
                     }
                 }
-                if store.editing == nil, let error = store.error { ProblemText(error) }
+                if let error = store.error { ProblemText(error) }
                 Inline(.items) {
                     Button("Add Telegram…", systemImage: "plus") { send(.addTapped) }.buttonStyle(.glass)
                 }
@@ -31,10 +31,7 @@ package struct SpaceIntegrationsPage: View {
         }
         .navigationTitle(store.title)
         .navigationDestination(item: editing) { (form: StoreOf<SpacesFeature.IntegrationForm>) in
-            FormStep(
-                title: store.formTitle, error: store.error, confirm: "Save", readiness: store.readiness,
-                save: { send(.saveTapped) }
-            ) { IntegrationFields(form: form) }
+            IntegrationFormPage(store: form)
         }
         // Integrations come and go smoothly.
         .animation(.smooth, value: store.integrations.map(\.id))
@@ -49,6 +46,20 @@ package struct SpaceIntegrationsPage: View {
     /// The integration being written, pushed over the list.
     private var editing: Binding<StoreOf<SpacesFeature.IntegrationForm>?> {
         $store.scope(\.editing, action: \.editing)
+    }
+}
+
+/// A space's integration being written, pushed over its integrations: saved, while it can be, or left
+/// with Back.
+@ViewAction(for: SpacesFeature.IntegrationForm.self)
+private struct IntegrationFormPage: View {
+    let store: StoreOf<SpacesFeature.IntegrationForm>
+
+    var body: some View {
+        FormStep(
+            title: store.title, error: store.error, confirm: "Save", readiness: store.readiness,
+            save: { send(.saveTapped) }
+        ) { IntegrationFields(form: store) }
     }
 }
 

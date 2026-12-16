@@ -6,12 +6,13 @@ public import TurgaiCalls
 /// reference it's started with, wherever and whenever it runs.
 @Resolvable
 public protocol SpaceReference: DistributedActor where ActorSystem == ClusterSystem {
-    /// What it still asks, waiting for an answer: what its conversations' links show.
-    distributed func waiting() async throws -> [AccessRequest]
-
-    /// Whether its bot `bot`, answering in one of its conversations, is still its own, as
-    /// `person` says something there: refused when it isn't in use, or they're not in it.
-    distributed func saying(by person: Person, answeredBy bot: BotID?) async throws -> Bool
+    /// `person` saying something to `named` in its conversation `conversation`, whose bots are
+    /// `bots`: refused when it isn't in use, or they're not in it. Said to no one in particular, its
+    /// main bot, who answers that, is brought into it first when it isn't in it. Which of `bots` it
+    /// no longer has.
+    distributed func saying(
+        to named: Set<Participant>, by person: Person, in conversation: ConversationID, among bots: Set<BotID>
+    ) async throws -> Set<BotID>
 
     /// `change`, of its conversation `conversation`, for `people`, its people it changes for: what
     /// each of them is told of their conversations.

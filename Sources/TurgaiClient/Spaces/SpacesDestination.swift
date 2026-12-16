@@ -82,7 +82,8 @@ extension SpacesFeature {
     }
 
     /// A space added from one field: what's written is its name, and the space is made with its
-    /// first bot, pushed over it; or, when it's an invite's link, the space it invites to is joined.
+    /// first bot on the step pushed over it; or, when it's an invite's link, the space it invites to
+    /// is joined.
     @Reducer
     package struct AddSpace {
         package init() {}
@@ -97,11 +98,11 @@ extension SpacesFeature {
         package struct State: Equatable {
             /// A new space's name, or an invite's link.
             package var text = ""
-            /// A new space's first bot, once its name is confirmed.
-            @Presents package var bot: BotForm.State?
-            /// Whether it's written, or the space is being made or joined.
+            /// The new space made with its first bot, once its name is confirmed.
+            @Presents package var making: MakingSpace.State?
+            /// Whether it's written, or the space it invites to is being joined.
             package var progress = Progress.editing
-            /// Why adding it failed, when it did.
+            /// Why joining failed, when it did.
             package var error: String?
 
             package var intent: Intent? {
@@ -126,16 +127,12 @@ extension SpacesFeature {
                 }
             }
             package var canConfirm: Bool { progress == .editing && intent != nil }
-            /// Whether the space, with its bot, can be made: once the bot's written, while nothing's sent.
-            package var makeReadiness: Readiness {
-                progress == .editing && bot?.canSave == true ? .ready : .notYet
-            }
         }
 
         package enum Action: BindableAction, ViewAction {
             case binding(BindingAction<State>)
-            case bot(PresentationAction<BotForm.Action>)
-            /// Adding it failed, and why.
+            case making(PresentationAction<MakingSpace.Action>)
+            /// Joining failed, and why.
             case failed(String)
             case delegate(Delegate)
 
@@ -149,8 +146,6 @@ extension SpacesFeature {
             package enum View {
                 /// Next or Join, as what's written says.
                 case confirmTapped
-                /// Make Space, on its bot's step.
-                case makeTapped
             }
         }
 
@@ -160,17 +155,19 @@ extension SpacesFeature {
             BindingReducer()
             Reduce { state, action in
                 switch action {
-                case .binding(\.text), .bot(.dismiss):
+                case .binding(\.text):
                     state.error = nil
                     return .none
-                case .binding, .bot, .delegate:
+                case .making(.presented(.delegate(.made(let space)))):
+                    return .send(.delegate(.added(space)))
+                case .binding, .making, .delegate:
                     return .none
                 case .view(.confirmTapped):
                     guard state.canConfirm, let intent = state.intent else { return .none }
                     switch intent {
                     case .make(let name):
-                        state.bot = BotForm.State(name: name)
-                        return .send(.bot(.presented(.shown)))
+                        state.making = MakingSpace.State(name: name)
+                        return .send(.making(.presented(.shown)))
                     case .join(let invite):
                         state.progress = .sending
                         state.error = nil
@@ -182,27 +179,95 @@ extension SpacesFeature {
                             }
                         }
                     }
-                case .view(.makeTapped):
-                    guard state.makeReadiness == .ready, case .make(let name) = state.intent, let bot = state.bot?.configuration
-                    else { return .none }
-                    state.progress = .sending
-                    state.error = nil
-                    return .run { send in
-                        do {
-                            await send(.delegate(.added(try await server.makeSpace(name, bot))))
-                        } catch let refusal as ServerRefusal {
-                            await send(.failed(refusal.error.message))
-                        } catch {
-                            await send(.failed("Couldn't make the space."))
-                        }
-                    }
                 case .failed(let why):
                     state.error = why
                     state.progress = .editing
                     return .none
                 }
             }
-            .ifLet(\.$bot, action: \.bot) { BotForm() }
+            .ifLet(\.$making, action: \.making) { MakingSpace() }
+        }
+    }
+
+    /// A new space made with its first bot, written on the step pushed over its name: it makes the
+    /// space itself, says why when that fails, and tells whoever opened it the space it made.
+    @Reducer
+    package struct MakingSpace {
+        package init() {}
+
+        @ObservableState
+        package struct State: Equatable {
+            /// The new space's name.
+            package let name: String
+            /// Its first bot, as it's written: named as the space is, to begin with.
+            package var bot: BotDraft.State
+            /// Whether it's written, or the space is being made.
+            package var progress = Progress.editing
+            /// Why making it failed, when it did.
+            package var error: String?
+
+            package init(name: String) {
+                self.name = name
+                bot = BotDraft.State(name: name)
+            }
+
+            /// Whether the space can be made: once its bot's written, while nothing's being sent.
+            package var readiness: Readiness { progress == .editing && bot.canSave ? .ready : .notYet }
+        }
+
+        package enum Action: ViewAction {
+            case bot(BotDraft.Action)
+            /// Shown: the bot's provider is asked for its models.
+            case shown
+            /// Making it failed, and why.
+            case failed(String)
+            case delegate(Delegate)
+            case view(View)
+
+            package enum Delegate: Equatable {
+                /// The space is made.
+                case made(SpaceSummary)
+            }
+
+            @CasePathable
+            package enum View {
+                /// Make Space.
+                case makeTapped
+            }
+        }
+
+        @Dependency(\.server) package var server
+
+        package var body: some ReducerOf<Self> {
+            Scope(\.bot, action: \.bot) { BotDraft() }
+            Reduce { state, action in
+                switch action {
+                case .bot, .delegate:
+                    return .none
+
+                case .shown:
+                    return .send(.bot(.shown))
+
+                case .view(.makeTapped):
+                    guard state.readiness == .ready else { return .none }
+                    state.progress = .sending
+                    state.error = nil
+                    return .run { [name = state.name, bot = state.bot.configuration] send in
+                        do {
+                            await send(.delegate(.made(try await server.makeSpace(name, bot))))
+                        } catch let refusal as ServerRefusal {
+                            await send(.failed(refusal.error.message))
+                        } catch {
+                            await send(.failed("Couldn't make the space."))
+                        }
+                    }
+
+                case .failed(let why):
+                    state.error = why
+                    state.progress = .editing
+                    return .none
+                }
+            }
         }
     }
 

@@ -3,8 +3,9 @@ import Foundation
 import TurgaiModels
 
 extension SpacesFeature {
-    /// An integration as it's written: what it's called, whether it's on, the chats that reach it,
-    /// and a token typed now.
+    /// A space's integration written and saved: what it's called, whether it's on, the chats that
+    /// reach it, and a token typed now. It saves what's written itself, says why when that fails,
+    /// and tells whoever opened it once it's saved.
     @Reducer
     package struct IntegrationForm {
         package init() {}
@@ -17,6 +18,8 @@ extension SpacesFeature {
 
         @ObservableState
         package struct State: Equatable {
+            /// The space it's in.
+            package let space: SpaceID
             /// The integration it changes, when it changes one.
             package let saved: SpaceIntegration?
             package var label = ""
@@ -26,8 +29,14 @@ extension SpacesFeature {
             package var chatIDs = ""
             /// A token typed now: empty keeps the saved one.
             package var token = ""
+            /// Whether it's written, or being saved.
+            package var progress = Progress.editing
+            /// Why saving failed, when it did.
+            package var error: String?
 
-            package init(changing saved: SpaceIntegration? = nil) {
+            /// A new integration in `space`, or `saved`, one of its integrations, changed.
+            package init(in space: SpaceID, changing saved: SpaceIntegration? = nil) {
+                self.space = space
                 self.saved = saved
                 guard let saved else { return }
                 label = saved.label
@@ -45,6 +54,10 @@ extension SpacesFeature {
                 return chats.count == written.count ? chats : nil
             }
             package var canSave: Bool { !label.trimmingCharacters(in: .whitespaces).isEmpty && chats != nil }
+            /// Whether what's written can be saved: once it's written, while nothing's being saved.
+            package var readiness: Readiness { progress == .editing && canSave ? .ready : .notYet }
+            /// What it does, as its title says: a new integration, or the one it changes.
+            package var title: String { saved == nil ? "New Telegram Integration" : "Change Integration" }
             /// What an empty token means.
             package var tokenPrompt: String { saved?.hasToken == true ? "Saved" : "Required" }
 
@@ -57,17 +70,63 @@ extension SpacesFeature {
             }
         }
 
-        package enum Action: BindableAction {
+        package enum Action: BindableAction, ViewAction {
             case binding(BindingAction<State>)
+            /// Saving failed, and why.
+            case failed(String)
+            case delegate(Delegate)
+            case view(View)
+
+            package enum Delegate: Equatable {
+                /// The integration is saved.
+                case saved
+            }
+
+            @CasePathable
+            package enum View {
+                case saveTapped
+            }
         }
+
+        @Dependency(\.server) package var server
 
         package var body: some ReducerOf<Self> {
             BindingReducer()
+            Reduce { state, action in
+                switch action {
+                case .binding, .delegate:
+                    return .none
+
+                case .view(.saveTapped):
+                    guard state.readiness == .ready else { return .none }
+                    state.progress = .sending
+                    state.error = nil
+                    return .run { [space = state.space, saved = state.saved, settings = state.settings] send in
+                        do {
+                            if let saved {
+                                try await server.changeIntegration(space, saved.id, settings)
+                            } else {
+                                try await server.addIntegration(space, settings)
+                            }
+                            await send(.delegate(.saved))
+                        } catch let refusal as ServerRefusal {
+                            await send(.failed(refusal.error.message))
+                        } catch {
+                            await send(.failed("Couldn't save the integration."))
+                        }
+                    }
+
+                case .failed(let why):
+                    state.error = why
+                    state.progress = .editing
+                    return .none
+                }
+            }
         }
     }
 
     /// A space's integrations, as whoever may configure them sees them: each running or not, and why
-    /// it stopped; one added, one changed, one removed; the form open while one's written.
+    /// it stopped; one added or changed in the form it opens, which saves it; one removed.
     @Reducer
     package struct SpaceIntegrations {
         package init() {}
@@ -78,17 +137,10 @@ extension SpacesFeature {
             package var integrations: [SpaceIntegration] = []
             /// The integration being written, while one is.
             @Presents package var editing: IntegrationForm.State?
-            /// Whether an integration's written, or being saved.
-            package var progress = Progress.editing
-            /// What went wrong, when something did.
+            /// What went wrong with its integrations, when something did.
             package var error: String?
 
-            /// Whether what's written can be saved: once it's written, while nothing's being saved.
-            package var readiness: Readiness {
-                progress == .editing && editing?.canSave == true ? .ready : .notYet
-            }
-            package var formTitle: String { editing?.saved == nil ? "New Telegram Integration" : "Change Integration" }
-            /// What its sheet is called: the integration being written, or the space's integrations.
+            /// What its sheet is called.
             package var title: String { "Integrations" }
         }
 
@@ -96,7 +148,8 @@ extension SpacesFeature {
             case editing(PresentationAction<IntegrationForm.Action>)
             case shown
             case read([SpaceIntegration])
-            case saved
+            /// Its integrations changed: they're read again.
+            case changed
             /// Something failed, and why.
             case failed(String)
             case view(View)
@@ -106,7 +159,6 @@ extension SpacesFeature {
                 case addTapped
                 case changeTapped(SpaceIntegration)
                 case removeTapped(SpaceIntegration)
-                case saveTapped
             }
         }
 
@@ -115,15 +167,13 @@ extension SpacesFeature {
         package var body: some ReducerOf<Self> {
             Reduce { state, action in
                 switch action {
-                case .editing(.dismiss):
-                    state.error = nil
-                    return .none
+                case .editing(.presented(.delegate(.saved))):
+                    state.editing = nil
+                    return read(state)
                 case .editing:
                     return .none
 
-                case .shown, .saved:
-                    state.editing = nil
-                    state.progress = .editing
+                case .shown, .changed:
                     return read(state)
 
                 case .read(let integrations):
@@ -132,26 +182,13 @@ extension SpacesFeature {
 
                 case .view(.addTapped):
                     state.error = nil
-                    state.editing = IntegrationForm.State()
+                    state.editing = IntegrationForm.State(in: state.space.id)
                     return .none
 
                 case .view(.changeTapped(let integration)):
                     state.error = nil
-                    state.editing = IntegrationForm.State(changing: integration)
+                    state.editing = IntegrationForm.State(in: state.space.id, changing: integration)
                     return .none
-
-                case .view(.saveTapped):
-                    guard state.readiness == .ready, let form = state.editing else { return .none }
-                    state.progress = .sending
-                    state.error = nil
-                    let settings = form.settings
-                    return run(state, otherwise: "Couldn't save the integration.") { space in
-                        if let saved = form.saved {
-                            try await server.changeIntegration(space, saved.id, settings)
-                        } else {
-                            try await server.addIntegration(space, settings)
-                        }
-                    }
 
                 case .view(.removeTapped(let integration)):
                     state.error = nil
@@ -161,7 +198,6 @@ extension SpacesFeature {
 
                 case .failed(let why):
                     state.error = why
-                    state.progress = .editing
                     return .none
                 }
             }
@@ -187,7 +223,7 @@ extension SpacesFeature {
             .run { [space = state.space.id] send in
                 do {
                     try await change(space)
-                    await send(.saved)
+                    await send(.changed)
                 } catch let refusal as ServerRefusal {
                     await send(.failed(refusal.error.message))
                 } catch {
