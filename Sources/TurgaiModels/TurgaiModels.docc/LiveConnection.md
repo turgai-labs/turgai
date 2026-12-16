@@ -7,16 +7,19 @@ One WebSocket per app: the conversation it shows, and what changes for the perso
 A client opens one WebSocket, `GET /api/v1/live`, on behalf of whoever's signed in. Over it, the
 client sends ``LiveCommand``s and receives ``LiveEvent``s, each JSON with a `type`.
 
-### The conversation it shows
+### The conversations it shows
 
-``LiveCommand/open(spaceID:conversationID:)`` shows a conversation from then on: its history comes
-(`history`), then its turns as they happen: `turn.started`, what the agent is doing (`turn.phase`,
-`turn.status`), the reply so far (`turn.partial`), and `turn.completed` or `turn.failed`. What's
-said, not the tools the agent calls to say it: a turn's steps are read over HTTP, as one is asked
-for (<doc:TheAPI>).
+A conversation is a topic like any other: ``LiveTopic/conversation(space:id:)``, joined as it's
+opened. Its join is answered with what it is now, `conversation`: a ``ConversationShown``, who's in
+it and what's been said in it. Then what happens in it, as it happens: `message` once something is
+said, `writing` while a message is made, `withdrawn` when one won't come, `participant.joined` and
+`participant.left` as someone comes and goes, `seen`, `settled`, and `status`, what someone in it is
+doing now, which is never kept. A bot's tool calls aren't among them: a turn's steps are read over
+HTTP, as one is asked for (<doc:TheAPI>).
 
-``LiveCommand/message(_:)`` says something in it. ``LiveCommand/answer(id:answer:)`` answers an
-access request the conversation asked (`access.requested`), for whoever may decide.
+``LiveCommand/message(_:in:)`` says something in one; ``LiveCommand/writing(_:in:)`` sends what's
+being made as it's made, such as speech; ``LiveCommand/status(_:in:)`` says what the person is doing
+in it, such as typing.
 
 ### Asking, and topics
 
@@ -25,8 +28,8 @@ carrying the same ``LiveRequestID``: archiving a space, leaving or deleting a co
 reply a conversation is working on, changing a schedule, pressing a page's button, and joining or
 leaving a ``LiveTopic``.
 
-A topic's join is answered with what it is now (``LiveResponse/joined(_:)``), as opening a
-conversation is answered with its history; each change follows as it comes, while it's joined.
+A topic's join is answered with what it is now (``LiveResponse/joined(_:)``), the conversation's as
+well; each change follows as it comes, while it's joined.
 Joined again, it's answered again; it's left once every join of it is left. Joined again on a new
 connection, its answer is heard as its other events are:
 
@@ -46,3 +49,8 @@ connection, its answer is heard as its other events are:
 - ``LiveTopic/pages(space:)``: the space's pages (`pages`);
 - ``LiveTopic/page(space:page:)``: what one page shows (`page`), or why it can't be shown
   (`page.failed`).
+- ``LiveTopic/requests(space:)``: what waits for an answer the person may give (`requests`);
+- ``LiveTopic/people(space:)``: the space's people and their groups (`people`);
+- ``LiveTopic/bots(space:)``: the space's bots, the main first (`bots`);
+- ``LiveTopic/integrations(space:)``: the space's integrations, and how each runs (`integrations`);
+- ``LiveTopic/conversation(space:id:)``: one conversation (`conversation`), then what happens in it.

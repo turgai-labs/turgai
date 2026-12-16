@@ -124,6 +124,9 @@ public enum LiveCommand: Codable, Equatable, Sendable {
         case .objects: .objects(space: try values.decode(SpaceID.self, forKey: .space))
         case .pages: .pages(space: try values.decode(SpaceID.self, forKey: .space))
         case .requests: .requests(space: try values.decode(SpaceID.self, forKey: .space))
+        case .people: .people(space: try values.decode(SpaceID.self, forKey: .space))
+        case .bots: .bots(space: try values.decode(SpaceID.self, forKey: .space))
+        case .integrations: .integrations(space: try values.decode(SpaceID.self, forKey: .space))
         case .page:
             .page(
                 space: try values.decode(SpaceID.self, forKey: .space),
@@ -166,7 +169,8 @@ public enum LiveCommand: Codable, Equatable, Sendable {
             case .join(let topic), .leave(let topic):
                 try values.encode(topic.name, forKey: .topic)
                 switch topic {
-                case .tasks(let space), .objects(let space), .pages(let space), .requests(let space):
+                case .tasks(let space), .objects(let space), .pages(let space), .requests(let space),
+                    .people(let space), .bots(let space), .integrations(let space):
                     try values.encode(space, forKey: .space)
                 case .page(let space, let page):
                     try values.encode(space, forKey: .space)

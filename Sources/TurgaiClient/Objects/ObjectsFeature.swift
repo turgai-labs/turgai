@@ -121,7 +121,7 @@ package struct ObjectsFeature {
     }
 
     @Dependency(\.objects) package var objects
-    @Dependency(\.chat) package var chat
+    @Dependency(\.webSocketClient) package var webSocketClient
 
     fileprivate enum CancelID { case live }
 
@@ -175,7 +175,7 @@ extension ObjectsFeature {
         guard let space else { return .cancel(id: CancelID.live) }
         return .run { send in
             do throws(ScreenFailure) {
-                try await chat.following(.objects(space: space)) { heard in
+                try await webSocketClient.following(.objects(space: space)) { heard in
                     for await event in heard {
                         if case .objects(space, let listed) = event.payload {
                             await send(.changed(listed.map(ObjectRow.init)))

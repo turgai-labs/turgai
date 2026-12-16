@@ -365,4 +365,16 @@ struct SpaceTests {
         #expect(try made(state).bots[helper.id] == nil)
         #expect(throws: SpaceRefusal.noSuchBot(helper.id)) { try decide(.chooseMain(helper.id, by: ann), state) }
     }
+
+    /// Which of a space's lists its events change, as those following them see them: its people
+    /// as they come, go or move; its bots; its integrations; what a group may changes what each
+    /// person sees of all three; a name changes none of them.
+    @Test func eachChangeTellsTheListsItChanges() {
+        #expect(SpaceTopic.changed(by: [.joined(bob, inGroups: asMembers)]) == [.people])
+        #expect(SpaceTopic.changed(by: [.botAdded(chef), .mainChosen(chef.id)]) == [.bots])
+        #expect(SpaceTopic.changed(by: [.integrationRemoved(IntegrationID())]) == [.integrations])
+        #expect(
+            SpaceTopic.changed(by: [.permissionsSet(.members, Permissions())]) == [.people, .bots, .integrations])
+        #expect(SpaceTopic.changed(by: [.named(SpaceName("Home")!)]).isEmpty)
+    }
 }

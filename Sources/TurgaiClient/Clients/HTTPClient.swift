@@ -5,18 +5,14 @@ import TurgaiModels
 /// A Turgai server's HTTP endpoints: its status at an address, the rest as whoever's signed in, at
 /// their server. Signing in and out is ``AuthClient``'s.
 @DependencyClient
-package struct TurgaiServerClient: Sendable {
+package struct HTTPClient: Sendable {
     /// Throws when the server doesn't answer.
     package var status: @Sendable (ServerAddress) async throws -> TurgaiServerStatus
     /// A new conversation, in the space `spaceID`, with its main bot.
     package var startConversation: @Sendable (_ spaceID: SpaceID) async throws -> Conversation
-    /// Who's in the conversation of the space: its bot and its people.
-    package var participants: @Sendable (SpaceID, ConversationID) async throws -> [ParticipantSummary]
     /// One of the agent's turns in the conversation of the space, step by step: the tools it called
     /// and what they gave back, read over HTTP as it's asked for.
     package var turn: @Sendable (SpaceID, ConversationID, TurnID) async throws -> TurnRecord
-    /// Who's in a space, as the account's person sees them.
-    package var people: @Sendable (_ spaceID: SpaceID) async throws -> [SpacePerson]
     /// The conversation of the space called `title` from now on.
     package var titleConversation: @Sendable (SpaceID, ConversationID, _ title: String) async throws -> Void
     /// A new space called `name`, the account's person its admin, and `bot` its first bot.
@@ -29,8 +25,6 @@ package struct TurgaiServerClient: Sendable {
     package var joinSpace: @Sendable (SpaceInviteLink) async throws -> SpaceSummary
     /// What a provider offers, asked with what's chosen so far for a bot's model.
     package var models: @Sendable (ModelsRequest) async throws -> ModelsAnswer
-    /// A space's bots, the main first, as the account's person sees them.
-    package var bots: @Sendable (SpaceID) async throws -> [SpaceBot]
     /// A bot added to a space.
     package var addBot: @Sendable (SpaceID, BotConfiguration) async throws -> SpaceBot
     /// A space's bot as it's configured from now on.
@@ -39,8 +33,6 @@ package struct TurgaiServerClient: Sendable {
     package var removeBot: @Sendable (SpaceID, BotID) async throws -> Void
     /// A bot its space's main one from now on.
     package var chooseMainBot: @Sendable (SpaceID, BotID) async throws -> Void
-    /// A space's integrations, as the account's person, who may configure them, sees them.
-    package var integrations: @Sendable (SpaceID) async throws -> [SpaceIntegration]
     /// An integration added to a space.
     package var addIntegration: @Sendable (SpaceID, IntegrationSettings) async throws -> Void
     /// A space's integration as it's set up from now on.
@@ -66,11 +58,11 @@ package enum AccountError: Error, Equatable {
     case unavailable(String)
 }
 
-extension TurgaiServerClient: DependencyKey {
-    package static let liveValue: TurgaiServerClient = {
+extension HTTPClient: DependencyKey {
+    package static let liveValue: HTTPClient = {
         @Dependency(\.auth) var auth
         let statusSession = URLSession(configuration: .ephemeral)
-        return TurgaiServerClient(
+        return HTTPClient(
             status: { server in
                 var request = URLRequest(url: server.url.appending(path: "api/v1/status"))
                 request.timeoutInterval = 2
@@ -81,17 +73,12 @@ extension TurgaiServerClient: DependencyKey {
                 try await api(
                     "POST", "api/v1/conversations", body: CreateConversationRequest(spaceID: space), as: auth)
             },
-            participants: { space, id in
-                try await api(
-                    "GET", "api/v1/spaces/\(space.rawValue)/conversations/\(id.rawValue)/participants", as: auth)
-            },
             turn: { space, id, turn in
                 try await api(
                     "GET",
                     "api/v1/spaces/\(space.rawValue)/conversations/\(id.rawValue)/turns/\(turn.rawValue.uuidString)",
                     as: auth)
             },
-            people: { space in try await api("GET", "api/v1/spaces/\(space.rawValue)/people", as: auth) },
             titleConversation: { space, id, title in
                 _ = try await request(
                     "PATCH", "api/v1/spaces/\(space.rawValue)/conversations/\(id.rawValue)",
@@ -115,7 +102,6 @@ extension TurgaiServerClient: DependencyKey {
                     as: auth)
             },
             models: { asked in try await api("POST", "api/v1/models", body: asked, as: auth) },
-            bots: { space in try await api("GET", "api/v1/spaces/\(space.rawValue)/bots", as: auth) },
             addBot: { space, bot in
                 try await api("POST", "api/v1/spaces/\(space.rawValue)/bots", body: bot, as: auth)
             },
@@ -129,9 +115,6 @@ extension TurgaiServerClient: DependencyKey {
             chooseMainBot: { space, id in
                 _ = try await request(
                     "PUT", "api/v1/spaces/\(space.rawValue)/bots/\(id.rawValue)/main", as: auth)
-            },
-            integrations: { space in
-                try await api("GET", "api/v1/spaces/\(space.rawValue)/integrations", as: auth)
             },
             addIntegration: { space, settings in
                 _ = try await request(
@@ -182,8 +165,8 @@ private func request(
 }
 
 extension DependencyValues {
-    package var server: TurgaiServerClient {
-        get { self[TurgaiServerClient.self] }
-        set { self[TurgaiServerClient.self] = newValue }
+    package var httpClient: HTTPClient {
+        get { self[HTTPClient.self] }
+        set { self[HTTPClient.self] = newValue }
     }
 }

@@ -79,7 +79,7 @@ package struct PagesFeature {
         case open(PresentationAction<PageFeature.Action>)
     }
 
-    @Dependency(\.chat) package var chat
+    @Dependency(\.webSocketClient) package var webSocketClient
 
     fileprivate enum CancelID { case live }
 
@@ -147,7 +147,7 @@ package struct PagesFeature {
         guard let space else { return .cancel(id: CancelID.live) }
         return .run { send in
             do throws(ScreenFailure) {
-                try await chat.following(.pages(space: space)) { heard in
+                try await webSocketClient.following(.pages(space: space)) { heard in
                     for await event in heard {
                         switch event.payload {
                         case .pages(space, let listed): await send(.listed(listed))
@@ -172,7 +172,7 @@ package struct PagesFeature {
                 // A tile whose page isn't joined shows what the list says of it.
                 for page in pages {
                     do {
-                        if case .page(_, let id, let shown)? = try await chat.join(
+                        if case .page(_, let id, let shown)? = try await webSocketClient.join(
                             .page(space: page.space, page: page.page))?.payload
                         {
                             await send(.shown(id, shown))
@@ -191,7 +191,7 @@ package struct PagesFeature {
             : .run { _ in
                 for page in pages {
                     do {
-                        try await chat.perform(.leave(.page(space: page.space, page: page.page)))
+                        try await webSocketClient.perform(.leave(.page(space: page.space, page: page.page)))
                     } catch {
                         log.info("A tile's page not left: \(error, privacy: .public)")
                     }

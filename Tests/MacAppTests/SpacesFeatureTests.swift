@@ -22,13 +22,16 @@ private let adminMay = SpacePermissions(
 /// The connection answering the joins of their spaces and conversations with `spaces` and
 /// `conversations`, each push kept in `asked`, in order.
 private func joins(
-    _ spaces: [SpaceSummary], _ conversations: [Conversation], asked: LockIsolated<[LiveRequest]> = .init([])
+    _ spaces: [SpaceSummary], _ conversations: [Conversation],
+    people: [SpacePerson] = [SpacePerson(id: "account-ann", name: "ann", groups: [])],
+    asked: LockIsolated<[LiveRequest]> = .init([])
 ) -> @Sendable (LiveRequest) async throws -> LiveResponse {
     { ask in
         asked.withValue { $0.append(ask) }
         switch ask {
         case .join(.spaces): return .joined(LiveEvent(payload: .spaces(spaces)))
         case .join(.conversations): return .joined(LiveEvent(payload: .conversations(conversations)))
+        case .join(.people(let space)): return .joined(LiveEvent(payload: .people(space: space, people: people)))
         default: return .ok
         }
     }
@@ -53,9 +56,8 @@ struct SpacesFeatureTests {
         let store = TestStore(initialState: SpacesFeature.State()) {
             SpacesFeature()
         } withDependencies: {
-            $0.chat.request = joins([self.turgai], [self.dinner, self.trip])
-            $0.chat.events = { .finished }
-            $0.server.people = { _ in [SpacePerson(id: "account-ann", name: "ann", groups: [])] }
+            $0.webSocketClient.request = joins([self.turgai], [self.dinner, self.trip])
+            $0.webSocketClient.events = { .finished }
         }
         await store.send(.signedIn)
         await store.receive(\.loaded) {
@@ -89,9 +91,8 @@ struct SpacesFeatureTests {
         let store = TestStore(initialState: SpacesFeature.State()) {
             SpacesFeature()
         } withDependencies: {
-            $0.chat.request = joins([self.turgai, family], [self.dinner, supper])
-            $0.chat.events = { .finished }
-            $0.server.people = { _ in [] }
+            $0.webSocketClient.request = joins([self.turgai, family], [self.dinner, supper])
+            $0.webSocketClient.events = { .finished }
         }
         store.exhaustivity = .off(showSkippedAssertions: false)
 
@@ -111,11 +112,11 @@ struct SpacesFeatureTests {
         let store = TestStore(initialState: SpacesFeature.State()) {
             SpacesFeature()
         } withDependencies: {
-            $0.chat.request = { ask in
+            $0.webSocketClient.request = { ask in
                 asked.withValue { $0.append(ask) }
                 throw URLError(.notConnectedToInternet)
             }
-            $0.chat.events = { .finished }
+            $0.webSocketClient.events = { .finished }
         }
         store.exhaustivity = .off(showSkippedAssertions: false)
 
@@ -139,13 +140,13 @@ struct SpacesFeatureTests {
         let store = TestStore(initialState: state) {
             SpacesFeature()
         } withDependencies: {
-            $0.server.startConversation = { space in
+            $0.httpClient.startConversation = { space in
                 started.withValue { $0.append(space) }
                 throw URLError(.notConnectedToInternet)
             }
             // The shown space's tasks: none.
-            $0.chat.request = { _ in .ok }
-            $0.chat.events = { .finished }
+            $0.webSocketClient.request = { _ in .ok }
+            $0.webSocketClient.events = { .finished }
         }
         let family = SpaceSummary(id: familySpace, name: "Family", permissions: memberMay, status: .active)
         await store.send(.spaceJoined(family)) { $0.lists.spaces = [self.turgai, family] }
@@ -179,9 +180,9 @@ struct SpacesFeatureTests {
         let store = TestStore(initialState: SpacesFeature.State()) {
             SpacesFeature()
         } withDependencies: {
-            $0.chat.request = joins([self.turgai], [])
-            $0.chat.events = { .finished }
-            $0.server.startConversation = { space in
+            $0.webSocketClient.request = joins([self.turgai], [])
+            $0.webSocketClient.events = { .finished }
+            $0.httpClient.startConversation = { space in
                 started.withValue { $0.append(space) }
                 return self.dinner
             }
@@ -200,13 +201,15 @@ struct SpacesFeatureTests {
         }
         // Started for them, it opens where they are: nothing's put on top.
         await store.receive(\.delegate, .open(dinner.id, in: self.turgai))
+        // Its people, as it's shown.
+        await store.receive(\.peopleCounted) { $0.peopleCounts[turgaiSpace] = 1 }
         await store.finish()
         #expect(started.value == [turgaiSpace])
     }
 
     /// While the window's shown, what the connection says about their conversations is heard: one
     /// joined comes first, marked; one deleted goes; the lists a new connection tells replace them,
-    /// the open one, gone, as if left. The shown space's tasks are followed while it's shown.
+    /// the open one, gone, as if left. The shown space's people are followed while it's shown.
     /// Signed out, it leaves their spaces and conversations, and shows nothing.
     @Test
     func whatTheConnectionSaysIsHeard() async {
@@ -215,9 +218,8 @@ struct SpacesFeatureTests {
         let store = TestStore(initialState: SpacesFeature.State()) {
             SpacesFeature()
         } withDependencies: {
-            $0.chat.request = joins([self.turgai], [self.dinner], asked: asked)
-            $0.chat.events = connection.events
-            $0.server.people = { _ in [SpacePerson(id: "account-ann", name: "ann", groups: [])] }
+            $0.webSocketClient.request = joins([self.turgai], [self.dinner], asked: asked)
+            $0.webSocketClient.events = connection.events
         }
         await store.send(.signedIn)
         await store.receive(\.loaded) {
@@ -255,14 +257,18 @@ struct SpacesFeatureTests {
         }
         await store.receive(\.delegate, .shownSpaceChanged(familySpace))
         await store.receive(\.delegate, .spacesChanged([family]))
+        await store.receive(\.peopleCounted) { $0.peopleCounts[familySpace] = 1 }
         // Signed out: nothing of theirs heard or shown any more.
         await store.send(.signedOut) { $0 = SpacesFeature.State() }
         await store.receive(\.delegate, .shownSpaceChanged(nil))
         await store.receive(\.delegate, .spacesChanged([]))
         await store.finish()
+        // The shown space's people followed while it's shown: the next one's joined as it's shown.
         #expect(
             asked.value == [
-                .join(.spaces), .join(.conversations), .leave(.spaces), .leave(.conversations),
+                .join(.spaces), .join(.conversations), .join(.people(space: turgaiSpace)),
+                .join(.people(space: familySpace)), .leave(.people(space: turgaiSpace)), .leave(.spaces),
+                .leave(.conversations), .leave(.people(space: familySpace)),
             ])
     }
 
@@ -306,7 +312,7 @@ struct SpacesFeatureTests {
         let store = TestStore(initialState: state) {
             SpacesFeature()
         } withDependencies: {
-            $0.server.titleConversation = { _, _, title in titled.withValue { $0.append(title) } }
+            $0.httpClient.titleConversation = { _, _, title in titled.withValue { $0.append(title) } }
         }
 
         await store.send(.view(.conversationMenuPicked(dinner.id, .rename))) {
@@ -348,21 +354,21 @@ struct SpacesFeatureTests {
             SpacesFeature()
         } withDependencies: {
             // Each space shown's tasks: none.
-            $0.chat.request = { _ in .ok }
-            $0.chat.events = { .finished }
-            $0.server.makeSpace = { _, bot in
+            $0.webSocketClient.request = { _ in .ok }
+            $0.webSocketClient.events = { .finished }
+            $0.httpClient.makeSpace = { _, bot in
                 made.withValue { $0.append(bot) }
                 return family
             }
-            $0.server.models = { _ in .found(["llama3"]) }
+            $0.httpClient.models = { _ in .found(["llama3"]) }
             $0.continuousClock = ImmediateClock()
-            $0.server.joinSpace = { link in
+            $0.httpClient.joinSpace = { link in
                 joined.withValue { $0.append(link) }
                 guard link.token == "good" else { throw URLError(.badServerResponse) }
                 return work
             }
             // Answered once the test lets it, so each step shows only what it changes.
-            $0.server.startConversation = { _ in
+            $0.httpClient.startConversation = { _ in
                 for await _ in answering { break }
                 return self.trip
             }
@@ -475,10 +481,15 @@ struct SpacesFeatureTests {
         let store = TestStore(initialState: state) {
             SpacesFeature()
         } withDependencies: {
-            $0.server.bots = { _ in [] }
-            $0.server.renameSpace = { id, name in
+            $0.httpClient.renameSpace = { id, name in
                 SpaceSummary(id: id, name: name, permissions: adminMay, status: .active)
             }
+            // The bots page follows the space's bots: none.
+            $0.webSocketClient.request = { ask in
+                guard case .join(.bots(let space)) = ask else { return .ok }
+                return .joined(LiveEvent(payload: .bots(space: space, bots: [])))
+            }
+            $0.webSocketClient.events = { .finished }
         }
 
         let items = store.state.shownSpaceMenu
@@ -529,27 +540,34 @@ struct SpacesFeatureTests {
             id: BotID(rawValue: "chef"), name: "Chef", instructions: "Cook.", provider: .openAI, address: nil,
             hasKey: true, model: "gpt-5", contextWindow: nil, isMain: false)
         let saved = LockIsolated<[String]>([])
+        let (events, heard) = AsyncStream.makeStream(of: LiveEvent.self)
+        let asked = LockIsolated<[LiveRequest]>([])
         let store = TestStore(initialState: SpacesFeature.SpaceBots.State(space: family)) {
             SpacesFeature.SpaceBots()
         } withDependencies: {
-            $0.server.bots = { _ in saved.value.isEmpty ? [helper] : [helper, chef] }
-            $0.server.addBot = { space, bot in
+            $0.webSocketClient.events = { events }
+            $0.webSocketClient.request = { ask in
+                asked.withValue { $0.append(ask) }
+                guard case .join(.bots(familySpace)) = ask else { return .ok }
+                return .joined(LiveEvent(payload: .bots(space: familySpace, bots: [helper])))
+            }
+            $0.httpClient.addBot = { space, bot in
                 saved.withValue { $0.append("added \(bot.name) to \(space.rawValue)") }
                 return chef
             }
-            $0.server.changeBot = { _, id, bot in
+            $0.httpClient.changeBot = { _, id, bot in
                 guard bot.model.apiKey == nil else { throw ServerRefusal(error: ChatError(code: "x", message: "No.")) }
                 saved.withValue { $0.append("changed \(id.rawValue): \(bot.name)") }
                 return chef
             }
-            $0.server.chooseMainBot = { _, id in saved.withValue { $0.append("main \(id.rawValue)") } }
-            $0.server.removeBot = { _, id in saved.withValue { $0.append("removed \(id.rawValue)") } }
-            $0.server.models = { _ in .found(["gpt-5"]) }
+            $0.httpClient.chooseMainBot = { _, id in saved.withValue { $0.append("main \(id.rawValue)") } }
+            $0.httpClient.removeBot = { _, id in saved.withValue { $0.append("removed \(id.rawValue)") } }
+            $0.httpClient.models = { _ in .found(["gpt-5"]) }
             $0.continuousClock = ImmediateClock()
         }
 
-        await store.send(.shown)
-        await store.receive(\.read) { $0.bots = [helper] }
+        let following = await store.send(.shown)
+        await store.receive(\.told) { $0.bots = [helper] }
         await store.send(.view(.addTapped)) { $0.editing = BotForm.State(adding: familySpace) }
         await store.receive(\.editing.presented.shown)
         await store.receive(\.editing.presented.draft.shown) { $0.editing?.draft.models = .asking }
@@ -562,7 +580,9 @@ struct SpacesFeatureTests {
         }
         await store.send(.editing(.presented(.view(.saveTapped)))) { $0.editing?.progress = .sending }
         await store.receive(\.editing.presented.delegate, .saved) { $0.editing = nil }
-        await store.receive(\.read) { $0.bots = [helper, chef] }
+        // Its bots as the space says they are now, whoever changed them.
+        heard.yield(LiveEvent(payload: .bots(space: familySpace, bots: [helper, chef])))
+        await store.receive(\.told) { $0.bots = [helper, chef] }
 
         // Changed with a key typed, it's refused, and says why; its saved key is kept when none is.
         // Past here, the provider is asked for its models again, which isn't what's checked.
@@ -580,18 +600,20 @@ struct SpacesFeatureTests {
         await store.send(.editing(.presented(.view(.saveTapped))))
         await store.receive(\.editing.presented.delegate, .saved) { $0.editing = nil }
         await store.send(.view(.mainTapped(chef)))
-        await store.receive(\.changed)
         await store.send(.view(.removeTapped(helper)))
-        await store.receive(\.changed)
+        heard.finish()
+        await following.finish()
         await store.finish()
         #expect(
             saved.value == [
                 "added Chef to family", "changed chef: Chef", "main chef", "removed helper",
             ])
+        #expect(asked.value == [.join(.bots(space: familySpace)), .leave(.bots(space: familySpace))])
     }
 
-    /// Integrations… lists the shown space's integrations; one added with the chats written, or
-    /// changed, is saved by its form, and they're read again; chats that aren't ids can't be saved.
+    /// Integrations… lists the shown space's integrations as the space says they are, then as they
+    /// change; one added with the chats written, or changed, is saved by its form; chats that aren't
+    /// ids can't be saved.
     @Test
     func aSpacesIntegrationsAreConfigured() async {
         let family = SpaceSummary(id: familySpace, name: "Family", permissions: adminMay, status: .active)
@@ -599,16 +621,21 @@ struct SpacesFeatureTests {
             id: "kids", label: "Kids", enabled: true, platform: .telegram(chatIDs: [42]), hasToken: true,
             running: true, stopped: nil)
         let saved = LockIsolated<[IntegrationSettings]>([])
+        let (events, heard) = AsyncStream.makeStream(of: LiveEvent.self)
         let store = TestStore(initialState: SpacesFeature.SpaceIntegrations.State(space: family)) {
             SpacesFeature.SpaceIntegrations()
         } withDependencies: {
-            $0.server.integrations = { _ in saved.value.isEmpty ? [] : [kids] }
-            $0.server.addIntegration = { _, settings in saved.withValue { $0.append(settings) } }
-            $0.server.changeIntegration = { _, _, settings in saved.withValue { $0.append(settings) } }
+            $0.webSocketClient.events = { events }
+            $0.webSocketClient.request = { ask in
+                guard case .join(.integrations(familySpace)) = ask else { return .ok }
+                return .joined(LiveEvent(payload: .integrations(space: familySpace, integrations: [])))
+            }
+            $0.httpClient.addIntegration = { _, settings in saved.withValue { $0.append(settings) } }
+            $0.httpClient.changeIntegration = { _, _, settings in saved.withValue { $0.append(settings) } }
         }
 
-        await store.send(.shown)
-        await store.receive(\.read)
+        let following = await store.send(.shown)
+        await store.receive(\.told)
         await store.send(.view(.addTapped)) { $0.editing = SpacesFeature.IntegrationForm.State(in: familySpace) }
         await store.send(.editing(.presented(.binding(.set(\.label, "Kids"))))) { $0.editing?.label = "Kids" }
         await store.send(.editing(.presented(.binding(.set(\.power, .on))))) { $0.editing?.power = .on }
@@ -618,14 +645,16 @@ struct SpacesFeatureTests {
         await store.send(.editing(.presented(.binding(.set(\.token, "123:abc"))))) { $0.editing?.token = "123:abc" }
         await store.send(.editing(.presented(.view(.saveTapped)))) { $0.editing?.progress = .sending }
         await store.receive(\.editing.presented.delegate, .saved) { $0.editing = nil }
-        await store.receive(\.read) { $0.integrations = [kids] }
+        heard.yield(LiveEvent(payload: .integrations(space: familySpace, integrations: [kids])))
+        await store.receive(\.told) { $0.integrations = [kids] }
 
         await store.send(.view(.changeTapped(kids))) {
             $0.editing = SpacesFeature.IntegrationForm.State(in: familySpace, changing: kids)
         }
         await store.send(.editing(.presented(.view(.saveTapped)))) { $0.editing?.progress = .sending }
         await store.receive(\.editing.presented.delegate, .saved) { $0.editing = nil }
-        await store.receive(\.read)
+        heard.finish()
+        await following.finish()
         #expect(
             saved.value == [
                 IntegrationSettings(label: "Kids", enabled: true, platform: .telegram(chatIDs: [42]), token: "123:abc"),
@@ -646,7 +675,7 @@ struct SpacesFeatureTests {
         let store = TestStore(initialState: state) {
             SpacesFeature()
         } withDependencies: {
-            $0.server.makeInvite = { space in
+            $0.httpClient.makeInvite = { space in
                 makes.withValue { $0 += 1 }
                 guard makes.value == 1 else { throw URLError(.badServerResponse) }
                 return SpaceInviteOffer(id: "invite", token: "abc", link: link, expiresAt: nil)
@@ -739,14 +768,16 @@ struct SpacesFeatureTests {
         let store = TestStore(initialState: state) {
             SpacesFeature()
         } withDependencies: {
-            $0.server.startConversation = { space in
+            $0.httpClient.startConversation = { space in
                 started.withValue { $0.append(space) }
                 return lunch
             }
-            $0.server.people = { _ in [] }
-            // Each space shown's tasks: none.
-            $0.chat.request = { _ in .ok }
-            $0.chat.events = { .finished }
+            // Each space shown's people: none.
+            $0.webSocketClient.request = { ask in
+                guard case .join(.people(let space)) = ask else { return .ok }
+                return .joined(LiveEvent(payload: .people(space: space, people: [])))
+            }
+            $0.webSocketClient.events = { .finished }
         }
         await store.send(.view(.spaceSwitched(familySpace)))
         await store.receive(\.delegate, .switchedSpace)
@@ -799,7 +830,7 @@ struct SpacesFeatureTests {
         let store = TestStore(initialState: state) {
             SpacesFeature()
         } withDependencies: {
-            $0.chat.request = { ask in
+            $0.webSocketClient.request = { ask in
                 // What's asked of the space and its conversations; the shown space's tasks, none.
                 switch ask {
                 case .join, .leave: break
@@ -884,7 +915,7 @@ struct SpacesFeatureTests {
         let store = TestStore(initialState: state) {
             SpacesFeature()
         } withDependencies: {
-            $0.chat.request = { _ in
+            $0.webSocketClient.request = { _ in
                 refused.value ? .failed(ChatError(code: "refused", message: "Not now.")) : .ok
             }
         }
@@ -921,8 +952,8 @@ struct SpacesFeatureTests {
             SpacesFeature()
         } withDependencies: {
             // The shown space's tasks: none.
-            $0.chat.request = { _ in .ok }
-            $0.chat.events = { .finished }
+            $0.webSocketClient.request = { _ in .ok }
+            $0.webSocketClient.events = { .finished }
         }
 
         await store.send(.view(.spacesTapped)) { $0.destination = .choosingSpace(.init()) }
@@ -966,15 +997,13 @@ struct ChatOpeningTests {
             ChatFeature()
         } withDependencies: {
             // Followed on the connection, as any topic is.
-            $0.chat.request = { ask in
+            $0.webSocketClient.request = { ask in
                 asked.withValue { $0.append(ask) }
                 return .ok
             }
-            $0.chat.events = { AsyncStream { _ in } }
-            $0.chat.status = { AsyncStream { _ in } }
+            $0.webSocketClient.events = { AsyncStream { _ in } }
+            $0.webSocketClient.status = { AsyncStream { _ in } }
             // Who's in it, and in its space: no one.
-            $0.server.participants = { _, _ in [] }
-            $0.server.people = { _ in [] }
         }
         // Who's in it, and in its space, read for `@`, come in either order: not what's checked here.
         store.exhaustivity = .off(showSkippedAssertions: false)
@@ -1004,7 +1033,9 @@ struct ChatOpeningTests {
             $0.date = .constant(Date(timeIntervalSince1970: 3))
         }
         #expect(store.state.messageList == .loading)
-        await store.send(.received(LiveEvent(payload: .history(conversationID: trip, messages: [])))) {
+        await store.send(
+            .received(LiveEvent(payload: .conversation(ConversationShown(conversationID: trip, participants: [], messages: []))))
+        ) {
             $0.open.history = .loaded(ChatFeature.History(messages: [], today: Date(timeIntervalSince1970: 3)))
         }
         #expect(store.state.messageList == .empty)
@@ -1101,10 +1132,9 @@ struct MentionTests {
         let store = TestStore(initialState: state) {
             ChatFeature()
         } withDependencies: {
-            $0.chat.send = { _ in }
+            $0.webSocketClient.send = { _ in }
             $0.uuid = .incrementing
             $0.date = .constant(Date(timeIntervalSince1970: 2))
-            $0.server.participants = { _, _ in [bob, cat] }
         }
         await store.send(.view(.mentioned(cat))) {
             $0.draft = "@cat "
@@ -1124,7 +1154,12 @@ struct MentionTests {
             $0.open.pending = []
             $0.open.history = .loaded(ChatFeature.History(messages: [taken], today: Date(timeIntervalSince1970: 2)))
         }
-        await store.receive(\.participantsLoaded) { $0.open.participants = [bob, cat] }
+        // Cat is in it now, as it says.
+        await store.send(
+            .received(LiveEvent(payload: .participantJoined(conversationID: ConversationID(rawValue: "dinner"), cat)))
+        ) {
+            $0.open.participants = [bob, cat]
+        }
     }
 
     /// A bot of the space that isn't in the conversation is suggested too, as one who joins by being
@@ -1163,7 +1198,7 @@ struct MentionTests {
         ) {
             ChatFeature()
         } withDependencies: {
-            $0.chat.send = { command in sent.withValue { $0.append(command) } }
+            $0.webSocketClient.send = { command in sent.withValue { $0.append(command) } }
             $0.uuid = .incrementing
         }
 
@@ -1210,7 +1245,7 @@ struct MentionTests {
         ) {
             ChatFeature()
         } withDependencies: {
-            $0.chat.send = { command in sent.withValue { $0.append(command) } }
+            $0.webSocketClient.send = { command in sent.withValue { $0.append(command) } }
             $0.uuid = .incrementing
         }
 

@@ -394,4 +394,30 @@ extension PersonListsTests {
             try await ann.disconnect(connection)
         }
     }
+
+    /// Someone following a space's bots is told each time they change, as a bot is added; following
+    /// its people, each time someone joins: whoever changed them.
+    @Test(.timeLimit(.minutes(1)))
+    func aSpacesBotsAndPeopleAreFollowed() async throws {
+        try await withClusterSystem("lists", store: MemoryEventStore(), hostsVirtualActors: true, people: []) {
+            system in
+            let id = try await madeSpace("Family", by: .ann, on: system)
+            let family = try await Space.identified(by: id, on: system)
+            let ann = try await User.identified(by: .ann, on: system)
+            let heard = Heard()
+            let connection = UserConnection(actorSystem: system) { await heard.add($0) }
+            for list in [SpaceTopic.bots, .people] {
+                _ = try await ann.follow(.space(id.address, list), from: connection)
+                try await family.join(list, by: .ann)
+            }
+
+            try await family.addBot(ollamaBot("Chef"), by: .ann)
+            #expect(await heard.changes(1) == [.space(id.address, .bots)])
+            let token = SpaceInviteToken.new()
+            try await family.invite(SpaceInvite(hash: token.hash, by: .ann, lifetime: .untilUsed))
+            try await family.join(with: token.hash, as: .bob)
+            #expect(await heard.changes(2).last == .space(id.address, .people))
+            try await ann.disconnect(connection)
+        }
+    }
 }

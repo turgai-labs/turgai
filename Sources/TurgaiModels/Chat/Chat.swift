@@ -120,6 +120,21 @@ public struct Conversation: Codable, Equatable, Sendable, Identifiable {
 
 /// Someone in a conversation, as the API names them: a person, by their id, an agent, by its bot
 /// id, or one of the space's objects, which posts in it, by its id; with what they're called.
+/// A conversation as it is when it's opened: who's in it, and what's been said in it, in order.
+/// What happens in it after comes as its own events.
+public struct ConversationShown: Codable, Equatable, Sendable {
+    public let conversationID: ConversationID
+    /// Who's in it, the people and bots, each by name.
+    public let participants: [ParticipantSummary]
+    public let messages: [Message]
+
+    public init(conversationID: ConversationID, participants: [ParticipantSummary], messages: [Message]) {
+        self.conversationID = conversationID
+        self.participants = participants
+        self.messages = messages
+    }
+}
+
 public struct ParticipantSummary: Codable, Hashable, Sendable {
     public enum Kind: String, Codable, Hashable, Sendable {
         case person

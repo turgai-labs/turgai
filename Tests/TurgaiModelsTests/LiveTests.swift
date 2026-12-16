@@ -258,4 +258,29 @@ struct LiveTests {
             #expect(LiveEvent(payload: payload).type.rawValue == type)
         }
     }
+
+    /// A conversation's join is answered with what it is now, and who comes and goes follows; a
+    /// space's people, bots and integrations are topics of their own: each reads back as it was
+    /// written.
+    @Test
+    func aConversationsSnapshotAndASpacesListsRoundTrip() throws {
+        let dinner = ConversationID(rawValue: "dinner")
+        let family = SpaceID(rawValue: "family")
+        let cat = ParticipantSummary(kind: .person, id: "account-cat", name: "cat")
+        let events: [LiveEvent] = [
+            LiveEvent(payload: .conversation(ConversationShown(conversationID: dinner, participants: [cat], messages: []))),
+            LiveEvent(payload: .participantJoined(conversationID: dinner, cat)),
+            LiveEvent(payload: .participantLeft(conversationID: dinner, ParticipantRef(kind: .person, id: "account-cat"))),
+            LiveEvent(payload: .people(space: family, people: [SpacePerson(id: "account-cat", name: "cat", groups: [])])),
+            LiveEvent(payload: .bots(space: family, bots: [])),
+            LiveEvent(payload: .integrations(space: family, integrations: [])),
+        ]
+        for event in events {
+            #expect(try JSONDecoder().decode(LiveEvent.self, from: JSONEncoder().encode(event)) == event)
+        }
+        for topic in [LiveTopic.people(space: family), .bots(space: family), .integrations(space: family)] {
+            let joining = LiveCommand.request(id: LiveRequestID(), .join(topic))
+            #expect(try JSONDecoder().decode(LiveCommand.self, from: JSONEncoder().encode(joining)) == joining)
+        }
+    }
 }

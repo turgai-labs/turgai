@@ -10,8 +10,8 @@ import TurgaiModels
 
 /// Whoever signs in: in no space or conversation yet.
 private func signedInWithNothingYet(_ dependencies: inout DependencyValues) {
-    dependencies.chat.events = { AsyncStream { _ in } }
-    dependencies.chat.request = { ask in
+    dependencies.webSocketClient.events = { AsyncStream { _ in } }
+    dependencies.webSocketClient.request = { ask in
         switch ask {
         case .join(.spaces): .joined(LiveEvent(payload: .spaces([])))
         case .join(.conversations): .joined(LiveEvent(payload: .conversations([])))
@@ -79,7 +79,7 @@ struct AppFeatureTests {
                 }
             }
             $0.auth.signOut = {}
-            $0.server.status = { _ in throw URLError(.cannotConnectToHost) }
+            $0.httpClient.status = { _ in throw URLError(.cannotConnectToHost) }
         }
         store.exhaustivity = .off(showSkippedAssertions: false)
 
@@ -97,11 +97,9 @@ struct AppFeatureTests {
         let store = TestStore(initialState: state) {
             ChatFeature()
         } withDependencies: {
-            $0.chat.status = { statuses }
-            $0.chat.events = { AsyncStream { _ in } }
-            $0.chat.request = { _ in .ok }
-            $0.server.participants = { _, _ in [] }
-            $0.server.people = { _ in [] }
+            $0.webSocketClient.status = { statuses }
+            $0.webSocketClient.events = { AsyncStream { _ in } }
+            $0.webSocketClient.request = { _ in .ok }
         }
         store.exhaustivity = .off
 
@@ -194,7 +192,7 @@ struct AppFeatureTests {
         } withDependencies: {
             $0.auth.restore = { throw Unwritable() }
             $0.auth.signOut = {}
-            $0.server.status = { _ in throw URLError(.cannotConnectToHost) }
+            $0.httpClient.status = { _ in throw URLError(.cannotConnectToHost) }
         }
         unreadable.exhaustivity = .off(showSkippedAssertions: false)
         await unreadable.send(.view(.appeared))
@@ -376,7 +374,11 @@ struct ChatFeatureTests {
         }
 
         await store.send(
-            .received(LiveEvent(payload: .history(conversationID: ConversationID(rawValue: "c"), messages: [taken])))
+            .received(
+                LiveEvent(
+                    payload: .conversation(
+                        ConversationShown(conversationID: ConversationID(rawValue: "c"), participants: [], messages: [taken])
+                    )))
         ) {
             $0.open.history = .loaded(ChatFeature.History(messages: [taken], today: Date(timeIntervalSince1970: 2)))
             $0.open.pending = []
@@ -393,7 +395,7 @@ struct ChatFeatureTests {
         ) {
             ChatFeature()
         } withDependencies: {
-            $0.chat.send = { request in sent.withValue { $0.append(request) } }
+            $0.webSocketClient.send = { request in sent.withValue { $0.append(request) } }
             $0.uuid = .incrementing
             $0.date = .constant(Date(timeIntervalSince1970: 2))
         }
@@ -437,8 +439,8 @@ struct ChatFeatureTests {
             RequestsFeature()
         } withDependencies: {
             $0.appActivation.bringForward = { brought.withValue { $0 += 1 } }
-            $0.chat.events = { AsyncStream { _ in } }
-            $0.chat.request = { ask in
+            $0.webSocketClient.events = { AsyncStream { _ in } }
+            $0.webSocketClient.request = { ask in
                 asked.withValue { $0.append(ask) }
                 if case .join(.requests(let space)) = ask {
                     return .joined(LiveEvent(payload: .requests(space: space, requests: [forecast])))
@@ -491,7 +493,10 @@ struct ChatFeatureTests {
         // What's said and typed is what's checked; the rest the chat keeps for itself.
         store.exhaustivity = .off
 
-        await store.send(.received(LiveEvent(payload: .history(conversationID: chatDinner, messages: [asked]))))
+        await store.send(
+            .received(
+                LiveEvent(
+                    payload: .conversation(ConversationShown(conversationID: chatDinner, participants: [], messages: [asked])))))
         let reply = MessageID()
         let said = store.state.said
         for words in ["Pasta", "Pasta at", "Pasta at eight"] {
@@ -594,7 +599,7 @@ struct ShownMessageTests {
         let store = TestStore(initialState: state) {
             ChatFeature()
         } withDependencies: {
-            $0.server.turn = { _, _, id in
+            $0.httpClient.turn = { _, _, id in
                 asked.withValue { $0.append(id) }
                 guard id == turn.id else { throw URLError(.badServerResponse) }
                 return turn
@@ -700,7 +705,7 @@ struct ShownMessageTests {
         let store = TestStore(initialState: Workspace.State()) {
             Workspace()
         } withDependencies: {
-            $0.chat.events = {
+            $0.webSocketClient.events = {
                 AsyncStream { continuation in
                     continuation.yield(
                         LiveEvent(
@@ -713,9 +718,9 @@ struct ShownMessageTests {
                                 ])))
                 }
             }
-            $0.chat.request = { _ in .ok }
+            $0.webSocketClient.request = { _ in .ok }
             // With none in it, a conversation is started in it: not what's checked here.
-            $0.server.startConversation = { _ in throw URLError(.notConnectedToInternet) }
+            $0.httpClient.startConversation = { _ in throw URLError(.notConnectedToInternet) }
         }
         // The pages window follows the same space, as its own tests show.
         store.exhaustivity = .off(showSkippedAssertions: false)
@@ -758,7 +763,7 @@ struct ScreenTests {
         let store = TestStore(initialState: ServerFeature.State(server: nil)) {
             ServerFeature()
         } withDependencies: {
-            $0.server.status = { address in
+            $0.httpClient.status = { address in
                 asked.withValue { $0.append(address) }
                 throw URLError(.cannotConnectToHost)
             }
@@ -820,7 +825,7 @@ struct ScreenTests {
         let store = TestStore(initialState: AppFeature.State(server: .own(.onThisMac))) {
             AppFeature()
         } withDependencies: {
-            $0.server.status = { _ in
+            $0.httpClient.status = { _ in
                 asked.withValue { $0 += 1 }
                 return TurgaiServerStatus(setup: .complete)
             }

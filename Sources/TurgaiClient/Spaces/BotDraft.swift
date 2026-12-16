@@ -150,7 +150,7 @@ package struct BotDraft {
 
     private enum CancelID { case models }
 
-    @Dependency(\.server) package var server
+    @Dependency(\.httpClient) package var httpClient
     @Dependency(\.continuousClock) package var clock
 
     package var body: some ReducerOf<Self> {
@@ -186,7 +186,7 @@ package struct BotDraft {
         return .run { [asked = state.modelsRequest] send in
             try await clock.sleep(for: wait)
             do {
-                await send(.modelsAnswered(try await server.models(asked)))
+                await send(.modelsAnswered(try await httpClient.models(asked)))
             } catch {
                 await send(.modelsAnswered(.unavailable("Couldn't ask the provider for its models.")))
             }

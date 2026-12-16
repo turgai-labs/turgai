@@ -11,7 +11,7 @@ private let log = Logger(subsystem: "Turgai", category: "live")
 /// ``AuthClient`` says, made again when it drops, closed as they sign out. No one who uses it opens
 /// it, or needs it open first: what's sent or asked before it's open waits until it is.
 @DependencyClient
-package struct LiveClient: Sendable {
+package struct WebSocketClient: Sendable {
     /// How the connection stands, now and as it changes, until the one listening stops.
     package var status: @Sendable () async -> AsyncStream<LiveStatus> = { .finished }
     /// What the connection hears, but replies, from whichever connection is open, until the one
@@ -69,7 +69,7 @@ package enum Heard: Equatable, Sendable {
     }
 }
 
-extension LiveClient {
+extension WebSocketClient {
     /// `request` done: throws when it wasn't.
     package func perform(_ request: LiveRequest) async throws {
         switch try await self.request(request) {
@@ -138,11 +138,11 @@ extension LiveClient {
     }
 }
 
-extension LiveClient: DependencyKey {
-    package static let liveValue: LiveClient = {
+extension WebSocketClient: DependencyKey {
+    package static let liveValue: WebSocketClient = {
         @Dependency(\.auth) var auth
         let socket = LiveSocket(auth: auth)
-        return LiveClient(
+        return WebSocketClient(
             status: { await socket.statuses() },
             events: { await socket.events() },
             send: { await socket.send($0) },
@@ -151,17 +151,17 @@ extension LiveClient: DependencyKey {
     }()
 
     /// No connection: a test that uses it says how it answers.
-    package static let testValue = LiveClient(
+    package static let testValue = WebSocketClient(
         status: { .finished }, events: { .finished },
-        send: unimplemented("LiveClient.send"),
-        request: unimplemented("LiveClient.request")
+        send: unimplemented("WebSocketClient.send"),
+        request: unimplemented("WebSocketClient.request")
     )
 }
 
 extension DependencyValues {
-    package var chat: LiveClient {
-        get { self[LiveClient.self] }
-        set { self[LiveClient.self] = newValue }
+    package var webSocketClient: WebSocketClient {
+        get { self[WebSocketClient.self] }
+        set { self[WebSocketClient.self] = newValue }
     }
 }
 

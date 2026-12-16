@@ -20,11 +20,9 @@ struct SpacesScreenTests {
         } withDependencies: {
             // A page opened, or what's remembered, shows nothing yet; a conversation opened, no
             // one in it.
-            $0.chat.events = { AsyncStream { _ in } }
-            $0.chat.request = { _ in .ok }
-            $0.chat.send = { _ in }
-            $0.server.people = { _ in [] }
-            $0.server.participants = { _, _ in [] }
+            $0.webSocketClient.events = { AsyncStream { _ in } }
+            $0.webSocketClient.request = { _ in .ok }
+            $0.webSocketClient.send = { _ in }
         }
         // The app's features answer the actions passed on to them; only where things are is
         // checked here.

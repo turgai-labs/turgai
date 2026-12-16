@@ -383,6 +383,14 @@ public distributed actor Space {
             return (events, events)
         }
         await tellPeople(about: events)
+        for topic in SpaceTopic.changed(by: events) {
+            do {
+                try await changed(topic)
+            } catch {
+                actorSystem.log.warning(
+                    "Those following a space weren't told", metadata: ["topic": "\(topic)", "error": "\(error)"])
+            }
+        }
         return events
     }
 

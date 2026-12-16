@@ -56,6 +56,25 @@ struct Followed: Sendable {
             told: shown)
     }
 
+    /// One of a space's lists, `topic`: what it is as `read` reads it, now and again each time it
+    /// changes.
+    static func space(
+        _ topic: UserTopic, log: Logger, read: @escaping @Sendable () async throws -> LiveEvent.Payload
+    ) -> Followed {
+        let now: @Sendable () async -> LiveEvent.Payload? = {
+            do {
+                return try await read()
+            } catch {
+                log.warning("A space's list wasn't read", metadata: ["topic": "\(topic)", "error": "\(error)"])
+                return nil
+            }
+        }
+        return .space(topic, now: now) { change in
+            guard case .space(_, let changed) = change, case .space(_, changed) = topic else { return nil }
+            return await now()
+        }
+    }
+
     /// One of a space's topics, `topic`: what it is now, as `now` reads it, and each change as
     /// `shown` shows it.
     static func space(
@@ -77,6 +96,9 @@ enum Following {
     case pages(TurgaiSpaces.SpaceID)
     case page(TurgaiSpaces.SpaceID, ObjectIdentity)
     case requests(TurgaiSpaces.SpaceID)
+    case people(TurgaiSpaces.SpaceID)
+    case bots(TurgaiSpaces.SpaceID)
+    case integrations(TurgaiSpaces.SpaceID)
 
     /// `topic`, read: none when the space it names isn't one.
     init?(_ topic: TurgaiModels.LiveTopic) {
@@ -104,6 +126,15 @@ enum Following {
         case .requests(let space):
             guard let id = TurgaiSpaces.SpaceID(space) else { return nil }
             self = .requests(id)
+        case .people(let space):
+            guard let id = TurgaiSpaces.SpaceID(space) else { return nil }
+            self = .people(id)
+        case .bots(let space):
+            guard let id = TurgaiSpaces.SpaceID(space) else { return nil }
+            self = .bots(id)
+        case .integrations(let space):
+            guard let id = TurgaiSpaces.SpaceID(space) else { return nil }
+            self = .integrations(id)
         // Followed as a conversation is, not as these are: its join is answered on its own.
         case .conversation:
             return nil
@@ -208,6 +239,28 @@ func follow(
         return .space(.space(space.address, .requests), now: now) { change in
             guard case .space(_, .requests) = change else { return nil }
             return await now()
+        }
+    case .people(let space):
+        // Its people, by name, with their groups.
+        let reached = try await Space.identified(by: space, on: system)
+        let names = ParticipantNames(auth: dependencies.auth, in: space, on: system)
+        return .space(.space(space.address, .people), log: system.log) {
+            .people(space: space.api, people: try await people(of: reached, for: person, named: names))
+        }
+    case .bots(let space):
+        // Its bots, the main first.
+        let reached = try await Space.identified(by: space, on: system)
+        return .space(.space(space.address, .bots), log: system.log) {
+            .bots(space: space.api, bots: try await bots(of: reached, for: person))
+        }
+    case .integrations(let space):
+        // Its integrations, and how each runs.
+        let reached = try await Space.identified(by: space, on: system)
+        let secrets = dependencies.channelSecrets
+        return .space(.space(space.address, .integrations), log: system.log) {
+            .integrations(
+                space: space.api,
+                integrations: try await integrations(of: reached, space, for: person, secrets: secrets, on: system))
         }
     case .pages(let space):
         // Its pages, among its objects.

@@ -78,12 +78,12 @@ struct SpeakingTests {
             $0.voice.end = { ended.withValue { $0 += 1 } }
             $0.continuousClock = ImmediateClock()
             $0.date = .constant(Date(timeIntervalSince1970: 1))
-            $0.chat.send = { _ in }
+            $0.webSocketClient.send = { _ in }
+            // Nothing asked over HTTP, unless a test says what's answered.
+            $0.httpClient = HTTPClient()
             // A conversation opened is followed on the connection: joined, and nothing heard yet.
-            $0.chat.request = { _ in .ok }
-            $0.chat.events = { AsyncStream { _ in } }
-            $0.server.participants = { _, _ in [] }
-            $0.server.people = { _ in [] }
+            $0.webSocketClient.request = { _ in .ok }
+            $0.webSocketClient.events = { AsyncStream { _ in } }
         }
         store.exhaustivity = .off
         return store
@@ -171,7 +171,7 @@ struct SpeakingTests {
         let new = Conversation(
             id: dinner, title: nil, spaceID: Self.space.id, people: 1)
         let store = store(state, ended: LockIsolated(0))
-        store.dependencies.server.startConversation = { _ in new }
+        store.dependencies.httpClient.startConversation = { _ in new }
 
         await store.send(.view(.speakButtonTapped))
         await store.receive(\.spaces.started)
@@ -231,10 +231,9 @@ struct SpeakingTests {
         #expect(ended.value == 1)
     }
 
-    /// The conversation says it's ready, as it's joined.
+    /// The conversation as it is when it's joined: no one's said anything in it yet.
     private static func ready(_ id: ConversationID) -> LiveEvent {
-        LiveEvent(
-            payload: .ready(conversationID: id, you: "ann"))
+        LiveEvent(payload: .conversation(ConversationShown(conversationID: id, participants: [], messages: [])))
     }
 
     private static let space = SpaceSummary(

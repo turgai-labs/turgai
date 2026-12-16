@@ -677,3 +677,29 @@ public enum SpaceDecider {
         return next
     }
 }
+
+extension SpaceTopic {
+    /// What of a space `events` change, as those following it see it: its people as they come, go
+    /// or move between groups; its bots; its integrations. What each group may changes what each
+    /// person may see of its bots and integrations.
+    public static func changed(by events: [SpaceEvent]) -> Set<SpaceTopic> {
+        var changed: Set<SpaceTopic> = []
+        for event in events {
+            switch event {
+            case .made:
+                changed.formUnion([.people, .bots, .integrations])
+            case .joined, .placed, .left, .adminMade, .adminSteppedDown:
+                changed.insert(.people)
+            case .groupMade, .permissionsSet, .groupRemoved:
+                changed.formUnion([.people, .bots, .integrations])
+            case .botAdded, .botChanged, .botRemoved, .mainChosen:
+                changed.insert(.bots)
+            case .integrationAdded, .integrationChanged, .integrationRemoved, .archived, .unarchived:
+                changed.insert(.integrations)
+            case .named, .shared, .invited, .inviteUsed, .inviteTakenBack, .objectJoined, .objectLeft:
+                break
+            }
+        }
+        return changed
+    }
+}

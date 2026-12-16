@@ -151,7 +151,7 @@ package struct TasksFeature {
 
     private enum CancelID { case following }
 
-    @Dependency(\.chat) package var chat
+    @Dependency(\.webSocketClient) package var webSocketClient
 
     package var body: some ReducerOf<Self> {
         Reduce { state, action in
@@ -203,7 +203,7 @@ package struct TasksFeature {
                 // What it changed comes as the task kept, or ended.
                 return .run { send in
                     do {
-                        try await chat.perform(command.ask)
+                        try await webSocketClient.perform(command.ask)
                     } catch LiveSocketError.failed(let error) {
                         await send(.delegate(.failed(error.message)))
                     } catch {
@@ -224,7 +224,7 @@ package struct TasksFeature {
     private func follow(_ space: SpaceID) -> Effect<Action> {
         .run { send in
             do throws(ScreenFailure) {
-                try await chat.following(.tasks(space: space)) { told in
+                try await webSocketClient.following(.tasks(space: space)) { told in
                     for await event in told {
                         switch event.payload {
                         case .tasks(space, let tasks): await send(.current(tasks.map { Row($0, in: space) }))

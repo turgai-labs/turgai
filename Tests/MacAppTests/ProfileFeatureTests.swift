@@ -50,10 +50,10 @@ struct ProfileFeatureTests {
         let store = TestStore(initialState: ProfileFeature.State()) {
             ProfileFeature()
         } withDependencies: {
-            $0.chat.request = connection(asked: asked) { ask in
+            $0.webSocketClient.request = connection(asked: asked) { ask in
                 ask == .join(.memory) ? .joined(LiveEvent(payload: .memory(remembered))) : .ok
             }
-            $0.chat.events = { .never }
+            $0.webSocketClient.events = { .never }
         }
 
         await store.send(.shown)
@@ -90,10 +90,10 @@ struct ProfileFeatureTests {
         let store = TestStore(initialState: ProfileFeature.State()) {
             ProfileFeature()
         } withDependencies: {
-            $0.chat.request = connection(asked: asked) { ask in
+            $0.webSocketClient.request = connection(asked: asked) { ask in
                 ask == .join(.memory) ? .joined(LiveEvent(payload: .memory(remembered))) : .ok
             }
-            $0.chat.events = { events }
+            $0.webSocketClient.events = { events }
         }
 
         await store.send(.shown)
@@ -116,7 +116,7 @@ struct ProfileFeatureTests {
         let store = TestStore(initialState: state) {
             ProfileFeature()
         } withDependencies: {
-            $0.chat.request = connection(asked: asked) { ask in
+            $0.webSocketClient.request = connection(asked: asked) { ask in
                 ask == .setRemembering(.on) ? .failed(ChatError(code: "push_failed", message: "No")) : .ok
             }
         }
@@ -142,8 +142,8 @@ struct ProfileFeatureTests {
         let store = TestStore(initialState: ProfileFeature.State()) {
             ProfileFeature()
         } withDependencies: {
-            $0.chat.request = { _ in .failed(refusal) }
-            $0.chat.events = { .never }
+            $0.webSocketClient.request = { _ in .failed(refusal) }
+            $0.webSocketClient.events = { .never }
         }
 
         await store.send(.shown)
@@ -160,8 +160,8 @@ struct ProfileFeatureTests {
         let store = TestStore(initialState: ProfileFeature.State()) {
             ProfileFeature()
         } withDependencies: {
-            $0.chat.request = { _ in throw LiveSocketError.closed }
-            $0.chat.events = { .never }
+            $0.webSocketClient.request = { _ in throw LiveSocketError.closed }
+            $0.webSocketClient.events = { .never }
         }
 
         await store.send(.shown)

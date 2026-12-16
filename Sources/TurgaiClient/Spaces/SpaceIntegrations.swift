@@ -88,7 +88,7 @@ extension SpacesFeature {
             }
         }
 
-        @Dependency(\.server) package var server
+        @Dependency(\.httpClient) package var httpClient
 
         package var body: some ReducerOf<Self> {
             BindingReducer()
@@ -104,9 +104,9 @@ extension SpacesFeature {
                     return .run { [space = state.space, saved = state.saved, settings = state.settings] send in
                         do {
                             if let saved {
-                                try await server.changeIntegration(space, saved.id, settings)
+                                try await httpClient.changeIntegration(space, saved.id, settings)
                             } else {
-                                try await server.addIntegration(space, settings)
+                                try await httpClient.addIntegration(space, settings)
                             }
                             await send(.delegate(.saved))
                         } catch let refusal as ServerRefusal {
@@ -134,6 +134,7 @@ extension SpacesFeature {
         @ObservableState
         package struct State: Equatable {
             package let space: SpaceSummary
+            /// Its integrations, each with how it runs, as they are now: none until they're told.
             package var integrations: [SpaceIntegration] = []
             /// The integration being written, while one is.
             @Presents package var editing: IntegrationForm.State?
@@ -147,9 +148,8 @@ extension SpacesFeature {
         package enum Action: ViewAction {
             case editing(PresentationAction<IntegrationForm.Action>)
             case shown
-            case read([SpaceIntegration])
-            /// Its integrations changed: they're read again.
-            case changed
+            /// Its integrations as they are now: as it's shown, then each time they change.
+            case told([SpaceIntegration])
             /// Something failed, and why.
             case failed(String)
             case view(View)
@@ -162,21 +162,22 @@ extension SpacesFeature {
             }
         }
 
-        @Dependency(\.server) package var server
+        @Dependency(\.httpClient) package var httpClient
+        @Dependency(\.webSocketClient) package var webSocketClient
 
         package var body: some ReducerOf<Self> {
             Reduce { state, action in
                 switch action {
                 case .editing(.presented(.delegate(.saved))):
                     state.editing = nil
-                    return read(state)
+                    return .none
                 case .editing:
                     return .none
 
-                case .shown, .changed:
-                    return read(state)
+                case .shown:
+                    return follow(state.space.id)
 
-                case .read(let integrations):
+                case .told(let integrations):
                     state.integrations = integrations
                     return .none
 
@@ -193,7 +194,7 @@ extension SpacesFeature {
                 case .view(.removeTapped(let integration)):
                     state.error = nil
                     return run(state, otherwise: "Couldn't remove the integration.") { space in
-                        try await server.removeIntegration(space, integration.id)
+                        try await httpClient.removeIntegration(space, integration.id)
                     }
 
                 case .failed(let why):
@@ -204,18 +205,25 @@ extension SpacesFeature {
             .ifLet(\.$editing, action: \.editing) { IntegrationForm() }
         }
 
-        /// Its integrations read again.
-        private func read(_ state: State) -> Effect<Action> {
-            .run { [space = state.space.id] send in
-                do {
-                    await send(.read(try await server.integrations(space)))
+        /// `space`'s integrations followed while it's shown: as they are now, then each time they or
+        /// how one runs changes.
+        private func follow(_ space: SpaceID) -> Effect<Action> {
+            .run { send in
+                do throws(ScreenFailure) {
+                    try await webSocketClient.following(.integrations(space: space)) { heard in
+                        for await event in heard {
+                            if case .integrations(space, let integrations) = event.payload {
+                                await send(.told(integrations))
+                            }
+                        }
+                    }
                 } catch {
                     await send(.failed("Couldn't read the space's integrations."))
                 }
             }
         }
 
-        /// `change` made, then its integrations read again; why it failed when it did, the server's
+        /// `change` made, which its integrations then say; why it failed when it did, the server's
         /// words when it says, `otherwise` when it doesn't.
         private func run(
             _ state: State, otherwise: String, _ change: @escaping @Sendable (SpaceID) async throws -> Void
@@ -223,7 +231,6 @@ extension SpacesFeature {
             .run { [space = state.space.id] send in
                 do {
                     try await change(space)
-                    await send(.changed)
                 } catch let refusal as ServerRefusal {
                     await send(.failed(refusal.error.message))
                 } catch {

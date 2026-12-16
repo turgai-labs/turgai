@@ -180,7 +180,7 @@ package struct SpacesFeature {
         /// Why the last thing asked of it, such as starting a conversation or a new name, wasn't
         /// done, when it wasn't.
         package var problem: String?
-        /// How many people each space has, by its id, once they're counted.
+        /// How many people each space has, by its id, as they were last told.
         package var peopleCounts: [SpaceID: Int] = [:]
         /// What's over the window, while something is.
         @Presents package var destination: Destination.State?
@@ -421,10 +421,10 @@ package struct SpacesFeature {
         }
     }
 
-    private enum CancelID { case hearing }
+    private enum CancelID { case hearing, people }
 
-    @Dependency(\.server) package var server
-    @Dependency(\.chat) package var chat
+    @Dependency(\.httpClient) package var httpClient
+    @Dependency(\.webSocketClient) package var webSocketClient
 
     package var body: some ReducerOf<Self> {
         CombineReducers {
@@ -433,10 +433,12 @@ package struct SpacesFeature {
                 .forEach(\.settingsWindows, action: \.settingsWindows) { SpaceSettings() }
         }
         // The space shown, told from the first it shows, on a switch, and when the shown one is
-        // archived, and kept on this device to show again; none while it shows none.
+        // archived, and kept on this device to show again; none while it shows none. Its people
+        // followed while it's shown.
         .onChange(of: \.shownSpaceID) { _, state in
             if let shown = state.shownSpaceID { state.$preferences.withLock { $0.lastSpace = shown } }
-            return .send(.delegate(.shownSpaceChanged(state.shownSpaceID)))
+            return .merge(
+                .send(.delegate(.shownSpaceChanged(state.shownSpaceID))), followPeople(of: state.shownSpaceID))
         }
         // Their spaces, as they are now: the window told.
         .onChange(of: \.spaces) { _, state in .send(.delegate(.spacesChanged(state.spaces))) }
@@ -737,7 +739,7 @@ package struct SpacesFeature {
             await withTaskGroup(of: Void.self) { group in
                 group.addTask {
                     do throws(ScreenFailure) {
-                        try await chat.following(.spaces) { told in
+                        try await webSocketClient.following(.spaces) { told in
                             for await event in told {
                                 switch event.payload {
                                 case .spaces(let spaces):
@@ -759,7 +761,7 @@ package struct SpacesFeature {
                 }
                 group.addTask {
                     do throws(ScreenFailure) {
-                        try await chat.following(.conversations) { told in
+                        try await webSocketClient.following(.conversations) { told in
                             for await event in told {
                                 switch event.payload {
                                 case .conversations(let conversations):
@@ -792,7 +794,7 @@ package struct SpacesFeature {
         state.changing { $0.conversations[id: id]?.news = .seen }
         state.problem = nil
         let opening = state.space(of: id).map { Effect<Action>.send(.delegate(.open(id, in: $0))) } ?? .none
-        return .merge(opening, countPeople(in: state.shownSpace, of: state))
+        return opening
     }
 
     /// The space `id` shown: its latest conversation opens, or a new one starts there.
@@ -874,10 +876,10 @@ package struct SpacesFeature {
             do {
                 switch renaming.subject {
                 case .conversation(let id, let space):
-                    try await server.titleConversation(space, id, name)
+                    try await httpClient.titleConversation(space, id, name)
                     await send(.renamed(id, title: name))
                 case .space(let id):
-                    await send(.spaceRenamed(try await server.renameSpace(id, name)))
+                    await send(.spaceRenamed(try await httpClient.renameSpace(id, name)))
                 }
             } catch {
                 await send(.failed("Couldn't save the name."))
@@ -885,17 +887,25 @@ package struct SpacesFeature {
         }
     }
 
-    /// How many people are in `space`, counted once for `state`'s person.
-    private func countPeople(in space: SpaceSummary?, of state: State) -> Effect<Action> {
-        guard let space, state.peopleCounts[space.id] == nil else { return .none }
+    /// `space`'s people followed while it's the one shown: how many they are now, then each time
+    /// someone joins or leaves it.
+    private func followPeople(of space: SpaceID?) -> Effect<Action> {
+        guard let space else { return .cancel(id: CancelID.people) }
         return .run { send in
-            // Uncounted, the space's people go unsaid: it's counted again as it's shown again.
-            do {
-                await send(.peopleCounted(space.id, try await server.people(space.id).count))
+            do throws(ScreenFailure) {
+                try await webSocketClient.following(.people(space: space)) { heard in
+                    for await event in heard {
+                        if case .people(space, let people) = event.payload {
+                            await send(.peopleCounted(space, people.count))
+                        }
+                    }
+                }
             } catch {
-                log.info("A space's people not counted: \(error, privacy: .public)")
+                // Unfollowed, its people go unsaid until it's shown again.
+                log.info("A space's people not followed: \(String(describing: error), privacy: .public)")
             }
         }
+        .cancellable(id: CancelID.people, cancelInFlight: true)
     }
 
     /// What `space`, with no conversation of theirs left in it, shows: a new one while it's in use;
@@ -915,7 +925,7 @@ package struct SpacesFeature {
     private func perform(_ ask: LiveRequest, then done: Action, otherwise: String) -> Effect<Action> {
         .run { send in
             do {
-                try await chat.perform(ask)
+                try await webSocketClient.perform(ask)
                 await send(done)
             } catch LiveSocketError.failed(let error) {
                 await send(.failed(error.message))
@@ -929,7 +939,7 @@ package struct SpacesFeature {
     private func start(in space: SpaceID, _ why: Start) -> Effect<Action> {
         .run { send in
             do {
-                await send(.started(try await server.startConversation(space), why))
+                await send(.started(try await httpClient.startConversation(space), why))
             } catch {
                 await send(.failed("Couldn't start a conversation."))
             }

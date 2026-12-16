@@ -83,6 +83,12 @@ public enum SpaceTopic: Hashable, Codable, Sendable {
     case tasks
     /// What waits for its admins' answer.
     case requests
+    /// Its people, and their groups.
+    case people
+    /// Its bots, and which is its main.
+    case bots
+    /// Its integrations, and how each runs.
+    case integrations
 }
 
 /// An actor's reference, kept as plain data: what reaches it again on any node, after any restart,
