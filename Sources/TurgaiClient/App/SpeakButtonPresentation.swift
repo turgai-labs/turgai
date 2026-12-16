@@ -19,7 +19,7 @@ extension Workspace.State {
     /// What the popup says while they speak.
     var voice: AgentVoice {
         AgentVoice(
-            call: callInChat, messages: chat?.open.messages ?? [], you: chat?.open.you, working: chat?.open.working,
+            call: callInChat, messages: chat?.open.messages ?? [], you: chat?.you, working: chat?.open.working,
             typing: chat?.typing?.text)
     }
 }

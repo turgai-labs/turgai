@@ -23,7 +23,7 @@ package struct PreferencesKey: SharedKey {
 
     package var id: ID { ID() }
 
-    private let chat: LiveClient
+    private let webSocketClient: WebSocketClient
     private let auth: AuthClient
     /// The device's storage: safe across threads, as Apple documents it, though not marked so.
     private let storage: UncheckedSendable<UserDefaults>
@@ -41,10 +41,10 @@ package struct PreferencesKey: SharedKey {
     private static let lastSpaceKey = "lastSpace"
 
     init() {
-        @Dependency(\.chat) var chat
+        @Dependency(\.webSocketClient) var webSocketClient
         @Dependency(\.auth) var auth
         @Dependency(\.defaultAppStorage) var storage
-        self.chat = chat
+        self.webSocketClient = webSocketClient
         self.auth = auth
         self.storage = UncheckedSendable(storage)
     }
@@ -66,7 +66,7 @@ package struct PreferencesKey: SharedKey {
         context: LoadContext<Preferences>, subscriber: SharedSubscriber<Preferences>
     ) -> SharedSubscription {
         heard.withValue { $0.subscriber = subscriber }
-        let task = Task { [chat, auth, heard, self] in
+        let task = Task { [webSocketClient, auth, heard, self] in
             var following: Task<Void, Never>?
             for await session in await auth.sessions() {
                 following?.cancel()
@@ -77,7 +77,7 @@ package struct PreferencesKey: SharedKey {
                 }
                 following = Task {
                     do throws(ScreenFailure) {
-                        try await chat.following(.preferences) { told in
+                        try await webSocketClient.following(.preferences) { told in
                             for await event in told {
                                 guard case .preferences(let account) = event.payload else { continue }
                                 heard.withValue { $0.account = account }
@@ -102,9 +102,9 @@ package struct PreferencesKey: SharedKey {
         storage.value.set(value.lastSpace?.rawValue, forKey: Self.lastSpaceKey)
         let change = value.accountChange(from: heard.withValue { $0.account })
         guard change != TurgaiModels.Preferences() else { return continuation.resume() }
-        Task { [chat, heard, self] in
+        Task { [webSocketClient, heard, self] in
             do {
-                try await chat.perform(.setPreferences(change))
+                try await webSocketClient.perform(.setPreferences(change))
                 continuation.resume()
             } catch {
                 log.error("Not kept: \(error, privacy: .public)")

@@ -40,8 +40,17 @@ public enum LiveTopic: Hashable, Sendable {
     /// What waits for an answer in the space with this id that the person may give: what it is as
     /// it's joined, then again each time something is asked or answered.
     case requests(space: SpaceID)
-    /// One of the space's conversations: that it's ready and what was said in it, as it's joined,
-    /// then what happens in it. Several can be followed at once.
+    /// The people of the space with this id, with their groups: who they are as it's joined, then
+    /// again each time someone joins, leaves or is placed in other groups.
+    case people(space: SpaceID)
+    /// The bots of the space with this id, the main first, as the person may use them: what they are
+    /// as it's joined, then again each time one is added, changed, removed or made the main.
+    case bots(space: SpaceID)
+    /// The integrations of the space with this id, as the person may configure them: what they are
+    /// as it's joined, then again each time one is added, changed or removed, or runs differently.
+    case integrations(space: SpaceID)
+    /// One of the space's conversations: what it is as it's joined, then what happens in it.
+    /// Several can be followed at once.
     case conversation(space: SpaceID, id: ConversationID)
 
     /// What it is, as the socket names it.
@@ -55,6 +64,9 @@ public enum LiveTopic: Hashable, Sendable {
         case pages
         case page
         case requests
+        case people
+        case bots
+        case integrations
         case conversation
     }
 
@@ -69,6 +81,9 @@ public enum LiveTopic: Hashable, Sendable {
         case .pages: .pages
         case .page: .page
         case .requests: .requests
+        case .people: .people
+        case .bots: .bots
+        case .integrations: .integrations
         case .conversation: .conversation
         }
     }

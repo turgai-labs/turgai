@@ -151,7 +151,7 @@ package struct ServerFeature {
 
     private enum CancelID { case checking }
 
-    @Dependency(\.server) var serverClient
+    @Dependency(\.httpClient) var httpClient
     @Dependency(\.serverChoice) var serverChoice
     @Dependency(\.openURL) var openURL
 
@@ -210,7 +210,7 @@ package struct ServerFeature {
             let connection: Connection
             do {
                 connection =
-                    switch try await serverClient.status(address).setup {
+                    switch try await httpClient.status(address).setup {
                     case .complete: .ready
                     case .pending: .setupPending
                     }

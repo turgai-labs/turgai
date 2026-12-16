@@ -57,7 +57,7 @@ package struct BotForm {
         }
     }
 
-    @Dependency(\.server) package var server
+    @Dependency(\.httpClient) package var httpClient
 
     package var body: some ReducerOf<Self> {
         Scope(\.draft, action: \.draft) { BotDraft() }
@@ -76,9 +76,9 @@ package struct BotForm {
                 return .run { [space = state.space, saved = state.draft.saved, bot = state.draft.configuration] send in
                     do {
                         if let saved {
-                            _ = try await server.changeBot(space, saved.bot, bot)
+                            _ = try await httpClient.changeBot(space, saved.bot, bot)
                         } else {
-                            _ = try await server.addBot(space, bot)
+                            _ = try await httpClient.addBot(space, bot)
                         }
                         await send(.delegate(.saved))
                     } catch let refusal as ServerRefusal {

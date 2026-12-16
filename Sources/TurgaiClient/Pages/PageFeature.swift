@@ -58,7 +58,7 @@ package struct PageFeature {
         }
     }
 
-    @Dependency(\.chat) package var chat
+    @Dependency(\.webSocketClient) package var webSocketClient
     @Dependency(\.dismiss) var dismiss
 
     private enum CancelID { case following }
@@ -103,7 +103,7 @@ package struct PageFeature {
                 // finds the one that replaced it.
                 return .run { send in
                     do {
-                        try await chat.perform(
+                        try await webSocketClient.perform(
                             .actOnPage(
                                 space: address.space, page: address.page, path: path, version: shown.version,
                                 event: event))
@@ -126,7 +126,7 @@ package struct PageFeature {
     /// The page at `address` followed: what it shows now and each time it changes, or why it can't
     /// show anything now.
     private func following(_ address: PageAddress, _ send: Send<Action>) async throws(ScreenFailure) {
-        try await chat.following(.page(space: address.space, page: address.page)) { heard in
+        try await webSocketClient.following(.page(space: address.space, page: address.page)) { heard in
             for await event in heard {
                 switch event.payload {
                 case .page(address.space, address.page, let shown):

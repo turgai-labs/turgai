@@ -38,8 +38,8 @@ func respond(
     let system = dependencies.system
     do {
         switch request {
-        // A conversation: that it's ready and what was said in it written as it's joined, then what
-        // happens in it, as its events come through the person.
+        // A conversation: what it is now, as its join's answer, then what happens in it, as its
+        // events come through the person.
         case .join(.conversation(let space, let id)):
             guard
                 let conversation = try await apiConversation(
@@ -47,13 +47,12 @@ func respond(
             else {
                 return .failed(ChatError(code: "conversation_not_found", message: "The conversation does not exist."))
             }
-            try await writeOpened(
-                conversation, for: person, on: writer, names: conversation.names, dependencies: dependencies)
-            try await topics.show(conversation) { event in
+            let shown = try await topics.show(conversation) { event in
                 let author: ParticipantSummary? =
                     switch event {
                     case .said(let message): try await author(of: message, names: conversation.names)
                     case .writing(_, _, let writer): try await conversation.names.summary(of: writer)
+                    case .joined(_, let participant): try await conversation.names.summary(of: participant)
                     default: nil
                     }
                 guard
@@ -63,7 +62,7 @@ func respond(
                 else { return }
                 try await writer.write(shownEvent)
             }
-            return .ok
+            return shown.map { .joined(LiveEvent(payload: .conversation($0))) } ?? .ok
         case .leave(.conversation(_, let id)):
             try await topics.stopShowing(id)
             return .ok

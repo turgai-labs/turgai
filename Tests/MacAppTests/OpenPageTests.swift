@@ -33,12 +33,10 @@ struct OpenPageTests {
         } withDependencies: {
             // What the chat says to open a conversation goes nowhere here, and a page opened shows
             // nothing yet.
-            $0.chat.send = { _ in }
-            $0.chat.events = { AsyncStream { _ in } }
-            $0.chat.request = { _ in .ok }
+            $0.webSocketClient.send = { _ in }
+            $0.webSocketClient.events = { AsyncStream { _ in } }
+            $0.webSocketClient.request = { _ in .ok }
             // Who's in a conversation opened, and in its space: no one.
-            $0.server.participants = { _, _ in [] }
-            $0.server.people = { _ in [] }
         }
         // The spaces and the chat answer what's passed on to them; only what's open is checked.
         store.exhaustivity = .off(showSkippedAssertions: false)
@@ -51,8 +49,8 @@ struct OpenPageTests {
         let store = TestStore(initialState: PagesFeature.State()) {
             PagesFeature()
         } withDependencies: {
-            $0.chat.request = { _ in .ok }
-            $0.chat.events = { AsyncStream { _ in } }
+            $0.webSocketClient.request = { _ in .ok }
+            $0.webSocketClient.events = { AsyncStream { _ in } }
         }
         store.exhaustivity = .off(showSkippedAssertions: false)
         await store.send(.opened(menu)) { $0.open = PageFeature.State(address: menu) }
@@ -68,8 +66,8 @@ struct OpenPageTests {
         let store = TestStore(initialState: PagesFeature.State()) {
             PagesFeature()
         } withDependencies: {
-            $0.chat.events = { AsyncStream { _ in } }
-            $0.chat.request = { ask in
+            $0.webSocketClient.events = { AsyncStream { _ in } }
+            $0.webSocketClient.request = { ask in
                 asked.withValue { $0.append(ask) }
                 guard case .join = ask else { return .ok }
                 return .joined(LiveEvent(payload: .page(space: menu.space, page: menu.page, shown: shown)))

@@ -62,7 +62,7 @@ package struct RequestsFeature {
         case ask
     }
 
-    @Dependency(\.chat) package var chat
+    @Dependency(\.webSocketClient) package var webSocketClient
     @Dependency(\.appActivation) var appActivation
 
     private struct Following: Hashable {
@@ -99,7 +99,7 @@ package struct RequestsFeature {
                 return .merge(
                     .run { send in
                         do {
-                            try await chat.perform(
+                            try await webSocketClient.perform(
                                 .answerRequest(space: waiting.space.id, id: waiting.request.id, answer: answer))
                         } catch {
                             await send(.answerFailed(waiting, Failure(error)))
@@ -138,7 +138,7 @@ package struct RequestsFeature {
     private func follow(_ space: SpaceID) -> Effect<Action> {
         .run { send in
             do throws(ScreenFailure) {
-                try await chat.following(.requests(space: space)) { heard in
+                try await webSocketClient.following(.requests(space: space)) { heard in
                     for await event in heard {
                         if case .requests(space, let requests) = event.payload { await send(.told(space, requests)) }
                     }

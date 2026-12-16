@@ -44,7 +44,7 @@ package struct TurnDetails {
         }
     }
 
-    @Dependency(\.server) var server
+    @Dependency(\.httpClient) var httpClient
     @Dependency(\.dismiss) var dismiss
 
     package var body: some ReducerOf<Self> {
@@ -56,7 +56,7 @@ package struct TurnDetails {
                     await send(
                         .read(
                             Result {
-                                try await server.turn(
+                                try await httpClient.turn(
                                     state.space, state.conversation, TurnID(rawValue: state.reply.rawValue))
                             }))
                 }

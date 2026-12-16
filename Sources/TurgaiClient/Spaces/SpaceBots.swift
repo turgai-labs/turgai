@@ -12,7 +12,7 @@ extension SpacesFeature {
         @ObservableState
         package struct State: Equatable {
             package let space: SpaceSummary
-            /// Its bots, the main first: none until they're read.
+            /// Its bots, the main first, as they are now: none until they're told.
             package var bots: [SpaceBot] = []
             /// The bot being written, while one is: new, or one of its bots changed.
             @Presents package var editing: BotForm.State?
@@ -25,10 +25,9 @@ extension SpacesFeature {
 
         package enum Action: ViewAction {
             case shown
-            case read([SpaceBot])
+            /// Its bots as they are now: as it's shown, then each time they change.
+            case told([SpaceBot])
             case editing(PresentationAction<BotForm.Action>)
-            /// Its bots changed: they're read again.
-            case changed
             /// Something failed, and why.
             case failed(String)
             case view(View)
@@ -42,15 +41,16 @@ extension SpacesFeature {
             }
         }
 
-        @Dependency(\.server) package var server
+        @Dependency(\.httpClient) package var httpClient
+        @Dependency(\.webSocketClient) package var webSocketClient
 
         package var body: some ReducerOf<Self> {
             Reduce { state, action in
                 switch action {
-                case .shown, .changed:
-                    return read(state)
+                case .shown:
+                    return follow(state.space.id)
 
-                case .read(let bots):
+                case .told(let bots):
                     state.bots = bots
                     return .none
 
@@ -66,7 +66,7 @@ extension SpacesFeature {
 
                 case .editing(.presented(.delegate(.saved))):
                     state.editing = nil
-                    return read(state)
+                    return .none
 
                 case .editing:
                     return .none
@@ -74,13 +74,13 @@ extension SpacesFeature {
                 case .view(.removeTapped(let bot)):
                     state.error = nil
                     return run(state, otherwise: "Couldn't remove the bot.") { space in
-                        try await server.removeBot(space, bot.id)
+                        try await httpClient.removeBot(space, bot.id)
                     }
 
                 case .view(.mainTapped(let bot)):
                     state.error = nil
                     return run(state, otherwise: "Couldn't make it the main bot.") { space in
-                        try await server.chooseMainBot(space, bot.id)
+                        try await httpClient.chooseMainBot(space, bot.id)
                     }
 
                 case .failed(let why):
@@ -91,26 +91,30 @@ extension SpacesFeature {
             .ifLet(\.$editing, action: \.editing) { BotForm() }
         }
 
-        /// Its bots read again.
-        private func read(_ state: State) -> Effect<Action> {
-            .run { [space = state.space.id] send in
-                do {
-                    await send(.read(try await server.bots(space)))
+        /// `space`'s bots followed while it's shown: as they are now, then each time they change,
+        /// whoever changes them.
+        private func follow(_ space: SpaceID) -> Effect<Action> {
+            .run { send in
+                do throws(ScreenFailure) {
+                    try await webSocketClient.following(.bots(space: space)) { heard in
+                        for await event in heard {
+                            if case .bots(space, let bots) = event.payload { await send(.told(bots)) }
+                        }
+                    }
                 } catch {
                     await send(.failed("Couldn't read the space's bots."))
                 }
             }
         }
 
-        /// `change` made, then its bots read again; why it failed when it did, the server's words
-        /// when it says, `otherwise` when it doesn't.
+        /// `change` made, which its bots then say; why it failed when it did, the server's words when
+        /// it says, `otherwise` when it doesn't.
         private func run(
             _ state: State, otherwise: String, _ change: @escaping @Sendable (SpaceID) async throws -> Void
         ) -> Effect<Action> {
             .run { [space = state.space.id] send in
                 do {
                     try await change(space)
-                    await send(.changed)
                 } catch let refusal as ServerRefusal {
                     await send(.failed(refusal.error.message))
                 } catch {

@@ -76,8 +76,6 @@ package struct ChatFeature {
         package var spacePeople: [SpacePerson] = []
         /// The bots of its space: whom `@` can bring in too.
         package var spaceBots: [SpaceBot] = []
-        /// The id of the person this app is, as the conversation says: their own messages are theirs.
-        package var you: String?
         /// Sent, but not yet accepted by the conversation.
         package var pending: [SendMessageRequest] = []
         /// The messages being written in it, each as far as it's written, in the order they began.
@@ -119,6 +117,8 @@ package struct ChatFeature {
 
     @ObservableState
     package struct State: Equatable, Identifiable {
+        /// Who's signed in.
+        @SharedReader(.currentUser) package var currentUser
         /// Which conversation it is: another one is another state, with its own work and its own view.
         package var id: ConversationID { open.id }
         package var connection = Connection.connecting
@@ -165,7 +165,8 @@ package struct ChatFeature {
 
         private var messages: [Message] { open.messages }
         private var participants: [ParticipantSummary] { open.participants }
-        private var you: String? { open.you }
+        /// The id of the person signed in: their own messages are theirs.
+        package var you: String? { currentUser?.id }
         /// When its messages last changed: what their times are said against.
         private var today: Date { open.history.loaded?.today ?? .distantPast }
 
@@ -405,10 +406,7 @@ package struct ChatFeature {
         /// A space is as `space` says now.
         case spaceChanged(SpaceSummary)
         /// Who's in the conversation, as it was read for it.
-        case participantsLoaded(ConversationID, [ParticipantSummary])
         /// The people in its space, as they were read for the conversation.
-        case spacePeopleLoaded(ConversationID, [SpacePerson])
-        case spaceBotsLoaded(ConversationID, [SpaceBot])
         /// What the agent did for a reply, shown beside it.
         case turnDetails(PresentationAction<TurnDetails.Action>)
         /// The conversation is on top now in `place`, as they asked for it: its field there has the
@@ -466,8 +464,8 @@ package struct ChatFeature {
 
 
 
-    @Dependency(\.chat) package var chat
-    @Dependency(\.server) package var server
+    @Dependency(\.webSocketClient) package var webSocketClient
+    @Dependency(\.httpClient) package var httpClient
     @Dependency(\.date.now) package var now
     @Dependency(\.uuid) package var uuid
 
@@ -542,7 +540,7 @@ package struct ChatFeature {
             let space = state.space.id
             return .run { send in
                 do {
-                    try await chat.perform(.stopConversation(id, of: space))
+                    try await webSocketClient.perform(.stopConversation(id, of: space))
                 } catch {
                     await send(.stopFailed(Failure(error)))
                 }
@@ -576,7 +574,7 @@ package struct ChatFeature {
                 // what was said in it, as it's joined, then what happens in it.
                 .run { send in
                     do throws(ScreenFailure) {
-                        try await chat.following(.conversation(space: space.id, id: id)) { told in
+                        try await webSocketClient.following(.conversation(space: space.id, id: id)) { told in
                             for await event in told { await send(.received(event)) }
                         }
                     } catch {
@@ -585,11 +583,11 @@ package struct ChatFeature {
                 },
                 // How the connection stands, for what it says while it's away.
                 .run { send in
-                    for await status in await chat.status() { await send(.connectionIs(status)) }
+                    for await status in await webSocketClient.status() { await send(.connectionIs(status)) }
                 },
-                loadParticipants(of: id, in: space.id),
-                loadSpacePeople(of: space, for: id),
-                loadSpaceBots(of: space, for: id)
+                // Who `@` can bring in: the space's people and bots, as they are and as they change.
+                follow(.people(space: space.id)),
+                follow(.bots(space: space.id))
             )
 
         case .connectionIs(let status):
@@ -632,21 +630,6 @@ package struct ChatFeature {
             state.space = space
             return .none
 
-        case .participantsLoaded(let conversation, let participants):
-            guard state.open.id == conversation else { return .none }
-            state.open.participants = participants
-            return .none
-
-        case .spacePeopleLoaded(let conversation, let people):
-            guard state.open.id == conversation else { return .none }
-            state.open.spacePeople = people
-            return .none
-
-        case .spaceBotsLoaded(let conversation, let bots):
-            guard state.open.id == conversation else { return .none }
-            state.open.spaceBots = bots
-            return .none
-
         case .view(let action):
             return viewed(action, &state)
 
@@ -655,10 +638,16 @@ package struct ChatFeature {
 
         case .received(let event):
             switch event.payload {
+            case .people(let space, let people):
+                if space == state.space.id { state.open.spacePeople = people }
+                return .none
+            case .bots(let space, let bots):
+                if space == state.space.id { state.open.spaceBots = bots }
+                return .none
             case .conversationJoined, .conversationSaid, .conversationTitled, .conversationLeft,
                 .conversationDeleted, .spaces, .conversations, .spaceJoined, .spaceListed, .spaceLeft, .memory,
                 .preferences, .objects, .pages,
-                .page, .pageFailed, .pageRemoved, .tasks, .taskKept, .taskEnded, .requests:
+                .page, .pageFailed, .pageRemoved, .tasks, .taskKept, .taskEnded, .requests, .integrations:
                 // What the sidebar, the profile, the objects, the pages and the preferences hear for
                 // themselves.
                 return .none
@@ -670,11 +659,8 @@ package struct ChatFeature {
                 guard event.conversationID == nil || event.conversationID == state.open.id else {
                     return .none
                 }
-                // A message of yours that brought someone in: who's in it is read again.
-                let broughtIn = Self.bringsIn(event.payload, in: state)
                 apply(event.payload, to: &state)
-                guard broughtIn else { return .none }
-                return loadParticipants(of: state.open.id, in: state.space.id)
+                return .none
             }
 
         case .stopFailed(let failure):
@@ -737,7 +723,7 @@ package struct ChatFeature {
         return .concatenate(
             .run { send in
                 do {
-                    try await chat.send(.message(request, in: conversation))
+                    try await webSocketClient.send(.message(request, in: conversation))
                 } catch {
                     await send(.sendFailed(request))
                 }
@@ -749,55 +735,25 @@ package struct ChatFeature {
     private func tell(_ status: ParticipantStatus, in conversation: ConversationID) -> Effect<Action> {
         .run { _ in
             do {
-                try await chat.send(.status(status, in: conversation))
+                try await webSocketClient.send(.status(status, in: conversation))
             } catch {
                 log.info("What the person is doing wasn't told: \(error, privacy: .public)")
             }
         }
     }
 
-    /// Whether `payload` takes one of your pending messages that mentions someone not in it yet,
-    /// person or bot.
-    private static func bringsIn(_ payload: LiveEvent.Payload, in state: State) -> Bool {
-        guard case .message(_, let message) = payload,
-            let request = state.open.pending.first(where: { $0.id == message.id })
-        else { return false }
-        let inIt = Set(state.open.participants.map(\.id))
-        return request.to.contains { !inIt.contains($0.id) }
-    }
-
-    /// The people in `space`, as whoever's signed in sees them.
-    private func loadSpacePeople(of space: SpaceSummary, for conversation: ConversationID) -> Effect<Action> {
+    /// `topic` followed while the conversation is open: what it is as it's joined, then each change.
+    /// One that can't be followed leaves what it shows as it is.
+    private func follow(_ topic: LiveTopic) -> Effect<Action> {
         .run { send in
-            // Unread, `@` suggests no one from the space until the conversation is opened again.
-            do {
-                await send(.spacePeopleLoaded(conversation, try await server.people(space.id)))
+            do throws(ScreenFailure) {
+                try await webSocketClient.following(topic) { told in
+                    for await event in told { await send(.received(event)) }
+                }
             } catch {
-                log.info("The space's people not read: \(error, privacy: .public)")
-            }
-        }
-    }
-
-    /// The bots of `space`, as whoever's signed in sees them.
-    private func loadSpaceBots(of space: SpaceSummary, for conversation: ConversationID) -> Effect<Action> {
-        .run { send in
-            // Unread, `@` suggests no bot from the space until the conversation is opened again.
-            do {
-                await send(.spaceBotsLoaded(conversation, try await server.bots(space.id)))
-            } catch {
-                log.info("The space's bots not read: \(error, privacy: .public)")
-            }
-        }
-    }
-
-    /// Who's in the conversation `id` of `space`, as whoever's signed in sees them.
-    private func loadParticipants(of id: ConversationID, in space: SpaceID) -> Effect<Action> {
-        .run { send in
-            // Unread, it names no one until it's opened again.
-            do {
-                await send(.participantsLoaded(id, try await server.participants(space, id)))
-            } catch {
-                log.info("Who's in it not read: \(error, privacy: .public)")
+                log.info(
+                    "\(String(describing: topic), privacy: .public) wasn't followed: \(String(describing: error), privacy: .public)"
+                )
             }
         }
     }
@@ -805,13 +761,17 @@ package struct ChatFeature {
     private func apply(_ payload: LiveEvent.Payload, to state: inout State) {
         var open = state.open
         switch payload {
-        case .ready(_, let you):
+        case .conversation(let shown):
+            // What it is now, as it's opened, or opened again once the connection is back.
             state.connection = .connected
-            open.you = you
-        case .history(_, let messages):
-            open.history = .loaded(History(messages: messages, today: now))
+            open.history = .loaded(History(messages: shown.messages, today: now))
+            open.participants = shown.participants
             // Taken while the connection was away: it's said now.
-            open.pending.removeAll { request in messages.contains { $0.id == request.id } }
+            open.pending.removeAll { request in shown.messages.contains { $0.id == request.id } }
+        case .participantJoined(_, let participant):
+            if !open.participants.contains(participant) { open.participants.append(participant) }
+        case .participantLeft(_, let participant):
+            open.participants.removeAll { $0.kind == participant.kind && $0.id == participant.id }
         case .message(_, let message):
             // Said, it's no longer sending, or being written, and its writer no longer typing it.
             open.pending.removeAll { $0.id == message.id }
@@ -839,7 +799,7 @@ package struct ChatFeature {
                 case .working(let what): what
                 case .typing, .idle: nil
                 }
-        case .status(_, let by, let status) where by.kind == .person && by.id != open.you:
+        case .status(_, let by, let status) where by.kind == .person && by.id != state.you:
             if status == .typing { open.typingPeople.insert(by.id) } else { open.typingPeople.remove(by.id) }
         case .status, .seen, .settled:
             break
@@ -854,7 +814,7 @@ package struct ChatFeature {
             .spaces, .conversations, .spaceJoined, .spaceListed, .spaceLeft, .memory, .preferences, .objects, .pages,
             .page,
             .pageFailed, .pageRemoved, .tasks, .taskKept,
-            .taskEnded, .requests,
+            .taskEnded, .requests, .people, .bots, .integrations,
             .response:
             // Not the conversation's.
             break
@@ -1045,17 +1005,21 @@ extension LiveEvent {
     /// The conversation it's about, when it's about one.
     package var conversationID: ConversationID? {
         switch payload {
-        case .ready(let id, _), .history(let id, _), .message(let id, _), .writing(let id, _), .status(let id, _, _),
+        case .message(let id, _), .writing(let id, _), .status(let id, _, _),
             .withdrawn(let id, _), .seen(let id, _, _), .settled(let id, _, _),
             .conversationLeft(let id), .conversationDeleted(let id):
             id
         case .notice(let id, _):
             id
+        case .conversation(let shown):
+            shown.conversationID
+        case .participantJoined(let id, _), .participantLeft(let id, _):
+            id
         case .response, .spaces, .conversations, .spaceJoined, .spaceListed, .spaceLeft, .memory, .preferences, .objects,
             .pages, .page,
             .pageFailed, .pageRemoved, .tasks,
             .taskKept,
-            .taskEnded, .requests:
+            .taskEnded, .requests, .people, .bots, .integrations:
             nil
         case .conversationJoined(let conversation), .conversationSaid(let conversation),
             .conversationTitled(let conversation):

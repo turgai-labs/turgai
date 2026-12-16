@@ -44,8 +44,8 @@ struct ObjectsFeatureTests {
         let store = TestStore(initialState: ObjectsFeature.State()) {
             ObjectsFeature()
         } withDependencies: {
-            $0.chat.events = { events }
-            $0.chat.request = { ask in
+            $0.webSocketClient.events = { events }
+            $0.webSocketClient.request = { ask in
                 asked.withValue { $0.append(ask) }
                 return .ok
             }
@@ -71,8 +71,8 @@ struct ObjectsFeatureTests {
         let store = TestStore(initialState: ObjectsFeature.State()) {
             ObjectsFeature()
         } withDependencies: {
-            $0.chat.events = { AsyncStream { $0.finish() } }
-            $0.chat.request = { ask in
+            $0.webSocketClient.events = { AsyncStream { $0.finish() } }
+            $0.webSocketClient.request = { ask in
                 asked.withValue { $0.append(ask) }
                 return .ok
             }

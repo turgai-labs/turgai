@@ -149,7 +149,7 @@ extension SpacesFeature {
             }
         }
 
-        @Dependency(\.server) package var server
+        @Dependency(\.httpClient) package var httpClient
 
         package var body: some ReducerOf<Self> {
             BindingReducer()
@@ -173,7 +173,7 @@ extension SpacesFeature {
                         state.error = nil
                         return .run { send in
                             do {
-                                await send(.delegate(.added(try await server.joinSpace(invite))))
+                                await send(.delegate(.added(try await httpClient.joinSpace(invite))))
                             } catch {
                                 await send(.failed("That link didn't work: it may be used up or out of date."))
                             }
@@ -236,7 +236,7 @@ extension SpacesFeature {
             }
         }
 
-        @Dependency(\.server) package var server
+        @Dependency(\.httpClient) package var httpClient
 
         package var body: some ReducerOf<Self> {
             Scope(\.bot, action: \.bot) { BotDraft() }
@@ -254,7 +254,7 @@ extension SpacesFeature {
                     state.error = nil
                     return .run { [name = state.name, bot = state.bot.configuration] send in
                         do {
-                            await send(.delegate(.made(try await server.makeSpace(name, bot))))
+                            await send(.delegate(.made(try await httpClient.makeSpace(name, bot))))
                         } catch let refusal as ServerRefusal {
                             await send(.failed(refusal.error.message))
                         } catch {
@@ -309,7 +309,7 @@ extension SpacesFeature {
             }
         }
 
-        @Dependency(\.server) package var server
+        @Dependency(\.httpClient) package var httpClient
         @Dependency(\.pasteboard) package var pasteboard
 
         package var body: some ReducerOf<Self> {
@@ -318,7 +318,7 @@ extension SpacesFeature {
                 case .shown:
                     return .run { [space = state.space.id] send in
                         do {
-                            await send(.made(try await server.makeInvite(space)))
+                            await send(.made(try await httpClient.makeInvite(space)))
                         } catch {
                             await send(.failed)
                         }

@@ -1,10 +1,11 @@
+import ComposableArchitecture
 import Foundation
 import TurgaiClient
 import TurgaiDesign
 import TurgaiModels
 
 extension ChatFeature.OpenConversation {
-    /// `id`, open and told what was said in it, `messages`, by `today`.
+    /// `id`, open and told what was said in it, `messages`, by `today`, for `you`, who's signed in.
     static func told(
         _ id: ConversationID, _ messages: [Message] = [], participants: [ParticipantSummary] = [],
         you: String? = ParticipantSummary.you.id, pending: [SendMessageRequest] = [], writing: [Message] = [],
@@ -13,7 +14,8 @@ extension ChatFeature.OpenConversation {
         var open = Self(id: id)
         open.history = .loaded(ChatFeature.History(messages: messages, today: today))
         open.participants = participants
-        open.you = you
+        @Shared(.currentUser) var signedIn
+        $signedIn.withLock { $0 = you.map { Me(id: $0, name: $0) } }
         open.pending = pending
         open.writing = writing
         open.working = working

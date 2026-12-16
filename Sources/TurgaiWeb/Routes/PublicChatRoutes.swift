@@ -375,12 +375,7 @@ extension TurgaiMainWebApp {
             guard let conversation = try await named(in: context, readBy: owner.person) else {
                 return conversationNotFound()
             }
-            var participants: [ParticipantSummary] = []
-            for participant in conversation.outline.participants {
-                participants.append(try await conversation.names.summary(of: participant))
-            }
-            return try publicAPIResponse(
-                participants.sorted { ($0.kind == .agent ? 0 : 1, $0.name) < ($1.kind == .agent ? 0 : 1, $1.name) })
+            return try publicAPIResponse(try await conversation.participants(in: conversation.outline))
         }
 
         // One piece of work of one of its bots, step by step: the tools it called and what they gave
@@ -654,8 +649,7 @@ extension TurgaiMainWebApp {
         spaces.get(":space/bots") { request, context in
             try await answering(request) { person in
                 guard let id = spaceID(in: context) else { return noSuchSpace() }
-                let bots = try await Space.identified(by: id, on: system).bots(for: person)
-                return try publicAPIResponse(bots.enumerated().map { SpaceBot($1, isMain: $0 == 0) })
+                return try publicAPIResponse(try await bots(of: Space.identified(by: id, on: system), for: person))
             }
         }
 
@@ -795,19 +789,9 @@ extension TurgaiMainWebApp {
         spaces.get(":space/integrations") { request, context in
             try await answering(request) { person in
                 guard let id = spaceID(in: context) else { return noSuchSpace() }
-                var listed: [SpaceIntegration] = []
-                let space = try await Space.identified(by: id, on: system)
-                let scope = try await space.scope(of: person)
-                for integration in try await space.integrations(for: person) {
-                    let status = try await CallChain.$current.withValue(.start(scope, in: nil)) {
-                        try await IntegrationRun.of(integration.id, in: id, on: system).status
-                    }
-                    listed.append(
-                        SpaceIntegration(
-                            integration, status: status,
-                            hasToken: try await channelSecrets.hasToken(for: integration.id.rawValue)))
-                }
-                return try publicAPIResponse(listed)
+                return try publicAPIResponse(
+                    try await integrations(
+                        of: Space.identified(by: id, on: system), id, for: person, secrets: channelSecrets, on: system))
             }
         }
 
@@ -867,15 +851,10 @@ extension TurgaiMainWebApp {
         spaces.get(":space/people") { request, context in
             try await answering(request) { person in
                 guard let id = spaceID(in: context) else { return noSuchSpace() }
-                let names = ParticipantNames(auth: auth, in: id, on: system)
-                var people: [SpacePerson] = []
-                for (person, groups) in try await Space.identified(by: id, on: system).people(for: person) {
-                    people.append(
-                        SpacePerson(
-                            id: person.key, name: try await names.name(of: .person(Person(person))),
-                            groups: groups.map(\.rawValue).sorted()))
-                }
-                return try publicAPIResponse(people.sorted { $0.name < $1.name })
+                return try publicAPIResponse(
+                    try await people(
+                        of: Space.identified(by: id, on: system), for: person,
+                        named: ParticipantNames(auth: auth, in: id, on: system)))
             }
         }
 
@@ -1780,7 +1759,7 @@ struct PublicChatEvent: Sendable {
     /// What the client is sent, or `nil` for what the API doesn't show.
     let event: TurgaiModels.LiveEvent?
 
-    /// `event` as the API sends it, its message said by `author`.
+    /// `event` as the API sends it, its message said by `author`, or `author` the one who joined.
     init(event: OutboundEvent, publicConversationID: TurgaiModels.ConversationID, author: ParticipantSummary?) {
         switch event {
         case .said(let message):
@@ -1817,7 +1796,12 @@ struct PublicChatEvent: Sendable {
             self.event = .init(
                 payload: .notice(
                     conversationID: publicConversationID, error: .init(code: "reset", message: "Conversation reset.")))
-        case .stopped, .joined, .left, .deleted:
+        case .joined:
+            self.event = author.map { .init(payload: .participantJoined(conversationID: publicConversationID, $0)) }
+        case .left(_, let participant):
+            self.event = .init(
+                payload: .participantLeft(conversationID: publicConversationID, ParticipantRef(participant)))
+        case .stopped, .deleted:
             self.event = nil
         }
     }

@@ -166,7 +166,7 @@ package struct ProfileFeature {
         .run { send in await send(.languageReadinessRead(await voice.readiness(language))) }
     }
 
-    @Dependency(\.chat) package var chat
+    @Dependency(\.webSocketClient) package var webSocketClient
     @Dependency(\.voice) package var voice
 
     package var body: some ReducerOf<Self> {
@@ -199,7 +199,7 @@ package struct ProfileFeature {
                 state.problem = nil
                 return .run { send in
                     do {
-                        try await chat.perform(.forgetMemory)
+                        try await webSocketClient.perform(.forgetMemory)
                         await send(.forgotten)
                     } catch {
                         await send(.forgetFailed(Failure(error)))
@@ -224,7 +224,7 @@ package struct ProfileFeature {
                 state.problem = nil
                 return .run { send in
                     do {
-                        try await chat.perform(.setRemembering(remembering))
+                        try await webSocketClient.perform(.setRemembering(remembering))
                     } catch {
                         await send(.rememberingFailed(summary.remembering, Failure(error)))
                     }
@@ -297,9 +297,9 @@ package struct ProfileFeature {
     /// Their memory followed while the profile is shown: joined, and read again as it changes.
     private func followMemory() -> Effect<Action> {
         .run { send in
-            let heard = await chat.events()
+            let heard = await webSocketClient.events()
             do {
-                guard let now = try await chat.join(.memory), case .memory(let summary) = now.payload else {
+                guard let now = try await webSocketClient.join(.memory), case .memory(let summary) = now.payload else {
                     throw LiveSocketError.refused
                 }
                 await send(.memoryLoaded(summary))
@@ -311,7 +311,7 @@ package struct ProfileFeature {
             }
             await Task {
                 do {
-                    try await chat.perform(.leave(.memory))
+                    try await webSocketClient.perform(.leave(.memory))
                 } catch {
                     log.info("Memory not left: \(error, privacy: .public)")
                 }

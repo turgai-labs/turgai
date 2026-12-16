@@ -33,8 +33,8 @@ struct PageFeatureTests {
         let store = TestStore(initialState: PageFeature.State(address: address)) {
             PageFeature()
         } withDependencies: {
-            $0.chat.events = { events }
-            $0.chat.request = { ask in
+            $0.webSocketClient.events = { events }
+            $0.webSocketClient.request = { ask in
                 asked.withValue { $0.append(ask) }
                 return .ok
             }
@@ -72,8 +72,8 @@ struct PageFeatureTests {
         let store = TestStore(initialState: PageFeature.State(address: address)) {
             PageFeature()
         } withDependencies: {
-            $0.chat.events = { events }
-            $0.chat.request = { ask in
+            $0.webSocketClient.events = { events }
+            $0.webSocketClient.request = { ask in
                 asked.withValue { $0.append(ask) }
                 return .ok
             }
@@ -95,8 +95,8 @@ struct PageFeatureTests {
         let joining = TestStore(initialState: PageFeature.State(address: address)) {
             PageFeature()
         } withDependencies: {
-            $0.chat.events = { .never }
-            $0.chat.request = { ask in
+            $0.webSocketClient.events = { .never }
+            $0.webSocketClient.request = { ask in
                 guard case .join = ask else { return .ok }
                 return .joined(LiveEvent(payload: .pageRemoved(space: address.space, page: address.page)))
             }
@@ -115,8 +115,8 @@ struct PageFeatureTests {
         let store = TestStore(initialState: PageFeature.State(address: address)) {
             PageFeature()
         } withDependencies: {
-            $0.chat.events = { .never }
-            $0.chat.request = { ask in
+            $0.webSocketClient.events = { .never }
+            $0.webSocketClient.request = { ask in
                 guard case .join = ask else { return .ok }
                 return .joined(LiveEvent(payload: .page(space: address.space, page: address.page, shown: first)))
             }
@@ -155,7 +155,7 @@ struct PageFeatureTests {
         let (clock, menu, notes) = (page("clock"), page("menu"), page("notes"))
         let (asks, asking) = AsyncStream.makeStream(of: LiveRequest.self)
         let answering: @Sendable (inout DependencyValues) -> Void = {
-            $0.chat.request = { ask in
+            $0.webSocketClient.request = { ask in
                 asking.yield(ask)
                 return .ok
             }
@@ -203,8 +203,8 @@ struct PageFeatureTests {
         let store = TestStore(initialState: PagesFeature.State()) {
             PagesFeature()
         } withDependencies: {
-            $0.chat.events = { events }
-            $0.chat.request = { ask in
+            $0.webSocketClient.events = { events }
+            $0.webSocketClient.request = { ask in
                 asked.withValue { $0.append(ask) }
                 return .ok
             }

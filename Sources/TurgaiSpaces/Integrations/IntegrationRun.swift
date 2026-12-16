@@ -68,7 +68,7 @@ public distributed actor IntegrationRun {
     /// Brought back after a restart: it runs as its space says now, or stops, as when the
     /// integration is off or removed, or the space is archived.
     public distributed func recovered() async throws {
-        set(try await Space.identified(by: config.space, on: actorSystem).toRun(config.integration))
+        await set(try await Space.identified(by: config.space, on: actorSystem).toRun(config.integration))
     }
 
     /// Its id: its space's, then its integration's there.
@@ -88,12 +88,29 @@ public distributed actor IntegrationRun {
     /// How its integration should run from now on, as its space says: run as `integration` is set
     /// up, or stopped when there's none, which its space says when it's off, removed, or the space
     /// isn't active. The same as it runs already changes nothing.
-    public distributed func set(_ integration: Integration?) {
+    public distributed func set(_ integration: Integration?) async {
         guard integration != running?.integration else { return }
         running?.task.cancel()
         running = nil
         stopped = nil
         if let integration { running = (integration, run(integration)) }
+        await statusChanged()
+    }
+
+    /// It stopped by itself, for `why`: it's run again a while after.
+    private func stopped(_ why: IntegrationStopped) async {
+        stopped = why
+        await statusChanged()
+    }
+
+    /// Those following its space's integrations told it runs differently now.
+    private func statusChanged() async {
+        do {
+            try await Space.identified(by: config.space, on: actorSystem).changed(.integrations)
+        } catch {
+            actorSystem.log.warning(
+                "Those following a space's integrations weren't told", metadata: ["error": "\(error)"])
+        }
     }
 
     /// Whether its chats' attachments can be got now: while its platform serves it.
@@ -140,7 +157,7 @@ public distributed actor IntegrationRun {
                 }
                 await serving(nil)
                 guard !Task.isCancelled else { return }
-                await self?.whenLocal { $0.stopped = why }
+                await self?.whenLocal { await $0.stopped(why) }
                 system.log.warning(
                     "A space's integration stopped", metadata: ["integration": "\(integration.id)", "why": "\(why)"])
                 try? await Task.sleep(for: Self.retry)

@@ -7,8 +7,9 @@ import Mosaic
 #endif
 
 public enum LiveEventKind: String, Codable, Sendable {
-    case ready
-    case history
+    case conversation
+    case participantJoined = "participant.joined"
+    case participantLeft = "participant.left"
     case message
     case writing
     case status
@@ -38,14 +39,20 @@ public enum LiveEventKind: String, Codable, Sendable {
     case taskKept = "task.kept"
     case taskEnded = "task.ended"
     case requests
+    case people
+    case bots
+    case integrations
 }
 
 public struct LiveEvent: Codable, Equatable, Sendable {
     public enum Payload: Equatable, Sendable {
-        /// The conversation is open, for `you`: the id of the person the client is.
-        case ready(conversationID: ConversationID, you: String)
-        /// What's been said in it, in order.
-        case history(conversationID: ConversationID, messages: [Message])
+        /// The conversation as it is now: to a connection that joined ``LiveTopic/conversation(space:id:)``,
+        /// in its join's answer. What happens in it follows as its own events.
+        case conversation(ConversationShown)
+        /// Someone is in it now: one more of those it shows.
+        case participantJoined(conversationID: ConversationID, ParticipantSummary)
+        /// Someone isn't in it any more.
+        case participantLeft(conversationID: ConversationID, ParticipantRef)
         /// Something was said in it, by anyone in it.
         case message(conversationID: ConversationID, message: Message)
         /// A message is being made in it, as far as it's made: it comes as a message once it's said,
@@ -117,11 +124,21 @@ public struct LiveEvent: Codable, Equatable, Sendable {
         /// to a connection that joined ``LiveTopic/requests(space:)``, as it joins and each time it
         /// changes.
         case requests(space: SpaceID, requests: [AccessRequest])
+        /// The people of the space with this id, by name: to a connection that joined
+        /// ``LiveTopic/people(space:)``, as it joins and each time they change.
+        case people(space: SpaceID, people: [SpacePerson])
+        /// The bots of the space with this id, the main first: to a connection that joined
+        /// ``LiveTopic/bots(space:)``, as it joins and each time they change.
+        case bots(space: SpaceID, bots: [SpaceBot])
+        /// The integrations of the space with this id: to a connection that joined
+        /// ``LiveTopic/integrations(space:)``, as it joins and each time they change.
+        case integrations(space: SpaceID, integrations: [SpaceIntegration])
 
         public var type: LiveEventKind {
             switch self {
-            case .ready: .ready
-            case .history: .history
+            case .conversation: .conversation
+            case .participantJoined: .participantJoined
+            case .participantLeft: .participantLeft
             case .message: .message
             case .writing: .writing
             case .status: .status
@@ -151,6 +168,9 @@ public struct LiveEvent: Codable, Equatable, Sendable {
             case .taskKept: .taskKept
             case .taskEnded: .taskEnded
             case .requests: .requests
+            case .people: .people
+            case .bots: .bots
+            case .integrations: .integrations
             }
         }
     }
@@ -169,6 +189,7 @@ public struct LiveEvent: Codable, Equatable, Sendable {
         case conversation
         case ref, memory, preferences, tasks, task, id, space, listing
         case objects, pages, shown, reason, state, conversations, spaces, requests
+        case participant, people, bots, integrations
     }
 
     public init(from decoder: Decoder) throws {
@@ -176,14 +197,16 @@ public struct LiveEvent: Codable, Equatable, Sendable {
         let type = try values.decode(LiveEventKind.self, forKey: .type)
 
         switch type {
-        case .ready:
-            payload = .ready(
+        case .conversation:
+            payload = .conversation(try values.decode(ConversationShown.self, forKey: .conversation))
+        case .participantJoined:
+            payload = .participantJoined(
                 conversationID: try values.decode(ConversationID.self, forKey: .conversationID),
-                you: try values.decode(String.self, forKey: .you))
-        case .history:
-            payload = .history(
+                try values.decode(ParticipantSummary.self, forKey: .participant))
+        case .participantLeft:
+            payload = .participantLeft(
                 conversationID: try values.decode(ConversationID.self, forKey: .conversationID),
-                messages: try values.decode([Message].self, forKey: .messages))
+                try values.decode(ParticipantRef.self, forKey: .participant))
         case .message:
             payload = .message(
                 conversationID: try values.decode(ConversationID.self, forKey: .conversationID),
@@ -256,6 +279,18 @@ public struct LiveEvent: Codable, Equatable, Sendable {
             payload = .requests(
                 space: try values.decode(SpaceID.self, forKey: .space),
                 requests: try values.decode([AccessRequest].self, forKey: .requests))
+        case .people:
+            payload = .people(
+                space: try values.decode(SpaceID.self, forKey: .space),
+                people: try values.decode([SpacePerson].self, forKey: .people))
+        case .bots:
+            payload = .bots(
+                space: try values.decode(SpaceID.self, forKey: .space),
+                bots: try values.decode([SpaceBot].self, forKey: .bots))
+        case .integrations:
+            payload = .integrations(
+                space: try values.decode(SpaceID.self, forKey: .space),
+                integrations: try values.decode([SpaceIntegration].self, forKey: .integrations))
         case .objects:
             payload = .objects(
                 space: try values.decode(SpaceID.self, forKey: .space),
@@ -298,12 +333,14 @@ public struct LiveEvent: Codable, Equatable, Sendable {
         try values.encode(type, forKey: .type)
 
         switch payload {
-        case .ready(let conversationID, let you):
+        case .conversation(let shown):
+            try values.encode(shown, forKey: .conversation)
+        case .participantJoined(let conversationID, let participant):
             try values.encode(conversationID, forKey: .conversationID)
-            try values.encode(you, forKey: .you)
-        case .history(let conversationID, let messages):
+            try values.encode(participant, forKey: .participant)
+        case .participantLeft(let conversationID, let participant):
             try values.encode(conversationID, forKey: .conversationID)
-            try values.encode(messages, forKey: .messages)
+            try values.encode(participant, forKey: .participant)
         case .message(let conversationID, let message):
             try values.encode(conversationID, forKey: .conversationID)
             try values.encode(message, forKey: .message)
@@ -366,6 +403,15 @@ public struct LiveEvent: Codable, Equatable, Sendable {
         case .requests(let space, let requests):
             try values.encode(space, forKey: .space)
             try values.encode(requests, forKey: .requests)
+        case .people(let space, let people):
+            try values.encode(space, forKey: .space)
+            try values.encode(people, forKey: .people)
+        case .bots(let space, let bots):
+            try values.encode(space, forKey: .space)
+            try values.encode(bots, forKey: .bots)
+        case .integrations(let space, let integrations):
+            try values.encode(space, forKey: .space)
+            try values.encode(integrations, forKey: .integrations)
         case .pages(let space, let pages):
             try values.encode(space, forKey: .space)
             try values.encode(pages, forKey: .pages)

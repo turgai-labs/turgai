@@ -281,8 +281,8 @@ struct ReplyPieces: Equatable, Sendable {
                     try await SystemSpeechTranscriptionModel(locale: locale(of: language)).prepare()
                 },
                 start: { conversation, settings in
-                    @Dependency(\.chat) var chat
-                    return try await call.start(in: conversation, over: chat, as: settings)
+                    @Dependency(\.webSocketClient) var webSocketClient
+                    return try await call.start(in: conversation, over: webSocketClient, as: settings)
                 },
                 end: { await call.end() })
         }
@@ -319,17 +319,17 @@ struct ReplyPieces: Equatable, Sendable {
         private var turns = SpokenTurns(.interrupts)
         /// The app's connection, and the conversation the call is held in, while it's held: what's
         /// said goes out on it, to that conversation.
-        private var chat: (connection: LiveClient, conversation: ConversationID)?
+        private var chat: (connection: WebSocketClient, conversation: ConversationID)?
         /// Where what happens in the call is told, while it's held.
         private var events: AsyncThrowingStream<CallEvent, any Error>.Continuation?
 
-        func start(in conversation: ConversationID, over chat: LiveClient, as settings: CallSettings) async throws
+        func start(in conversation: ConversationID, over webSocketClient: WebSocketClient, as settings: CallSettings) async throws
             -> AsyncThrowingStream<CallEvent, any Error>
         {
             await end()
             let audio = CallAudio.device()
             self.audio = audio
-            self.chat = (chat, conversation)
+            self.chat = (webSocketClient, conversation)
             turns = SpokenTurns(settings.speakingOver)
             let (told, continuation) = AsyncThrowingStream.makeStream(of: CallEvent.self)
             events = continuation
@@ -350,11 +350,11 @@ struct ReplyPieces: Equatable, Sendable {
                     from: audio, in: settings.language, stopping: settings.speakingOver == .interrupts,
                     telling: continuation)
             case .voice:
-                work = try await sendingVoice(from: audio, to: conversation, over: chat, telling: continuation)
+                work = try await sendingVoice(from: audio, to: conversation, over: webSocketClient, telling: continuation)
             }
             let plays = settings.plays
             replies = Task { [weak self] in
-                for await event in await chat.events() where event.conversationID == conversation {
+                for await event in await webSocketClient.events() where event.conversationID == conversation {
                     switch (event.payload, plays) {
                     // Words that answer are spoken as they're written, and their rest once they're said.
                     case (.writing(_, let making), .words) where making.author?.kind == .agent:
@@ -381,7 +381,7 @@ struct ReplyPieces: Equatable, Sendable {
         /// The person's voice sent to `conversation` as they speak, as one message being made, for
         /// its bot to hear.
         private func sendingVoice(
-            from audio: CallAudio, to conversation: ConversationID, over chat: LiveClient,
+            from audio: CallAudio, to conversation: ConversationID, over webSocketClient: WebSocketClient,
             telling continuation: AsyncThrowingStream<CallEvent, any Error>.Continuation
         ) async throws -> Task<Void, Never> {
             guard await audio.source.requestAccess() else { throw NoVoice() }
@@ -398,7 +398,7 @@ struct ReplyPieces: Equatable, Sendable {
                             ? .continuation(stretch.bytes, final: false)
                             : .bytes(stretch.bytes, of: stretch.mediaType, final: false)
                         begun = true
-                        try await chat.send(
+                        try await webSocketClient.send(
                             .writing(TurgaiModels.Writing(id: voice, kind: .spoken, content: content), in: conversation))
                     }
                     continuation.finish()
