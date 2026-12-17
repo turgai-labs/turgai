@@ -117,6 +117,28 @@ public struct StoredReference: Codable, Sendable, Hashable {
     }
 }
 
+/// A node's spaces, as what a space owns reaches its own: a conversation, a bot in one, an object.
+/// Each knows which space is its own from its id, and can't name what a space is: the node gives
+/// it this as it's made, and it asks.
+public struct Spaces: Sendable {
+    private let reach: @Sendable (SpaceAddress, ClusterSystem) async throws -> StoredReference
+
+    /// Spaces reached as `reach` reaches the one at an address.
+    public init(reach: @escaping @Sendable (SpaceAddress, ClusterSystem) async throws -> StoredReference) {
+        self.reach = reach
+    }
+
+    /// What reaches the space at `address`, wherever and whenever it runs.
+    public func space(at address: SpaceAddress, on system: ClusterSystem) async throws -> StoredReference {
+        try await reach(address, system)
+    }
+
+    /// What reaches the space the conversation at `conversation` is in.
+    public func space(of conversation: ConversationAddress, on system: ClusterSystem) async throws -> StoredReference {
+        try await reach(conversation.space, system)
+    }
+}
+
 extension StoredReference {
     /// The space this is a reference to, as `system` reads it: refused for any other actor's.
     public func space(on system: ClusterSystem) throws -> SpaceAddress {

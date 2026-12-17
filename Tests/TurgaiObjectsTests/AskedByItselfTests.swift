@@ -38,7 +38,8 @@ struct AskedByItselfTests {
             spawnConfigProvider: { AgentSpawnConfig(agentID: $0) },
             modelEndpointProvider: { _, _ in turn },
             modelSelectionProvider: { _, _ in NonEmpty<[Model]>(Model(id: try AgentModel("ollama/test"), abilities: [.text])) },
-            authority: { _ in TurgaiAuthority() })
+            authority: { _ in TurgaiAuthority() },
+            naming: AgentPlace.naming)
         let installing: @Sendable (inout ClusterSystemSettings) -> Void = { $0.plugins.install(plugin: agents) }
         try await withClusterSystem("objects", store: store, hostsVirtualActors: true, installing: installing) {
             objects in

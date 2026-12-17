@@ -36,7 +36,8 @@ struct SpokenInAConversationTests {
             speechModelProvider: { model, _, _ -> (any SpeechModel)? in
                 if model.id.rawValue == "talks" { Talks() } else { HearsAsItsSaid() }
             },
-            authority: { system in TurgaiAuthority(deciding: .bySpace(system)) })
+            authority: { system in TurgaiAuthority(deciding: .bySpace(system)) },
+            naming: AgentPlace.naming)
         return {
             $0.plugins.install(plugin: agents)
             $0.plugins.install(plugin: DurableWorkflowsPlugin())
@@ -75,6 +76,27 @@ struct SpokenInAConversationTests {
             #expect(sound.map(\.type) == ["audio/pcm;rate=24000"])
             #expect(sound.first?.id == said.last?.id)
             try await ann.disconnect(connection)
+        }
+    }
+
+    /// A conversation's bot has one agent, whoever reaches it: its bot, and anyone who reaches it
+    /// by its id, as Hail's own tools do, get the same one, so nothing starts a second agent on its
+    /// history while it's answering.
+    @Test(.timeLimit(.minutes(1)))
+    func aBotsAgentIsOneWhoeverReachesIt() async throws {
+        try await withClusterSystem(
+            "one-agent", store: MemoryEventStore(), hostsVirtualActors: true, people: [], installing: try node()
+        ) { system in
+            let id = try await madeSpace("Family", by: .ann, on: system)
+            let family = try await Space.identified(by: id, on: system)
+            let main = try #require(try await family.bots(for: .ann).first)
+            let chat = ConversationID(channel: ChannelID("turgai"), externalAddress: .init(UUID().uuidString))
+            try await family.start(chat, with: nil, by: .ann)
+
+            let role = Role(main.id.role)
+            let itsBots = try await ConversationBot.agent(of: role, in: chat, of: id.address, on: system)
+            let byID = try await system.agent(ConversationBot.agentID(of: role, in: chat, of: id.address))
+            #expect(itsBots.id == byID.id)
         }
     }
 

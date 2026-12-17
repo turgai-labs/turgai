@@ -34,7 +34,7 @@
       "location" : "https://github.com/turgai-labs/cluster-attributed-calls.git",
       "state" : {
         "branch" : "main",
-        "revision" : "11ca06ed41ff6523cf4550c37d92194e14a13e1b"
+        "revision" : "7b4288414aacf57cf352b967a5c3588caef542ac"
       }
     },
     {
@@ -43,7 +43,7 @@
       "location" : "https://github.com/akbashev/cluster-durable-workflows.git",
       "state" : {
         "branch" : "turgai-integration",
-        "revision" : "8b224db1511e9bd75e5bd65b9081439d2b6df036"
+        "revision" : "b0121a7fc10c01aba698d19791ba3d253efb4b67"
       }
     },
     {
@@ -61,7 +61,7 @@
       "location" : "https://github.com/turgai-labs/cluster-running-actors.git",
       "state" : {
         "branch" : "main",
-        "revision" : "cb383521fa6d1cece269a26a9f880ec161a6cdbf"
+        "revision" : "ebb39b5dd6bd3ebdad20ba17ed295f132a201e9b"
       }
     },
     {
@@ -70,7 +70,7 @@
       "location" : "https://github.com/akbashev/cluster-virtual-actors.git",
       "state" : {
         "branch" : "stable-references",
-        "revision" : "c2e128f57b2d6ada40856e2a0eb6bfef102c80f1"
+        "revision" : "30fcd2200e5f17394210aee10d2c1191e815ac62"
       }
     },
     {
@@ -151,7 +151,7 @@
       "location" : "https://github.com/akbashev/hail.git",
       "state" : {
         "branch" : "main",
-        "revision" : "39cae58a461a223947ce57a96e1c5e7ce24bc140"
+        "revision" : "15c0e7468221e7a704a254ed9dbc26196fd31b99"
       }
     },
     {

@@ -56,13 +56,9 @@ public struct ToolRun {
     /// its context, `tool/S/caller/R/tool`, which is how the node reads which bot it thinks as.
     func agent(on actorSystem: ClusterSystem) async throws -> Agent {
         guard let space = CallChain.current?.scope.space else { throw ToolRunInNoSpace(tool: tool) }
-        let agentID = AgentID(
-            role: .toolRun,
-            contextID: AgentContextID(
-                "tool/\(space.name)/\(caller.rawValue)/\(run.uuidString)/\(tool)"))
+        // By its one id, where it is among its space's actors: the same that its agent id names.
         return try await actorSystem.virtualActors.getActor(
-            identifiedBy: VirtualActorID("agent", Role.toolRun.rawValue, in: .owned(by: space, "run", run.uuidString)),
-            dependency: agentID)
+            identifiedBy: AgentPlace.toolRun(tool: tool, caller: caller, run: run.uuidString, in: space).id)
     }
 }
 

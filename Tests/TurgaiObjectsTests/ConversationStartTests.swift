@@ -60,8 +60,7 @@ struct ConversationStartTests {
             let id = ConversationID(channel: ChannelID("turgai"), externalAddress: .init(UUID().uuidString))
             try await family.start(id, with: nil, by: .ann)
 
-            let conversation = try await Conversation.identified(
-                by: id, reachedBy: try await spaceID.reference(on: system), on: system)
+            let conversation = try await Conversation.identified(by: id, in: spaceID.address, on: system)
             await #expect(throws: CallOnBehalfOfNoOne.self) {
                 _ = try await conversation.currentRecord()
             }

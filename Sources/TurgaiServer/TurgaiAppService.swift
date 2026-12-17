@@ -195,7 +195,9 @@ struct TurgaiAppService: Service, Sendable {
                     try await turnTools.tools(for: context, on: actorSystem)
                 },
                 // No agent has an authority of its own: what a turn may do, its space decides.
-                authority: { system in TurgaiAuthority(deciding: .bySpace(system)) }
+                authority: { system in TurgaiAuthority(deciding: .bySpace(system)) },
+                // Where each of a space's agents is among its actors: the one id it's asked for by.
+                naming: AgentPlace.naming
             )
             // The plugin is the stores' long-term owner: it receives the
             // instances built above and hosts them for every journaled actor.
@@ -227,7 +229,11 @@ struct TurgaiAppService: Service, Sendable {
                 let virtualActorsPlugin = ClusterVirtualActorsPlugin.configuring(
                     &settings,
                     idleTimeoutSettings: .init(
-                        isEnabled: true, cleaningInterval: .seconds(60), timeout: .seconds(10 * 60)))
+                        isEnabled: true, cleaningInterval: .seconds(60), timeout: .seconds(10 * 60))
+                ) {
+                    // What a space owns that reaches its space, made as this node makes it.
+                    $0.registerSpaceActors()
+                }
                 settings.plugins.install(plugin: virtualActorsPlugin)
                 settings.plugins.install(plugin: DiscoveryPlugin())
                 settings.propagateCallChain()

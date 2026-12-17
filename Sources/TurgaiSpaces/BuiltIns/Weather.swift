@@ -10,20 +10,19 @@ import VirtualActors
 @VirtualActor
 public distributed actor Weather {
     public typealias ActorSystem = ClusterSystem
-    public typealias Dependency = SpaceID
-
     /// The space whose it is.
     private let space: SpaceID
 
     /// `space`'s weather, wherever and whenever it runs.
     public static func of(_ space: SpaceID, on actorSystem: ClusterSystem) async throws -> Weather {
         try await actorSystem.virtualActors.getActor(
-            identifiedBy: .owned(by: space.address, "builtin", "weather"), dependency: space)
+            identifiedBy: .owned(by: space.address, "builtin", "weather"))
     }
 
-    public init(actorSystem: ActorSystem, dependency space: SpaceID) async throws {
+    /// Its space's, as its id says: the space that owns it.
+    public init(actorSystem: ActorSystem, id: VirtualActorID) async throws {
         self.actorSystem = actorSystem
-        self.space = space
+        self.space = try SpaceID(of: id)
     }
 
     /// It holds nothing: idle, it stops, and a call starts it again.

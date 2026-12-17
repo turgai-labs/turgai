@@ -52,20 +52,8 @@ public distributed actor Conversation {
     public typealias Event = ConversationEvent
     public typealias ActorSystem = ClusterSystem
     public typealias State = ConversationState
-    public typealias Dependency = Config
     public typealias PersistenceID = ConversationPersistenceID
 
-    /// What it's started in, by the space it's a conversation of: what reaches that space, which
-    /// it tells what happens in it, and its own id there.
-    public struct Config: Codable, Sendable {
-        public let spaceReference: StoredReference
-        public let conversationID: ConversationID
-
-        public init(spaceReference: StoredReference, conversationID: ConversationID) {
-            self.spaceReference = spaceReference
-            self.conversationID = conversationID
-        }
-    }
 
     public var state: ConversationState
 
@@ -97,15 +85,19 @@ public distributed actor Conversation {
         var text: (part: Int, soFar: Data)?
     }
 
-    public init(actorSystem: ClusterSystem, dependency: Config) async throws {
+    /// The conversation `id` is: which one, and of which space, its id says. Its space it asks its
+    /// node's `spaces` for.
+    public init(actorSystem: ClusterSystem, id: VirtualActorID, spaces: Spaces) async throws {
+        guard let address = ConversationAddress(id) else { throw ConversationActorError.notAConversation(id) }
+        let conversationID = try ConversationID(address)
         self.actorSystem = actorSystem
-        self.conversationID = dependency.conversationID
-        self.home = try dependency.spaceReference.space(on: actorSystem)
-        self.spaceReference = dependency.spaceReference
-        self.state = ConversationState(conversationID: dependency.conversationID)
+        self.conversationID = conversationID
+        self.home = address.space
+        self.spaceReference = try await spaces.space(of: address, on: actorSystem)
+        self.state = ConversationState(conversationID: conversationID)
         try await actorSystem.journal.register(
             actor: self,
-            with: Self.persistenceID(for: dependency.conversationID, in: home)
+            with: Self.persistenceID(for: conversationID, in: home)
         )
     }
 
@@ -126,12 +118,9 @@ public distributed actor Conversation {
     /// The conversation `conversationID` of `space`, wherever and whenever it runs, started or not:
     /// only its space, and what's in it, reach it.
     package static func identified(
-        by conversationID: ConversationID, reachedBy spaceReference: StoredReference, on actorSystem: ClusterSystem
+        by conversationID: ConversationID, in space: SpaceAddress, on actorSystem: ClusterSystem
     ) async throws -> Conversation {
-        try await actorSystem.virtualActors.getActor(
-            identifiedBy: actorID(for: conversationID, in: try spaceReference.space(on: actorSystem)),
-            dependency: Config(spaceReference: spaceReference, conversationID: conversationID)
-        )
+        try await actorSystem.virtualActors.getActor(identifiedBy: actorID(for: conversationID, in: space))
     }
 
     /// It sleeps while nothing goes out, and no one's writing in it.
@@ -532,11 +521,14 @@ public enum ConversationActorError: Error, Codable, Sendable, Equatable, CustomS
     case emptyMessage
     /// What follows it is reached again wherever and whenever it runs: a virtual actor.
     case notLasting
+    /// An actor asked for by this id is no conversation.
+    case notAConversation(VirtualActorID)
 
     public var description: String {
         switch self {
         case .conversationMismatch: "the message is for another conversation"
         case .emptyMessage: "a message must have text, or something attached"
+        case .notAConversation(let id): "`\(id)` is no conversation"
         case .notLasting: "only what's reached again after a restart follows a conversation"
         }
     }

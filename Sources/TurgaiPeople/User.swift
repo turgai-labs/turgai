@@ -126,15 +126,6 @@ public distributed actor User {
     public typealias Element = ParticipantStatus
     public typealias ActorSystem = ClusterSystem
     public typealias State = UserRecord
-    public typealias Dependency = Config
-
-    public struct Config: Codable, Sendable {
-        public let userID: UserID
-
-        public init(userID: UserID) {
-            self.userID = userID
-        }
-    }
 
     public var state: UserRecord
 
@@ -152,14 +143,17 @@ public distributed actor User {
     /// How they arrange what they see, kept by an actor of its own that only they reach.
     private let preferences: UserPreferences
 
-    public init(actorSystem: ClusterSystem, dependency: Config) async throws {
+    /// The person `id` is: who, their id says.
+    public init(actorSystem: ClusterSystem, id: VirtualActorID) async throws {
+        guard let address = UserAddress(id) else { throw UserIDError.notAPerson(id.rawValue) }
+        let userID = try UserID(address)
         self.actorSystem = actorSystem
-        self.userID = dependency.userID
-        self.state = UserRecord(userID: dependency.userID)
-        self.preferences = try await UserPreferences(actorSystem: actorSystem, of: dependency.userID)
+        self.userID = userID
+        self.state = UserRecord(userID: userID)
+        self.preferences = try await UserPreferences(actorSystem: actorSystem, of: userID)
         try await actorSystem.journal.register(
             actor: self,
-            with: Self.persistenceID(for: dependency.userID)
+            with: Self.persistenceID(for: userID)
         )
     }
 
@@ -177,10 +171,7 @@ public distributed actor User {
         by userID: UserID,
         on actorSystem: ClusterSystem
     ) async throws -> User {
-        try await actorSystem.virtualActors.getActor(
-            identifiedBy: actorID(for: userID),
-            dependency: Config(userID: userID)
-        )
+        try await actorSystem.virtualActors.getActor(identifiedBy: actorID(for: userID))
     }
 
     /// Records a completed exchange once, keyed by its source message.

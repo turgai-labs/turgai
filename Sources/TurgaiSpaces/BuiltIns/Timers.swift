@@ -45,14 +45,12 @@ public struct TimersInChat: Codable, Sendable, Equatable {
 @VirtualActor
 public distributed actor Timers {
     public typealias ActorSystem = ClusterSystem
-    public typealias Dependency = SpaceID
-
     /// The space whose it is.
     private let space: SpaceID
 
     /// `space`'s timers, wherever and whenever it runs.
     public static func of(_ space: SpaceID, on actorSystem: ClusterSystem) async throws -> Timers {
-        try await actorSystem.virtualActors.getActor(identifiedBy: virtualID(of: space), dependency: space)
+        try await actorSystem.virtualActors.getActor(identifiedBy: virtualID(of: space))
     }
 
     /// The id of `space`'s timers.
@@ -63,9 +61,10 @@ public distributed actor Timers {
     /// It sleeps whenever no one uses it: it keeps nothing itself, and what's due wakes it.
     public func shouldDeactivate() async -> Bool { true }
 
-    public init(actorSystem: ActorSystem, dependency space: SpaceID) async throws {
+    /// Its space's, as its id says: the space that owns it.
+    public init(actorSystem: ActorSystem, id: VirtualActorID) async throws {
         self.actorSystem = actorSystem
-        self.space = space
+        self.space = try SpaceID(of: id)
     }
 
     /// Its space told one of its tasks was kept, changed or ended: it tells those of its people who

@@ -31,7 +31,6 @@ import enum Mosaic.Widget
 @VirtualActor
 public distributed actor DynamicObject: DiscoverableActor, AccessControlled {
     public typealias ActorSystem = ClusterSystem
-    public typealias Dependency = Config
     public typealias Event = DynamicObjectEvent
     public typealias State = DynamicObjectState
 
@@ -118,25 +117,23 @@ public distributed actor DynamicObject: DiscoverableActor, AccessControlled {
     }
 
     /// Which object it is, and the space it's in.
-    public struct Config: Codable, Hashable, Sendable {
-        /// What reaches its space, which it tells what changed of it, wherever and whenever it runs.
-        public let spaceReference: StoredReference
-        public let identity: ObjectIdentity
-    }
-
-    public init(actorSystem: ClusterSystem, dependency: Config) async throws {
+    /// The object `id` is: which one, and of which space, its id says. Its space, which it tells
+    /// what changed of it, it asks its node's `spaces` for.
+    public init(actorSystem: ClusterSystem, id: VirtualActorID, spaces: Spaces) async throws {
+        guard let owned = id.owned, owned.kind == Self.actorKind else { throw NotAnObject(id: id) }
+        let identity = ObjectIdentity(rawValue: owned.name)
         self.actorSystem = actorSystem
-        self.own = dependency.identity
-        self.home = try dependency.spaceReference.space(on: actorSystem)
-        self.spaceReference = dependency.spaceReference
+        self.own = identity
+        self.home = owned.space
+        self.spaceReference = try await spaces.space(at: owned.space, on: actorSystem)
         do {
             try await actorSystem.journal.register(
-                actor: self, with: Self.persistenceID(for: dependency.identity, in: home))
+                actor: self, with: Self.persistenceID(for: identity, in: home))
         } catch {
             // Whoever called it only hears that the call failed: why is said here.
             actorSystem.log.warning(
                 "Object not started",
-                metadata: ["space": "\(home)", "object": "\(dependency.identity)", "error": "\(error)"])
+                metadata: ["space": "\(home)", "object": "\(identity)", "error": "\(error)"])
             throw error
         }
         rehub()
@@ -156,10 +153,9 @@ public distributed actor DynamicObject: DiscoverableActor, AccessControlled {
     /// own, as a reminder is its actor's, so it's reached as itself, and its space says then what
     /// it may do.
     public static let recovery = RunningActors.Recovery.of(
-        DynamicObject.self, dependency: Config.self, keptFor: Config.self
-    ) { object, config, _ in
-        let space = try config.spaceReference.space(on: object.actorSystem)
-        try await Call.asWork(of: actorID(for: config.identity, in: space)) {
+        DynamicObject.self, keptFor: VirtualActorID.self
+    ) { object, id in
+        try await Call.asWork(of: id) {
             try await object.recovered()
         }
     }
@@ -172,8 +168,7 @@ public distributed actor DynamicObject: DiscoverableActor, AccessControlled {
         on system: ClusterSystem
     ) async throws -> DynamicObject {
         try await system.virtualActors.getActor(
-            identifiedBy: actorID(for: identity, in: try spaceReference.space(on: system)),
-            dependency: Config(spaceReference: spaceReference, identity: identity))
+            identifiedBy: actorID(for: identity, in: try spaceReference.space(on: system)))
     }
 
     /// Its virtual actor's id: its space's, then its identity there.
@@ -923,10 +918,8 @@ public distributed actor DynamicObject: DiscoverableActor, AccessControlled {
     /// its code stops.
     private func startTask(_ id: Int, of generation: Int) {
         guard case .running(let instance, generation, var tasks) = process else { return }
-        let config = Config(spaceReference: spaceReference, identity: own)
-        tasks[id] = actorSystem.runningActors.keep(
-            DynamicObject.self, id: Self.actorID(for: own, in: home), dependency: config, for: config
-        ) { [weak self] in
+        let itself = Self.actorID(for: own, in: home)
+        tasks[id] = actorSystem.runningActors.keep(DynamicObject.self, id: itself, for: itself) { [weak self] in
             await self?.whenLocal { await $0.runTask(id, of: generation) }
         }
         process = .running(instance, generation: generation, tasks: tasks)
@@ -1005,7 +998,7 @@ public distributed actor DynamicObject: DiscoverableActor, AccessControlled {
         denied = denied.filter { wanted[$0.key] == $0.value }
         ended = ended.filter { wanted[$0.key] == $0.value }
         let handlers = shape.handlers
-        let config = Config(spaceReference: spaceReference, identity: own)
+        let itself = Self.actorID(for: own, in: home)
         for (field, follower) in followers where wanted[field] != follower.source || follower.handlers != handlers {
             follower.task.cancel()
             // What it waited for to follow an object it no longer holds, it no longer needs.
@@ -1017,9 +1010,7 @@ public distributed actor DynamicObject: DiscoverableActor, AccessControlled {
         where followers[field] == nil && ended[field] != source && denied[field] != source {
             followers[field] = Follower(
                 source: source, handlers: handlers,
-                task: actorSystem.runningActors.keep(
-                    DynamicObject.self, id: Self.actorID(for: own, in: home), dependency: config, for: config
-                ) { [weak self] in
+                task: actorSystem.runningActors.keep(DynamicObject.self, id: itself, for: itself) { [weak self] in
                     await self?.whenLocal { await $0.follow(field, holding: source, handlers: handlers) }
                 })
         }
@@ -1681,6 +1672,13 @@ public struct ObjectTypeName: RawRepresentable, Hashable, Codable, Sendable, Cus
     }
 
     public var description: String { rawValue }
+}
+
+/// An actor asked for by this id is no object of a space.
+public struct NotAnObject: Error, Codable, Sendable, Equatable, CustomStringConvertible {
+    public let id: VirtualActorID
+
+    public var description: String { "`\(id.rawValue)` is no object of a space" }
 }
 
 public struct ObjectIdentity: RawRepresentable, Hashable, Codable, CodingKeyRepresentable, Sendable,

@@ -83,6 +83,7 @@ public struct HailRuntimeConfiguration: Sendable {
         definitionProvider: AgentRuntimePlugin.DefinitionProvider? = nil,
         turnToolsProvider: AgentRuntimePlugin.TurnToolsProvider? = nil,
         authority: @escaping @Sendable (ClusterSystem) -> any Authority,
+        naming: AgentNaming,
         compactionOperation: CompactionOperation? = nil
     ) throws -> AgentRuntimePlugin {
         // A bot's window, and what its model takes, are its own: its endpoint is made from them.
@@ -111,6 +112,7 @@ public struct HailRuntimeConfiguration: Sendable {
                 return AgentWorkspace(rootPath: root)
             },
             spawnConfigProvider: spawnConfigProvider,
+            naming: naming,
             definitionProvider: definitionProvider,
             modelSelectionProvider: modelSelectionProvider,
             contextCompactor: SlidingWindowCompactor(outputReserve: compactionMaxOutputTokens),

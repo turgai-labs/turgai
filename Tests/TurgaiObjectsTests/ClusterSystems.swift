@@ -84,7 +84,7 @@ private func configure(_ settings: inout ClusterSystemSettings, store: MemoryEve
     settings.bindPort = PortFinder.findAvailablePort(host: "127.0.0.1")
     settings.autoLeaderElection = .lowestReachable(minNumberOfMembers: 1)
     settings.plugins.install(plugin: ClusterSingletonPlugin())
-    let virtualActors = ClusterVirtualActorsPlugin.configuring(&settings)
+    let virtualActors = ClusterVirtualActorsPlugin.configuring(&settings) { $0.registerSpaceActors() }
     settings.plugins.install(plugin: virtualActors)
     settings.plugins.install(plugin: DiscoveryPlugin())
     settings.propagateCallChain()

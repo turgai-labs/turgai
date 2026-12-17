@@ -150,7 +150,8 @@ private func liveNode(recovering: [RunningActors.Recovery] = []) throws
             try await ConversationTools.make(
                 context: context, nodeTools: nodeTools, workspaceRoot: workspace, actorSystem: system)
         },
-        authority: { system in TurgaiAuthority(deciding: .bySpace(system)) })
+        authority: { system in TurgaiAuthority(deciding: .bySpace(system)) },
+        naming: AgentPlace.naming)
     return { settings in
         settings.plugins.install(plugin: agents)
         settings.plugins.install(plugin: DurableWorkflowsPlugin())

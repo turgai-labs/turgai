@@ -29,33 +29,6 @@ public distributed actor ConversationBot {
     public typealias Event = BotFact
     public typealias ActorSystem = ClusterSystem
     public typealias State = BotState
-    public typealias Dependency = Config
-
-    /// What it's started with: who it is, its agent, and what reaches those it needs.
-    public struct Config: Codable, Sendable {
-        /// Its own id, wherever and whenever it runs: what it keeps is kept under it.
-        public let id: VirtualActorID
-        public let name: Role
-        /// Its agent: what Hail calls it, and where it runs.
-        public let agent: AgentID
-        public let agentActor: VirtualActorID
-        /// Who decides what its work may do.
-        public let access: StoredReference
-        /// Who keeps what it heard.
-        public let memory: StoredReference
-
-        public init(
-            id: VirtualActorID, name: Role, agent: AgentID, agentActor: VirtualActorID, access: StoredReference,
-            memory: StoredReference
-        ) {
-            self.id = id
-            self.name = name
-            self.agent = agent
-            self.agentActor = agentActor
-            self.access = access
-            self.memory = memory
-        }
-    }
 
     /// What it's answering, as it runs: the stream its rounds go into, and what it decides from.
     struct Running {
@@ -90,6 +63,21 @@ public distributed actor ConversationBot {
 
     public let snapshotting: Snapshotting<BotFact, BotState> = .every(numberOfEvents: 50, retention: .keepLast(2))
 
+    /// Who it is, as its id says: its own id, its name, and its agent, which is its name with its
+    /// conversation; and what reaches its space, which decides what its work may do and keeps what
+    /// it heard.
+    public struct Config: Sendable {
+        /// Its own id, wherever and whenever it runs: what it keeps is kept under it.
+        public let id: VirtualActorID
+        public let name: Role
+        /// Its agent: what Hail calls it, which is where it runs too.
+        public let agent: AgentID
+        /// Who decides what its work may do.
+        public let access: StoredReference
+        /// Who keeps what it heard.
+        public let memory: StoredReference
+    }
+
     public let config: Config
     var running: Running?
     /// Rounds for someone other than whom it's answering now: answered once that's over, each on
@@ -98,17 +86,26 @@ public distributed actor ConversationBot {
     /// The request naming its room, while one runs.
     var namingPass: Task<Void, Never>?
 
-    public init(actorSystem: ClusterSystem, dependency: Config) async throws {
+    /// The bot `id` is: which bot, in which conversation of which space, its id says,
+    /// `/space/S/conversation/C/answering/B`. Its space it asks its node's `spaces` for.
+    public init(actorSystem: ClusterSystem, id: VirtualActorID, spaces: Spaces) async throws {
+        guard let steps = id.steps, steps.count == 3, steps[2].kind == "answering",
+            let conversation = ConversationAddress(VirtualActorID(Array(steps[..<2])))
+        else { throw BotRefusal.notABot(id) }
+        let name = Role(steps[2].name)
+        let space = try await spaces.space(of: conversation, on: actorSystem)
         self.actorSystem = actorSystem
-        self.config = dependency
-        try await actorSystem.journal.register(actor: self, with: "\(dependency.id.rawValue)/answering")
+        self.config = Config(
+            id: id, name: name, agent: AgentID(role: name, contextID: AgentContextID(conversation.description)),
+            access: space, memory: space)
+        try await actorSystem.journal.register(actor: self, with: "\(id.rawValue)/answering")
     }
 
     /// How a bot that was answering is brought back as a node starts: it goes on with what it owes.
     public static let recovery = RunningActors.Recovery.of(
-        ConversationBot.self, dependency: Config.self, keptFor: Config.self
-    ) { bot, config, _ in
-        try await Call.asWork(of: config.id) { try await bot.recovered() }
+        ConversationBot.self, keptFor: VirtualActorID.self
+    ) { bot, id in
+        try await Call.asWork(of: id) { try await bot.recovered() }
     }
 
     /// Brought back after a restart: it goes on.
@@ -156,12 +153,12 @@ public distributed actor ConversationBot {
 
     /// Its agent, with its room's history.
     func agent() async throws -> Agent {
-        try await actorSystem.virtualActors.getActor(identifiedBy: config.agentActor, dependency: config.agent)
+        try await actorSystem.agent(config.agent)
     }
 
     /// It, as whoever reaches it, wherever and whenever it runs: as its room keeps it.
     private func itself() async throws -> ConversationBot {
-        try await actorSystem.virtualActors.getActor(identifiedBy: config.id, dependency: config)
+        try await actorSystem.virtualActors.getActor(identifiedBy: config.id)
     }
 
     /// It read the message `message`, as its room is told.
@@ -292,7 +289,7 @@ public distributed actor ConversationBot {
         let aloud = Answering.asking(answering.kind, talks: talks) == .aloud
         // Kept running: a restart brings the bot back, and it goes on with what it owes.
         let task = actorSystem.runningActors.keep(
-            ConversationBot.self, id: config.id, dependency: config, for: config
+            ConversationBot.self, id: config.id, for: config.id
         ) { [weak self] in
             let scope = AnsweringScope(
                 read: { [weak self] in
@@ -475,6 +472,8 @@ public distributed actor ConversationBot {
 public enum BotRefusal: Error, Codable, Sendable, Equatable {
     /// It's in no room: nothing can be opened for it, or said by it.
     case inNoRoom
+    /// An actor asked for by this id is no conversation's bot.
+    case notABot(VirtualActorID)
 }
 
 /// The lifecycle of answering a stream of rounds, as the scope runs it: reading what the agent does
