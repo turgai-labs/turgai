@@ -78,6 +78,63 @@ struct SpokenInAConversationTests {
         }
     }
 
+    /// What's been said in a conversation is pages one of its bots opens: the last messages, each
+    /// with who said it, and from there a link to the page before, until nothing was said before.
+    /// Only for a bot that's in it.
+    @Test(.timeLimit(.minutes(1)))
+    func aBotOpensWhatWasSaidAPageAtATime() async throws {
+        try await withClusterSystem(
+            "history", store: MemoryEventStore(), hostsVirtualActors: true, people: [], installing: try node()
+        ) { system in
+            let id = try await madeSpace("Family", by: .ann, on: system)
+            let family = try await Space.identified(by: id, on: system)
+            let main = try #require(try await family.bots(for: .ann).first)
+            let chat = ConversationID(channel: ChannelID("turgai"), externalAddress: .init(UUID().uuidString))
+            try await family.start(chat, with: nil, by: .ann)
+            let heard = Told()
+            let ann = try await User.identified(by: .ann, on: system)
+            let connection = UserConnection(actorSystem: system) { await heard.add($0) }
+            _ = try await ann.follow(.conversation(chat.address(in: id.address)), from: connection)
+            let room = try await family.conversation(chat, for: .ann)
+            try await ann.send(.join, to: room)
+            // Eleven things said, each answered: two more than a page shows.
+            for number in 1...11 {
+                try await ann.send(.message(Said(text: "Question \(number)")), to: room)
+                _ = try #require(await heard.said(number * 2, within: .seconds(30)), "\(number) wasn't answered")
+            }
+
+            let bot = Participant.bot(TurgaiConversations.BotID(main.id))
+            let history = ConversationHistory(of: chat, in: id, for: bot, on: system)
+            let last = try await history.open(ConversationHistory.link.address)
+            let lines = last.output.textRepresentation.split(separator: "\n")
+            #expect(lines.count == 20)
+            #expect(lines.first?.hasSuffix("Question 2") == true, "it starts \(lines.first ?? "")")
+            // The bot's own answers are by its name.
+            #expect(lines.last?.contains("\(main.name.rawValue): Answered:") == true, "it ends \(lines.last ?? "")")
+            let earlier = try #require(last.links.first as? ToolPageLink)
+            #expect(last.links.count == 1)
+            #expect(earlier.name == "earlier_messages")
+
+            let first = try await history.open(earlier.address)
+            let before = first.output.textRepresentation.split(separator: "\n")
+            #expect(before.count == 2)
+            #expect(before.first?.hasSuffix("Question 1") == true)
+            #expect(first.links.isEmpty)
+
+            // Not one of its pages: another host's, if anyone's.
+            await #expect(throws: ToolPageUnavailable.gone) {
+                _ = try await history.open(ToolPageAddress(rawValue: "objects"))
+            }
+            // A bot that isn't in it reads nothing of it.
+            let outsider = ConversationHistory(
+                of: chat, in: id, for: .bot(TurgaiConversations.BotID(rawValue: "someone-else")), on: system)
+            await #expect(throws: ToolPageUnavailable.self) {
+                _ = try await outsider.open(ConversationHistory.link.address)
+            }
+            try await ann.disconnect(connection)
+        }
+    }
+
     /// What a bot does while it answers is read from its agent in the conversation, which does it:
     /// thinking once it starts, idle once it has answered. Nothing of it is said in the room.
     @Test(.timeLimit(.minutes(1)))
@@ -173,28 +230,31 @@ struct SpokenInAConversationTests {
             // Two stretches of Ann speaking, then she stops.
             let speaking = MessageID()
             let stretch = Data([1, 0, 2, 0, 3, 0, 4, 0])
-            try await ann.send(
-                .writing(
-                    Writing(id: speaking, kind: .spoken, content: .bytes(stretch, of: "audio/pcm;rate=16000", final: false))),
-                to: room)
-            try await ann.send(
-                .writing(Writing(id: speaking, kind: .spoken, content: .continuation(stretch, final: false))), to: room)
+            // Her voice starts, saying what it is, that it's spoken, and who's speaking; its chunks follow.
+            let about = About(kind: .spoken, author: MessageAuthor(displayName: "Ann"))
+            for frame in [Frame.start(Header("audio/pcm;rate=16000", about: about)), .chunk(stretch), .chunk(stretch)] {
+                try await ann.send(.frame(frame, of: speaking, part: 1), to: room)
+            }
 
             let said = try #require(await heard.said(2, within: .seconds(30)), "it wasn't heard and answered")
-            #expect(said.map(\.text) == ["What's the weather?", "Answered: What's the weather?"])
+            #expect(said.first?.text == "What's the weather?")
+            // The agent is given what she said after what's said about it, as with anything typed: who
+            // said it, and that it was spoken. The model here says back all it's given.
+            #expect(said.last?.text.hasPrefix("Answered:") == true)
+            #expect(said.last?.text.contains("What's the weather?") == true)
+            #expect(said.last?.text.contains("Ann") == true)
             #expect(said.first?.by == .participant(.person(Person(UserID.ann))))
             #expect(said.last.map { if case .participant(.bot) = $0.by { true } else { false } } == true)
             // Kept as text, as anything typed is.
-            #expect(try await family.messages(of: chat, for: .ann).map(\.text) == said.map(\.text))
-            // The answer's sound came too, as content of the bot's message while it was made, under
-            // the id it's said with.
+            #expect(try await family.messages(of: chat, before: nil, limit: 50, for: .ann).messages.map(\.text) == said.map(\.text))
+            // The answer's sound came too, as a part of the bot's message while it was made, under
+            // the id it's said with: it started once, saying what it is, and had something in it.
             let sound = await heard.sound()
             #expect(sound.map(\.type) == ["audio/pcm;rate=24000"])
             #expect(sound.first?.id == said.last?.id)
             #expect(sound.first?.bytes.isEmpty == false)
 
-            try await ann.send(
-                .writing(Writing(id: speaking, kind: .spoken, content: .continuation(Data(), final: true))), to: room)
+            try await ann.send(.frame(.end, of: speaking, part: 1), to: room)
             try await ann.disconnect(connection)
         }
     }
@@ -223,14 +283,21 @@ private actor Told {
 }
 
 extension Told {
-    /// The first bytes its bots' messages had besides their text, while they were made.
+    /// What its bots' messages had besides their text, while they were made: each such part as it
+    /// started, what it said it is, and the bytes that followed.
     func sound() -> [(id: MessageID, type: String, bytes: Data)] {
-        changes.compactMap { change in
-            guard case .conversation(_, .writing(_, let message, .bot)) = change,
-                case .bytes(let bytes, let type, _) = message.content
-            else { return nil }
-            return (message.id, type, bytes)
+        var parts: [(id: MessageID, type: String, bytes: Data)] = []
+        for change in changes {
+            guard case .conversation(_, .frame(_, let frame, let message, let part, .bot)) = change, part != 0
+            else { continue }
+            switch frame {
+            case .start(let header): parts.append((message, header.mediaType, Data()))
+            case .chunk(let data):
+                if let index = parts.lastIndex(where: { $0.id == message }) { parts[index].bytes.append(data) }
+            case .end: break
+            }
         }
+        return parts
     }
 }
 

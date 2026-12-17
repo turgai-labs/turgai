@@ -58,11 +58,34 @@ package struct ChatFeature {
     package struct History: Equatable {
         package var messages: [Message]
         package var today: Date
+        /// What was said before its first message, which it doesn't have.
+        package var earlier: Earlier
 
-        package init(messages: [Message], today: Date) {
+        package init(messages: [Message], today: Date, earlier: Earlier = .none) {
             self.messages = messages
             self.today = today
+            self.earlier = earlier
         }
+
+        /// A conversation as it's told when it's opened: its last messages. Opened again once the
+        /// connection is back, what was read back before them stays, while they follow on from it.
+        func opened(with page: MessagePage, today: Date) -> History {
+            guard let first = page.messages.first, let index = messages.firstIndex(where: { $0.id == first.id })
+            else {
+                return History(messages: page.messages, today: today, earlier: page.hasEarlier ? .unread : .none)
+            }
+            return History(messages: messages[..<index] + page.messages, today: today, earlier: earlier)
+        }
+    }
+
+    /// What was said in a conversation before the messages it has.
+    package enum Earlier: Equatable {
+        /// Nothing: it has them all.
+        case none
+        /// Something, not read yet.
+        case unread
+        /// Something, being read now.
+        case reading
     }
 
     /// The conversation shown: what was said in it, once it's told, or why it couldn't be opened;
@@ -80,9 +103,13 @@ package struct ChatFeature {
         package var pending: [SendMessageRequest] = []
         /// The messages being written in it, each as far as it's written, in the order they began.
         package var writing: [Message] = []
-        /// What one of its bots is doing before its answer is written, as it says: none while none
-        /// says.
-        package var working: String?
+        /// What each message being made in it is, as its first part said when it started.
+        package var making: [MessageID: About] = [:]
+        /// What each of its bots is doing, as the bot says, by its id: none for one that's idle. Its
+        /// own thing: nothing said or written in the conversation changes it.
+        package var working: [String: ParticipantStatus] = [:]
+        /// What one of its bots is doing: one of them, when several are at something.
+        package var botWorking: ParticipantStatus? { working.min { $0.key < $1.key }?.value }
         /// The people in it who are typing now, by id.
         package var typingPeople: Set<String> = []
         /// What went wrong in it last, as its banner says.
@@ -163,6 +190,9 @@ package struct ChatFeature {
             }
         }
 
+        /// What was said before the messages listed, while there is something.
+        package var earlier: Earlier { open.history.loaded?.earlier ?? .none }
+
         private var messages: [Message] { open.messages }
         private var participants: [ParticipantSummary] { open.participants }
         /// The id of the person signed in: their own messages are theirs.
@@ -220,11 +250,10 @@ package struct ChatFeature {
             }
         }
 
-        /// Whether a message says who said it: while more than one person is in it, or someone else
-        /// has said something in it.
+        /// Whether a message says who said it: while more than two are in it, people and bots alike.
+        /// With two, each knows who the other is.
         private var naming: Naming {
-            participants.filter { $0.kind == .person }.count > 1 || messages.contains { whose($0) == .someoneElse }
-                ? .named : .unnamed
+            participants.count > 2 ? .named : .unnamed
         }
 
         /// Whose `message` is, as it's drawn.
@@ -271,21 +300,38 @@ package struct ChatFeature {
         /// What the field's button does: stop the reply being worked on while nothing new is typed;
         /// otherwise send, a message sent meanwhile waiting its turn; quiet while there's nothing to.
         package var fieldButton: FieldButton {
-            switch (open.working != nil || typing != nil, sendable) {
+            switch (!open.working.isEmpty || typing != nil, sendable) {
             case (true, nil): .stop
             case (_, .some): .send
             case (false, nil): .nothingToSend
             }
         }
 
-        /// What a bot is doing before its answer is written: none once its answer shows.
+        /// What a bot is doing, in the chat's words, while one is doing something; else who of its
+        /// people is typing.
         package var working: String? {
-            if typing == nil, let bot = open.working { return bot }
+            switch open.botWorking {
+            case .thinking: return "Thinking…"
+            case .working(let what): return what
+            case .typing: return "Typing…"
+            case .idle, nil: break
+            }
             let typing = open.typingPeople.compactMap { id in participants.first { $0.id == id }?.name }.sorted()
             switch typing.count {
             case 0: return nil
             case 1: return "\(typing[0]) is typing…"
             default: return "\(typing.joined(separator: ", ")) are typing…"
+            }
+        }
+
+        /// What a bot is doing, in a call's words, while one is doing something: writing its
+        /// answer, it's answering.
+        package var voiceWorking: String? {
+            switch open.botWorking {
+            case .thinking: "Thinking…"
+            case .working(let what): what
+            case .typing: "Answering…"
+            case .idle, nil: nil
             }
         }
 
@@ -417,6 +463,10 @@ package struct ChatFeature {
         /// How the call held in it stands now, as it's told.
         case callIs(Call)
         case received(LiveEvent)
+        /// What was said before the messages it has, a page of it, as it was read.
+        case earlierRead(MessagePage)
+        /// It couldn't be read.
+        case earlierUnread
         case closed(why: String)
         case sendFailed(SendMessageRequest)
         /// Stopping wasn't done, and why.
@@ -439,6 +489,8 @@ package struct ChatFeature {
             case newConversationTapped
             /// ⓘ beside a reply: its turn opens, and its steps are read.
             case turnTapped(MessageID)
+            /// The top of the messages it has came into view: the page before them is read.
+            case earlierReached
             /// `participant` was picked from `@`'s suggestions: the draft is said to them.
             case mentioned(ParticipantSummary)
             /// Return in the message field: picks the suggestion marked while `@` suggests someone,
@@ -492,6 +544,22 @@ package struct ChatFeature {
         case .turnTapped(let id):
             state.turnDetails = TurnDetails.State(space: state.space.id, conversation: state.open.id, reply: id)
             return .send(.turnDetails(.presented(.load)))
+
+        case .earlierReached:
+            guard case .loaded(var history) = state.open.history, history.earlier == .unread,
+                let first = history.messages.first
+            else { return .none }
+            history.earlier = .reading
+            state.open.history = .loaded(history)
+            let (id, space) = (state.open.id, state.space.id)
+            return .run { send in
+                do {
+                    await send(.earlierRead(try await webSocketClient.messages(in: id, of: space, before: first.id)))
+                } catch {
+                    log.info("Earlier messages weren't read: \(String(describing: error), privacy: .public)")
+                    await send(.earlierUnread)
+                }
+            }
 
         case .newConversationTapped:
             return .send(.delegate(.newConversation))
@@ -615,10 +683,26 @@ package struct ChatFeature {
             state.call = call
             return .none
 
+        case .earlierRead(let page):
+            // In front of what it has, apart from what it has already.
+            guard case .loaded(var history) = state.open.history else { return .none }
+            history.messages.insert(
+                contentsOf: page.messages.filter { read in !history.messages.contains { $0.id == read.id } }, at: 0)
+            history.earlier = page.hasEarlier ? .unread : .none
+            state.open.history = .loaded(history)
+            return .none
+
+        case .earlierUnread:
+            guard case .loaded(var history) = state.open.history, history.earlier == .reading else { return .none }
+            history.earlier = .unread
+            state.open.history = .loaded(history)
+            return .none
+
         case .closed(let why):
             state.connection = .disconnected(why: why)
             state.open.writing = []
-            state.open.working = nil
+            state.open.making = [:]
+            state.open.working = [:]
             return .none
 
         case .openFailed(let failure):
@@ -764,10 +848,11 @@ package struct ChatFeature {
         case .conversation(let shown):
             // What it is now, as it's opened, or opened again once the connection is back.
             state.connection = .connected
-            open.history = .loaded(History(messages: shown.messages, today: now))
+            let before = open.history.loaded ?? History(messages: [], today: now)
+            open.history = .loaded(before.opened(with: shown.messages, today: now))
             open.participants = shown.participants
             // Taken while the connection was away: it's said now.
-            open.pending.removeAll { request in shown.messages.contains { $0.id == request.id } }
+            open.pending.removeAll { request in shown.messages.messages.contains { $0.id == request.id } }
         case .participantJoined(_, let participant):
             if !open.participants.contains(participant) { open.participants.append(participant) }
         case .participantLeft(_, let participant):
@@ -776,29 +861,32 @@ package struct ChatFeature {
             // Said, it's no longer sending, or being written, and its writer no longer typing it.
             open.pending.removeAll { $0.id == message.id }
             open.writing.removeAll { $0.id == message.id }
+            open.making[message.id] = nil
             if let author = message.author { open.typingPeople.remove(author.id) }
             append(message, to: &open)
-        case .writing(_, let making):
+        case .frame(_, .start(let header), let id, _):
+            // What the message is, said once, with its first part.
+            if let about = header.about { open.making[id] = about }
+        case .frame(_, .chunk(let text), let id, 0):
             // Its text as it stands is what's shown of it: what else it has is whoever plays it's.
-            guard case .text(let text) = making.content else { break }
+            guard let about = open.making[id] else { break }
             let message = Message(
-                id: making.id, text: text, author: making.author, to: making.to, replyingTo: making.replyingTo,
-                at: now)
+                id: id, text: String(decoding: text, as: UTF8.self), author: about.author, to: about.to,
+                replyingTo: about.replyingTo, at: now)
             if let index = open.writing.firstIndex(where: { $0.id == message.id }) {
                 open.writing[index] = message
             } else {
                 open.writing.append(message)
             }
+        case .frame:
+            break
         case .withdrawn(_, let messageID):
             open.writing.removeAll { $0.id == messageID }
+            open.making[messageID] = nil
         case .status(_, let by, let status) where by.kind == .agent:
-            // What a bot is doing before its answer is written: what it says, or that it thinks.
-            open.working =
-                switch status {
-                case .thinking: "Thinking…"
-                case .working(let what): what
-                case .typing, .idle: nil
-                }
+            // What a bot is doing, as it says: its own, so another bot's doesn't end it, and kept
+            // until it's idle.
+            open.working[by.id] = status == .idle ? nil : status
         case .status(_, let by, let status) where by.kind == .person && by.id != state.you:
             if status == .typing { open.typingPeople.insert(by.id) } else { open.typingPeople.remove(by.id) }
         case .status, .seen, .settled:
@@ -1005,7 +1093,7 @@ extension LiveEvent {
     /// The conversation it's about, when it's about one.
     package var conversationID: ConversationID? {
         switch payload {
-        case .message(let id, _), .writing(let id, _), .status(let id, _, _),
+        case .message(let id, _), .frame(let id, _, _, _), .status(let id, _, _),
             .withdrawn(let id, _), .seen(let id, _, _), .settled(let id, _, _),
             .conversationLeft(let id), .conversationDeleted(let id):
             id

@@ -221,7 +221,13 @@ struct TurgaiAppService: Service, Sendable {
                 settings.logging.logLevel = logLevel
                 settings.autoLeaderElection = .lowestReachable(minNumberOfMembers: 1)
                 settings.plugins.install(plugin: ClusterSingletonPlugin())
-                let virtualActorsPlugin = ClusterVirtualActorsPlugin.configuring(&settings)
+                // What no one used for a while sleeps, when it says it may: a conversation no one
+                // writes in, a bot answering nothing, a person with no app open. What's said to it
+                // next wakes it, as it was.
+                let virtualActorsPlugin = ClusterVirtualActorsPlugin.configuring(
+                    &settings,
+                    idleTimeoutSettings: .init(
+                        isEnabled: true, cleaningInterval: .seconds(60), timeout: .seconds(10 * 60)))
                 settings.plugins.install(plugin: virtualActorsPlugin)
                 settings.plugins.install(plugin: DiscoveryPlugin())
                 settings.propagateCallChain()
@@ -504,11 +510,12 @@ extension TurgaiAppService {
                         "You are an isolated helper agent. Follow the supplied task, return only the useful result, and do not perform side effects.",
                     execution: AgentExecutionPolicy(sandbox: .readOnly, approvalPolicy: .onRequest)))
         }
-        // The bot's own instructions, blank unless its space writes some. What the agent can do
-        // comes with its tools and pages, not from here.
+        // The bot's own instructions, blank unless its space writes some, and its name: who it is
+        // when someone names it. What the agent can do comes with its tools and pages, not from here.
         let bot = try await bot(of: spawnConfig.agentID, on: system)
         return AgentDefinition(
-            role: role, behavior: .init(systemPrompt: bot.instructions.trimmed(), execution: .autonomousWorkspace))
+            role: role, behavior: .init(systemPrompt: bot.instructions.trimmed(), execution: .autonomousWorkspace),
+            persona: AgentPersona(displayName: bot.name.rawValue, instructions: ""))
     }
 
 }

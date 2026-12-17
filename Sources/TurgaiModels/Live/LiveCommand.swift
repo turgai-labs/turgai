@@ -12,7 +12,7 @@ public enum LiveCommand: Codable, Equatable, Sendable {
     case message(SendMessageRequest, in: ConversationID)
     /// A message being made, as far as it's made, in the conversation with this id, one the
     /// connection has joined.
-    case writing(Writing, in: ConversationID)
+    case frame(Frame, of: MessageID, part: Int, in: ConversationID)
     /// The message with this id, which was being made in that conversation, won't come.
     case withdrawn(MessageID, in: ConversationID)
     /// What the person is doing in the conversation with this id, now: typing, or nothing.
@@ -22,15 +22,15 @@ public enum LiveCommand: Codable, Equatable, Sendable {
 
     private enum Kind: String, Codable {
         case message
-        case writing
+        case frame
         case withdrawn
         case status
         case push
     }
 
     private enum CodingKeys: String, CodingKey {
-        case type, id, text, to, context, kind, answer, conversationID, message, status
-        case ref, ask, topic, remembering, preferences, space, chat, name, change, path, version, event
+        case type, id, text, to, context, kind, answer, conversationID, message, status, frame, part
+        case ref, ask, topic, remembering, preferences, space, chat, name, change, path, version, event, before
     }
 
     public init(from decoder: Decoder) throws {
@@ -46,9 +46,11 @@ public enum LiveCommand: Codable, Equatable, Sendable {
                     kind: try values.decodeIfPresent(MessageKind.self, forKey: .kind) ?? .written
                 ),
                 in: try values.decode(ConversationID.self, forKey: .conversationID))
-        case .writing:
-            self = .writing(
-                try values.decode(Writing.self, forKey: .message),
+        case .frame:
+            self = .frame(
+                try values.decode(Frame.self, forKey: .frame),
+                of: try values.decode(MessageID.self, forKey: .id),
+                part: try values.decodeIfPresent(Int.self, forKey: .part) ?? 0,
                 in: try values.decode(ConversationID.self, forKey: .conversationID))
         case .withdrawn:
             self = .withdrawn(
@@ -87,6 +89,11 @@ public enum LiveCommand: Codable, Equatable, Sendable {
             .stopConversation(
                 try values.decode(ConversationID.self, forKey: .conversationID),
                 of: try values.decode(SpaceID.self, forKey: .space))
+        case .messages:
+            .messages(
+                in: try values.decode(ConversationID.self, forKey: .conversationID),
+                of: try values.decode(SpaceID.self, forKey: .space),
+                before: try values.decode(MessageID.self, forKey: .before))
         case .changeSchedule:
             .changeSchedule(
                 in: try values.decode(TaskListing.Chat.self, forKey: .chat),
@@ -149,10 +156,12 @@ public enum LiveCommand: Codable, Equatable, Sendable {
             try values.encode(request.to, forKey: .to)
             try values.encode(request.context, forKey: .context)
             try values.encode(request.kind, forKey: .kind)
-        case .writing(let message, let conversation):
-            try values.encode(Kind.writing, forKey: .type)
+        case .frame(let frame, let message, let part, let conversation):
+            try values.encode(Kind.frame, forKey: .type)
             try values.encode(conversation, forKey: .conversationID)
-            try values.encode(message, forKey: .message)
+            try values.encode(message, forKey: .id)
+            try values.encode(part, forKey: .part)
+            try values.encode(frame, forKey: .frame)
         case .withdrawn(let id, let conversation):
             try values.encode(Kind.withdrawn, forKey: .type)
             try values.encode(conversation, forKey: .conversationID)
@@ -188,6 +197,10 @@ public enum LiveCommand: Codable, Equatable, Sendable {
                 .stopConversation(let conversation, let space):
                 try values.encode(conversation, forKey: .conversationID)
                 try values.encode(space, forKey: .space)
+            case .messages(let conversation, let space, let before):
+                try values.encode(conversation, forKey: .conversationID)
+                try values.encode(space, forKey: .space)
+                try values.encode(before, forKey: .before)
             case .changeSchedule(let chat, let space, let name, let change):
                 try values.encode(chat, forKey: .chat)
                 try values.encode(space, forKey: .space)

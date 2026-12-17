@@ -32,6 +32,12 @@ public distributed actor SpaceRequests {
         retention: .keepLast(2)
     )
 
+    /// It sleeps once nothing an answer changes is still to be done: what's asked and answered is
+    /// in its journal.
+    public func shouldDeactivate() async -> Bool {
+        !state.hasNotices
+    }
+
     public init(actorSystem: ClusterSystem, dependency space: SpaceID) async throws {
         self.actorSystem = actorSystem
         self.state = RequestsDecider.initial(space)

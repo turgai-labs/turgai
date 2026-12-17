@@ -21,7 +21,11 @@ package struct ConversationPage: View {
 
     package var body: some View {
         ChatPane(messageList: store.messageList) { listed in
-            Messages(presentation: .init(messages: listed, working: store.working)) { send(.turnTapped($0)) }
+            Messages(presentation: .init(messages: listed, earlier: store.earlier, working: store.working)) {
+                send(.turnTapped($0))
+            } earlierReached: {
+                send(.earlierReached)
+            }
         } foot: {
             ChatFoot(
                 presentation: store.foot, draft: $store.draft, selection: $store.draftSelection, focus: focus,
@@ -62,7 +66,11 @@ package struct PopupConversation: View {
 
     package var body: some View {
         ChatPane(messageList: store.messageList) { listed in
-            Messages(presentation: .init(messages: listed, working: store.working)) { send(.turnTapped($0)) }
+            Messages(presentation: .init(messages: listed, earlier: store.earlier, working: store.working)) {
+                send(.turnTapped($0))
+            } earlierReached: {
+                send(.earlierReached)
+            }
         } foot: {
             ChatFoot(
                 presentation: store.foot, draft: $store.draft, selection: $store.draftSelection, focus: focus,
@@ -116,6 +124,11 @@ private struct Messages: View {
     let presentation: MessageList.Presentation
     /// ⓘ beside a reply.
     let turnTapped: (MessageID) -> Void
+    /// The top of the messages it has came into view, with something said before them.
+    let earlierReached: () -> Void
+    /// Whether what was said before is being read: it goes in over what's shown, which stays where
+    /// it is.
+    @State private var readingEarlier = false
     /// Where the messages are read: at their end, which what's new keeps in view; or back from it,
     /// where they stay as more come.
     @State private var reading = Reading.atEnd
@@ -124,13 +137,17 @@ private struct Messages: View {
 
     var body: some View {
         ScrollView {
-            MessageList(presentation: presentation, turnTapped: turnTapped)
+            MessageList(presentation: presentation, turnTapped: turnTapped, earlierReached: earlierReached)
         }
         // It opens at its end, and a short conversation sits at the bottom.
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .defaultScrollAnchor(.bottom, for: .alignment)
         // What's new keeps the end in view while it's in view; scrolled back, nothing moves.
-        .defaultScrollAnchor(reading.anchor, for: .sizeChanges)
+        // What's read back goes in over the top: the end stays where it is, and so does what's shown.
+        .defaultScrollAnchor(readingEarlier ? .bottom : reading.anchor, for: .sizeChanges)
+        .onChange(of: presentation.earlier) { _, now in
+            readingEarlier = now == .reading
+        }
         // At its end, or within the foot's height of it.
         .onScrollGeometryChange(for: Reading.self) { geometry in
             geometry.visibleRect.maxY >= geometry.contentSize.height ? .atEnd : .back
@@ -460,6 +477,8 @@ private struct MessageList: View {
     struct Presentation: Equatable {
         /// What was said, then the reply being typed, then what's sent but not yet taken, in runs.
         let messages: [ListedMessage]
+        /// What was said before them, while there is something.
+        let earlier: ChatFeature.Earlier
         /// What the agent is doing before it types, while it is.
         let working: String?
     }
@@ -467,10 +486,23 @@ private struct MessageList: View {
     let presentation: Presentation
     /// ⓘ beside a reply.
     let turnTapped: (MessageID) -> Void
+    /// The top of the messages it has came into view, with something said before them.
+    let earlierReached: () -> Void
 
     var body: some View {
         MessageRuns(presentation.messages, position: \.position) { (listed: ListedMessage) in
             MessageRow(shown: listed.shown, caption: listed.caption) { turnTapped(listed.id) }
+        } head: {
+            // Over the first message while something was said before it: in view, that's read. One
+            // for each first message, so each top reached is its own.
+            if presentation.earlier != .none {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .onScrollVisibilityChange { visible in
+                        if visible { earlierReached() }
+                    }
+                    .id(presentation.messages.first?.id)
+            }
         } foot: {
             if let working = presentation.working { ActivityNote(working) }
         }

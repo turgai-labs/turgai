@@ -60,6 +60,9 @@ public distributed actor TelegramCursor {
     public let snapshotting: Snapshotting<TelegramCursorEvent, TelegramCursorState> = .every(
         numberOfEvents: 100, retention: .keepLast(1))
 
+    /// It sleeps whenever no one uses it: how far its integration has read is in its journal.
+    public func shouldDeactivate() async -> Bool { true }
+
     public init(actorSystem: ClusterSystem, dependency address: Address) async throws {
         self.actorSystem = actorSystem
         try await actorSystem.journal.register(

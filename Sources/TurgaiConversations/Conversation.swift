@@ -84,10 +84,18 @@ public distributed actor Conversation {
     private var tellingFollowers: Task<Void, Never>?
     /// The messages going out to its followers now: not sent again meanwhile.
     private var delivering: Set<MessageID> = []
-    /// The messages its participants are making, and by whom, until each is said or withdrawn: each
-    /// as its text last stood, which whoever starts following it is told, or else as it was last
-    /// added to. Not kept.
-    private var writing: [MessageID: (Writing, by: Participant)] = [:]
+    /// The messages its participants are making, until each is said, withdrawn, or all there. Not
+    /// kept.
+    private var making: [MessageID: Making] = [:]
+
+    /// A message being made: who makes it, what it is, the parts of it that started and haven't
+    /// ended, and its text as it last stood, which whoever starts following it is told.
+    private struct Making {
+        let by: Participant
+        var about: About?
+        var open: [Int: Header] = [:]
+        var text: (part: Int, soFar: Data)?
+    }
 
     public init(actorSystem: ClusterSystem, dependency: Config) async throws {
         self.actorSystem = actorSystem
@@ -128,17 +136,29 @@ public distributed actor Conversation {
 
     /// It sleeps while nothing goes out, and no one's writing in it.
     public func shouldDeactivate() async -> Bool {
-        delivering.isEmpty && writing.isEmpty
+        delivering.isEmpty && making.isEmpty
     }
 
     public distributed func currentRecord() -> ConversationState {
         state
     }
 
-    /// What's been said in it, as `person` reads it: refused unless they're one of its people.
-    public distributed func messages(for person: Person) throws -> [TurgaiConversations.Message] {
+    /// A page of what's been said in it, as `participant`, in it, reads it back: the last `limit`
+    /// messages before the message `before`, or the last said when it names none. Refused unless
+    /// they're in it.
+    public distributed func said(before: MessageID?, limit: Int, for participant: Participant) throws
+        -> MessagePage
+    {
+        guard state.participants.contains(participant) else { throw ConversationRefusal.notInIt }
+        return state.page(before: before, limit: limit)
+    }
+
+    /// A page of what's been said in it, as `person` reads it: the last `limit` messages before the
+    /// message `before`, or the last said when it names none. Refused unless they're one of its
+    /// people.
+    public distributed func messages(before: MessageID?, limit: Int, for person: Person) throws -> MessagePage {
         _ = try state.reading(by: person)
-        return state.messages
+        return state.page(before: before, limit: limit)
     }
 
     /// Who read each of its messages, as `person` sees it: refused unless they're one of its people.
@@ -196,7 +216,7 @@ public distributed actor Conversation {
     /// it any more.
     public distributed func delete(by person: Person, mayDeleteAny: Bool) async throws {
         try await changing { state in (try state.deleting(by: person, mayDeleteAny: mayDeleteAny), ()) }
-        writing.removeAll()
+        making.removeAll()
         tellFollowers(.deleted(conversationID: conversationID))
     }
 
@@ -270,9 +290,14 @@ public distributed actor Conversation {
             }
             deliverUndelivered()
             let address = conversationID.address(in: home)
-            for (message, by) in writing.values {
-                guard case .text = message.content else { continue }
-                _ = try await follower.told(.writing(conversationID: conversationID, message, by: by), in: address)
+            // What's being made, as far as its text stands: its start, then that.
+            for (id, message) in making {
+                guard let text = message.text, let header = message.open[text.part] else { continue }
+                for frame in [Frame.start(Header(header.mediaType, about: message.about)), .chunk(text.soFar)] {
+                    _ = try await follower.told(
+                        .frame(conversationID: conversationID, frame, of: id, part: text.part, by: message.by),
+                        in: address)
+                }
             }
         case .disconnect:
             try await unfollowed(identity)
@@ -307,20 +332,28 @@ public distributed actor Conversation {
                     at: said.at, to: said.to, replyingTo: said.replyingTo, asking: said.asking,
                     actions: said.asking.map(Self.answers(to:)) ?? [], through: said.through, context: said.context,
                     kind: said.kind))
-        case .writing(let message):
+        case .frame(let frame, let id, let part):
             let writer = try await participant.participant
             guard state.participants.contains(writer) else { throw ConversationRefusal.notInIt }
-            // Its text as it last stood is what a new follower is told: its bytes aren't.
-            if case .text = message.content {
-                writing[message.id] = (message, writer)
-            } else if writing[message.id] == nil {
-                writing[message.id] = (message, writer)
+            var message = making[id] ?? Making(by: writer)
+            switch frame {
+            case .start(let header):
+                message.open[part] = header
+                if let about = header.about { message.about = about }
+            case .chunk(let data):
+                // Its text as it last stood is what a new follower is told: its bytes aren't.
+                if message.open[part]?.isText == true { message.text = (part, data) }
+            case .end:
+                message.open[part] = nil
             }
-            tellFollowers(.writing(conversationID: conversationID, message, by: writer))
+            // All there, it's no longer being made: what it comes to is said as any message is.
+            making[id] = message.open.isEmpty ? nil : message
+            tellFollowers(.frame(conversationID: conversationID, frame, of: id, part: part, by: writer))
         case .withdrawn(let id):
-            guard let (message, writer) = writing.removeValue(forKey: id) else { return }
+            guard let message = making.removeValue(forKey: id) else { return }
             tellFollowers(
-                .withdrawn(conversationID: conversationID, id, replyingTo: message.replyingTo, by: writer))
+                .withdrawn(
+                    conversationID: conversationID, id, replyingTo: message.about?.replyingTo ?? [], by: message.by))
         case .seen(let read):
             let reader = try await participant.participant
             let seen = try await changing { state in
@@ -412,8 +445,8 @@ public distributed actor Conversation {
             let events = try state.saying(message)
             return (events, !events.isEmpty)
         }
-        // Written, it's said: no longer being written.
-        writing[message.id] = nil
+        // Made, it's said: no longer being made.
+        making[message.id] = nil
         if said { deliver(message) }
     }
 
@@ -445,7 +478,7 @@ public distributed actor Conversation {
     public distributed func reset(by person: Person) async throws {
         _ = try state.reading(by: person)
         try await changing { _ in ([.reset], ()) }
-        writing.removeAll()
+        making.removeAll()
         tellFollowers(.reset(conversationID: conversationID))
     }
 

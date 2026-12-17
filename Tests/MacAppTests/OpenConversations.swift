@@ -18,7 +18,7 @@ extension ChatFeature.OpenConversation {
         $signedIn.withLock { $0 = you.map { Me(id: $0, name: $0) } }
         open.pending = pending
         open.writing = writing
-        open.working = working
+        open.working = working.map { ["bot": .working($0)] } ?? [:]
         return open
     }
 

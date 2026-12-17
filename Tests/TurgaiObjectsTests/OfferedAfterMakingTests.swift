@@ -37,6 +37,43 @@ struct OfferedAfterMakingTests {
         }
     }
 
+    /// An object's action isn't among the tools a turn starts with, and is called by its name all
+    /// the same: its object's page opens, and it's called there. A name no object has is no tool.
+    @Test(.timeLimit(.minutes(1)))
+    func anObjectsActionIsCalledByNameWithoutBeingShown() async throws {
+        let store = MemoryEventStore()
+        try await withClusterSystem("by-name", store: store, hostsVirtualActors: true) { node in
+            let objects = try await DynamicObjects.of(AsAPerson.person.space, on: node)
+            _ = try await objects.create(
+                name: "Tea",
+                spec: .new(
+                    try Script(
+                        code: "actor Tea {\n    var cups = 0\n\n    func addCup() {\n        cups += 1\n    }\n}",
+                        type: "Tea")))
+            let session = ObjectSession(
+                in: try SpaceID(AsAPerson.person.space),
+                objects: try await DynamicObjects.of(AsAPerson.person.space, on: node), actorSystem: node)
+            // What it's called is what its object's page calls it.
+            let page = try await session.open(ToolPageAddress(rawValue: "tea"))
+            let action = try #require(page.links.map(\.name).first { $0.hasPrefix("tea_") }, "it links \(page.links.map(\.name))")
+            #expect(await session.page(linking: action) == ToolPageAddress(rawValue: "tea"))
+            #expect(await session.page(linking: "object_tea") == ToolPageAddress(rawValue: "objects"))
+            #expect(await session.page(linking: "coffee_pour") == nil)
+
+            var turn = AgentSession(authority: TurgaiAuthority())
+            turn.offer(TurnTools(tools: try await ObjectTools(session: session).offered(), pages: session))
+            #expect(!turn.schemas().map(\.name).contains(action))
+            let called = try await turn.execute(
+                ToolCall(id: "1", name: action, arguments: GeneratedContent(properties: [:])))
+            #expect(called.result.failureKind == nil, "it answered \(called.result.output.textRepresentation)")
+            // Its page is open: what its object does is shown from now on.
+            #expect(turn.schemas().map(\.name).contains(action))
+            let missing = try await turn.execute(
+                ToolCall(id: "2", name: "coffee_pour", arguments: GeneratedContent(properties: [:])))
+            #expect(missing.result.failureKind != nil)
+        }
+    }
+
     /// Making an object lands on its code page: its code now, what its code can use by name, and
     /// tools to show one of those in full and to save code. Code that's wrong isn't saved, and
     /// what's wrong comes back; code that's right is saved, and runs.

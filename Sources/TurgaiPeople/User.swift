@@ -410,32 +410,27 @@ extension User {
     }
 
     /// Their connections following what `change` is about told it, after what they were told
-    /// before, and all at once: one that can't be told any more is gone. Whoever told it doesn't
-    /// wait.
+    /// before, and all at once. One that couldn't be told goes on following: a connection is gone
+    /// only once whoever opened it says it closed, which is when what it followed is left
+    /// everywhere. Whoever told it doesn't wait.
     func tell(_ change: UserChange) {
         let told = connections.filter { $0.value.contains(change.topic) }.map(\.key)
         guard !told.isEmpty else { return }
         let before = telling
         telling = Task {
             await before?.value
-            let gone = await withTaskGroup(of: UserConnection?.self) { group in
+            let (log, person) = (actorSystem.log, userID)
+            await withTaskGroup(of: Void.self) { group in
                 for connection in told {
                     group.addTask {
                         do {
                             try await connection.receive(change)
-                            return nil
                         } catch {
-                            return connection
+                            log.warning(
+                                "A connection wasn't told", metadata: ["person": "\(person)", "error": "\(error)"])
                         }
                     }
                 }
-                var gone: [UserConnection] = []
-                for await connection in group { if let connection { gone.append(connection) } }
-                return gone
-            }
-            for connection in gone {
-                connections[connection] = nil
-                actorSystem.log.debug("A connection is gone", metadata: ["person": "\(userID)"])
             }
         }
     }

@@ -61,10 +61,19 @@ public distributed actor ConversationBot {
     struct Running {
         /// Which answering this is: what a stream that's over says of itself doesn't touch the next.
         let token: UUID
-        /// Where the rounds it's given go: its agent reads them from here, one after another.
-        let rounds: AsyncStream<RoundInput>.Continuation
+        /// Where what it's given goes: its agent reads it from here, each as an input.
+        let rounds: AsyncStream<Hail.Input>.Continuation
+        /// What whoever it answers is saying, as it comes: where the chunks of each part of each
+        /// message go.
+        var saying: [Saying: AsyncStream<Data>.Continuation] = [:]
         let task: Task<Void, Never>
         var answering: Answering
+    }
+
+    /// A part of a message someone is making.
+    struct Saying: Hashable {
+        let message: UUID
+        let part: Int
     }
 
     /// How what it's answering is stopped.
@@ -187,21 +196,40 @@ public distributed actor ConversationBot {
         try await answerOwed()
     }
 
-    /// `bytes` of what `behalf` is saying in its room, as they say it: given to its agent with what
-    /// it's answering for them, or it starts answering with them. Their last, they've said all they
-    /// will for now.
-    public distributed func take(_ bytes: Round.Bytes, of kind: Round.Kind, by behalf: Party) async throws {
+    /// `frame` of the part `part` of the message `message` that `behalf` is making in its room, as
+    /// they make it: given to its agent with what it's answering for them, or it starts answering
+    /// with it. As it starts, its agent is given an input that says who's saying it, called `from`,
+    /// how it's made, as `kind` says, and what it is, whose chunks follow; ended, they've said all
+    /// they will for now. A chunk or an end of something it wasn't given the start of is nothing
+    /// it takes.
+    public distributed func take(
+        _ frame: Round.Frame, of message: UUID, part: Int, by behalf: Party, made kind: Round.Kind = .spoken,
+        from: String? = nil
+    ) async throws {
         _ = try room()
-        if running == nil {
-            // More bytes of nothing it was given the first of aren't anything it can take.
-            guard case .first = bytes else { return }
-            try await answer(Answering(hearing: behalf, kind: kind))
-        } else {
+        let saying = Saying(message: message, part: part)
+        switch frame {
+        case .start(let mediaType):
+            if running == nil {
+                try await answer(Answering(hearing: behalf, kind: kind))
+            } else {
+                guard running?.answering.behalf == behalf else { return }
+                running?.answering.hears()
+            }
+            let (chunks, giving) = AsyncStream.makeStream(of: Data.self)
+            running?.saying[saying] = giving
+            running?.rounds.yield(
+                Hail.Input(about: About(from: from, kind: kind), .bytes(of: MediaType(rawValue: mediaType)), chunks))
+        case .chunk(let data):
             guard running?.answering.behalf == behalf else { return }
-            running?.answering.hears()
+            running?.saying[saying]?.yield(data)
+        case .end:
+            guard running?.answering.behalf == behalf, let giving = running?.saying.removeValue(forKey: saying)
+            else { return }
+            giving.finish()
+            // Nothing else of theirs still coming, they've said all they will for now.
+            if running?.saying.isEmpty == true { try await heardAll(by: behalf) }
         }
-        running?.rounds.yield(.bytes(InputID(), bytes))
-        if bytes.isFinal { try await heardAll(by: behalf) }
     }
 
     /// `behalf` has said all they will, for now.
@@ -245,10 +273,10 @@ public distributed actor ConversationBot {
             case .waits: waiting.append(round)
             case .joins:
                 running?.answering.join(round)
-                running?.rounds.yield(round.input)
+                running?.rounds.yield(try round.input)
             case .starts:
                 try await answer(Answering(round))
-                running?.rounds.yield(round.input)
+                running?.rounds.yield(try round.input)
                 try await tell(.started(round.id))
             }
         }
@@ -257,7 +285,7 @@ public distributed actor ConversationBot {
     /// Starts answering, as `answering` starts: its agent reads what it's given, on behalf of
     /// whoever that's for, and what the agent does comes back here until all of it has ended.
     private func answer(_ answering: Answering) async throws {
-        let (rounds, giving) = AsyncStream.makeStream(of: RoundInput.self)
+        let (rounds, giving) = AsyncStream.makeStream(of: Hail.Input.self)
         let (behalf, config, place) = (answering.behalf, self.config, try room().1)
         let token = UUID()
         let talks = try await actorSystem.agentRuntime.models(for: config.agent).model(for: .talk) != nil

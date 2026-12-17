@@ -57,46 +57,40 @@ struct LiveTests {
         let message = Message(
             id: MessageID(rawValue: UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!), text: "Hello",
             author: ParticipantSummary(kind: .person, id: "ann", name: "Ann"), at: Date(timeIntervalSince1970: 1_000))
-        // Said, and being written, a message goes the same: under its id, which stays.
-        let making = Writing(id: message.id, content: .text("Hello"), author: message.author)
-        for (payload, type) in [
-            (LiveEvent.Payload.message(conversationID: conversationID, message: message), "message"),
-            (.writing(conversationID: conversationID, making), "writing"),
-        ] {
-            let event = LiveEvent(payload: payload)
-            let data = try JSONEncoder().encode(event)
-            let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-
-            #expect(json["type"] as? String == type)
-            #expect(json["conversationID"] as? String == conversationID.rawValue)
-            let said = json["message"] as? [String: Any]
-            #expect((said?["text"] ?? (said?["content"] as? [String: Any])?["text"]) as? String == "Hello")
-            #expect(try JSONDecoder().decode(LiveEvent.self, from: data) == event)
-        }
-    }
-
-    /// Bytes of a message being made are its content, frame by frame: the first says what they
-    /// are, and the message is the same one, under its id, from whoever sends it as from whoever is
-    /// told of it.
-    @Test
-    func bytesAreContentOfTheMessageBeingMade() throws {
-        let conversationID = ConversationID(rawValue: "bot-default")
-        let making = Writing(
-            id: MessageID(rawValue: UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!),
-            content: .bytes(Data([1, 2, 3, 4]), of: "audio/pcm;rate=24000", final: false),
-            author: ParticipantSummary(kind: .person, id: "ann", name: "Ann"))
-        let event = LiveEvent(payload: .writing(conversationID: conversationID, making))
+        let event = LiveEvent(payload: .message(conversationID: conversationID, message: message))
         let data = try JSONEncoder().encode(event)
         let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        #expect(json["type"] as? String == "writing")
-        let content = (json["message"] as? [String: Any])?["content"] as? [String: Any]
-        #expect(content?["of"] as? String == "audio/pcm;rate=24000")
-        #expect(content?["final"] as? Bool == false)
+        #expect(json["type"] as? String == "message")
+        #expect(json["conversationID"] as? String == conversationID.rawValue)
+        #expect((json["message"] as? [String: Any])?["text"] as? String == "Hello")
+        #expect(try JSONDecoder().decode(LiveEvent.self, from: data) == event)
+    }
+
+    /// A message being made comes in frames, part by part, under the id it'll be said with: a part
+    /// starts, saying what it is and, with the message's first part, what the message is; its
+    /// chunks follow; and it ends. The same from whoever sends it as to whoever is told of it.
+    @Test
+    func aMessageBeingMadeComesInFrames() throws {
+        let conversationID = ConversationID(rawValue: "bot-default")
+        let message = MessageID(rawValue: UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!)
+        let ann = ParticipantSummary(kind: .person, id: "ann", name: "Ann")
+        let start = Frame.start(Header("audio/pcm;rate=24000", about: About(kind: .spoken, author: ann)))
+
+        let event = LiveEvent(payload: .frame(conversationID: conversationID, start, of: message, part: 1))
+        let data = try JSONEncoder().encode(event)
+        let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(json["type"] as? String == "frame")
+        #expect(json["part"] as? Int == 1)
+        let header = (json["frame"] as? [String: Any])?["start"] as? [String: Any]
+        #expect(header?["mediaType"] as? String == "audio/pcm;rate=24000")
+        #expect((header?["about"] as? [String: Any])?["kind"] as? String == "spoken")
         #expect(try JSONDecoder().decode(LiveEvent.self, from: data) == event)
 
-        // What continues it has only bytes, and whether they're the last.
-        for content in [making.content, .continuation(Data([5, 6]), final: true)] {
-            let command = LiveCommand.writing(Writing(id: making.id, content: content), in: conversationID)
+        // What follows its start is only its chunks, and its end.
+        for frame in [start, .chunk(Data([1, 2, 3, 4])), .end] {
+            let told = LiveEvent(payload: .frame(conversationID: conversationID, frame, of: message, part: 1))
+            #expect(try JSONDecoder().decode(LiveEvent.self, from: JSONEncoder().encode(told)) == told)
+            let command = LiveCommand.frame(frame, of: message, part: 1, in: conversationID)
             #expect(try JSONDecoder().decode(LiveCommand.self, from: JSONEncoder().encode(command)) == command)
         }
     }
@@ -114,6 +108,7 @@ struct LiveTests {
             .deleteConversation(dinner, of: family),
             .changeSchedule(in: TaskListing.Chat(rawValue: "turgai:dinner"), of: family, named: "news", .pause),
             .cancelReminder(in: TaskListing.Chat(rawValue: "turgai:dinner"), of: family, named: "tea"),
+            .messages(in: ConversationID(rawValue: "dinner"), of: family, before: MessageID()),
         ] {
             let push = LiveCommand.request(id: ref, ask)
             #expect(try JSONDecoder().decode(LiveCommand.self, from: JSONEncoder().encode(push)) == push)
@@ -130,6 +125,10 @@ struct LiveTests {
         let remembered = LiveEvent(payload: .memory(memory))
         for reply in [
             LiveResponse.ok, .memory(memory), .joined(remembered), .failed(ChatError(code: "push_failed", message: "No")),
+            .messages(
+                MessagePage(
+                    messages: [Message(id: MessageID(), text: "hi", at: Date(timeIntervalSince1970: 1))],
+                    hasEarlier: true)),
         ] {
             let event = LiveEvent(payload: .response(to: ref, reply))
             #expect(try JSONDecoder().decode(LiveEvent.self, from: JSONEncoder().encode(event)) == event)
@@ -268,7 +267,7 @@ struct LiveTests {
         let family = SpaceID(rawValue: "family")
         let cat = ParticipantSummary(kind: .person, id: "account-cat", name: "cat")
         let events: [LiveEvent] = [
-            LiveEvent(payload: .conversation(ConversationShown(conversationID: dinner, participants: [cat], messages: []))),
+            LiveEvent(payload: .conversation(ConversationShown(conversationID: dinner, participants: [cat], messages: MessagePage(messages: [], hasEarlier: false)))),
             LiveEvent(payload: .participantJoined(conversationID: dinner, cat)),
             LiveEvent(payload: .participantLeft(conversationID: dinner, ParticipantRef(kind: .person, id: "account-cat"))),
             LiveEvent(payload: .people(space: family, people: [SpacePerson(id: "account-cat", name: "cat", groups: [])])),

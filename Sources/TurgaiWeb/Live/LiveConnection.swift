@@ -89,9 +89,16 @@ actor LiveConnection {
     /// the space knowing they follow it: what it is now, for one of their own.
     private func following(_ topic: UserTopic, from connection: UserConnection) async throws -> UserChange? {
         let followed = try await user.follow(topic, from: connection)
-        // The space keeps its followers by person: told only as the person starts following it.
-        if followed.following == .started, let (space, what) = try await space(of: topic) {
-            try await space.join(what, by: person)
+        // The space keeps its followers by person, and is told each time: told again, nothing
+        // changes, and one that lost who follows it has them back. Refused there, the person
+        // doesn't follow it here either.
+        if let (space, what) = try await space(of: topic) {
+            do {
+                try await space.join(what, by: person)
+            } catch {
+                try await user.unfollow(topic, from: connection)
+                throw error
+            }
         }
         return followed.now
     }
@@ -108,14 +115,23 @@ actor LiveConnection {
     {
         guard let connection else { return nil }
         if var already = joined[topic] {
+            let now = try await following(already.followed.topic, from: connection)
             already.joins += 1
             joined[topic] = already
-            return await already.followed.now(try await following(already.followed.topic, from: connection))
+            return await already.followed.now(now)
         }
         let followed = try await follow()
+        // Followed first, so no change between this and what's read now is missed. One that can't
+        // be followed isn't joined.
+        let now: UserChange?
+        do {
+            now = try await following(followed.topic, from: connection)
+        } catch {
+            await followed.leave()
+            throw error
+        }
         joined[topic] = Joined(joins: 1, followed: followed)
-        // Followed first, so no change between this and what's read now is missed.
-        return await followed.now(try await following(followed.topic, from: connection))
+        return await followed.now(now)
     }
 
     /// One join of `topic` left: no longer followed once none is left.
@@ -219,14 +235,22 @@ actor LiveConnection {
     /// The socket closed: the person's connection for it is gone, and everything joined left.
     func leaveAll() async {
         if let connection {
+            // What only it followed: its spaces and conversations no longer tell the person of it.
+            var followed: Set<UserTopic> = []
             do {
-                // What only it followed: its spaces and conversations no longer tell the person of it.
-                for topic in try await user.disconnect(connection) {
-                    if case .conversation(let conversation) = topic { try await disconnect(conversation) }
-                    if let (space, what) = try await space(of: topic) { try await space.leave(what, by: person) }
-                }
+                followed = try await user.disconnect(connection)
             } catch {
                 log.warning("A connection wasn't closed", metadata: ["error": "\(error)"])
+            }
+            // Each left on its own: one that refuses, as a conversation deleted meanwhile does,
+            // doesn't keep the rest followed.
+            for topic in followed {
+                do {
+                    if case .conversation(let conversation) = topic { try await disconnect(conversation) }
+                    if let (space, what) = try await space(of: topic) { try await space.leave(what, by: person) }
+                } catch {
+                    log.warning("A topic wasn't left", metadata: ["topic": "\(topic)", "error": "\(error)"])
+                }
             }
         }
         for already in joined.values { await already.followed.leave() }
@@ -237,8 +261,8 @@ actor LiveConnection {
     }
 
     /// `change`, which the person told this socket's connection, shown by each topic joined that
-    /// follows it. One that can't be shown is skipped; one that can't be written ends the socket's
-    /// following, as the person finds it can't be told.
+    /// follows it. One that can't be shown is skipped; one that can't be written is the socket's
+    /// to end on: it goes on following until it closes.
     func tell(_ change: UserChange) async throws {
         // What happens in the conversation it shows, while it's that one.
         if case .conversation(let conversation, let event) = change {
@@ -276,7 +300,7 @@ extension LiveConnection {
             reading[address]?.removeValue(forKey: participant)?.cancel()
         case .said(let message) where message.by.person != nil:
             read((inIt[address] ?? []).filter { if case .bot = $0 { true } else { false } }, in: address)
-        case .writing(_, _, .bot(let bot)):
+        case .frame(_, _, _, _, .bot(let bot)):
             read([.bot(bot)], in: address)
         default:
             break
@@ -386,7 +410,9 @@ func say(
         try await topics.say(
             .message(
                 Said(
-                    id: .init(rawValue: request.id.rawValue), text: text, to: Set(to),
+                    id: .init(rawValue: request.id.rawValue),
+                    author: MessageAuthor(displayName: try await conversation.names.name(of: .person(Person(person)))),
+                    text: text, to: Set(to),
                     context: request.context.facts.map(MessageFact.init),
                     kind: request.kind == .spoken ? .spoken : .written)),
             in: conversation)

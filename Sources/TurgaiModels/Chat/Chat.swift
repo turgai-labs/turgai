@@ -126,12 +126,25 @@ public struct ConversationShown: Codable, Equatable, Sendable {
     public let conversationID: ConversationID
     /// Who's in it, the people and bots, each by name.
     public let participants: [ParticipantSummary]
-    public let messages: [Message]
+    /// The last of what's been said in it: what was said before is asked for, a page at a time.
+    public let messages: MessagePage
 
-    public init(conversationID: ConversationID, participants: [ParticipantSummary], messages: [Message]) {
+    public init(conversationID: ConversationID, participants: [ParticipantSummary], messages: MessagePage) {
         self.conversationID = conversationID
         self.participants = participants
         self.messages = messages
+    }
+}
+
+/// Some of what's been said in a conversation, in order: the messages one read gives, and whether
+/// anything was said before them.
+public struct MessagePage: Codable, Equatable, Sendable {
+    public let messages: [Message]
+    public let hasEarlier: Bool
+
+    public init(messages: [Message], hasEarlier: Bool) {
+        self.messages = messages
+        self.hasEarlier = hasEarlier
     }
 }
 
@@ -170,56 +183,66 @@ public enum ParticipantStatus: Codable, Equatable, Sendable {
     case working(String)
 }
 
-/// A message being made, as far as it's made: under the id it's said with.
-public struct Writing: Codable, Equatable, Sendable, Identifiable {
-    /// What a message being made has so far, or has more of.
-    public enum Content: Codable, Equatable, Sendable {
-        /// Its text so far, whole: it takes the place of what came before.
-        case text(String)
-        /// The first bytes of what it has that isn't text, such as what's said aloud, what they
-        /// are, as a media type says it, and whether they're all of it: as a WebSocket's first
-        /// frame of a message.
-        case bytes(Data, of: String, final: Bool)
-        /// More bytes of what its first bytes began, and whether they're the last.
-        case continuation(Data, final: Bool)
+/// One frame of a part of a message being made, as a WebSocket's frames are, with what a WebSocket
+/// leaves to whoever uses it: the part starts, saying what it is; its chunks follow; and it ends. A
+/// message's text is its first part; what else it has, such as its sound, comes after.
+public enum Frame: Codable, Equatable, Sendable {
+    /// The part begins: what it is.
+    case start(Header)
+    /// More of it.
+    case chunk(Data)
+    /// It's all there.
+    case end
 
-        private enum CodingKeys: String, CodingKey {
-            case text, bytes, of, continuation, final
-        }
+    private enum CodingKeys: String, CodingKey {
+        case start, chunk, end
+    }
 
-        public init(from decoder: Decoder) throws {
-            let values = try decoder.container(keyedBy: CodingKeys.self)
-            if let text = try values.decodeIfPresent(String.self, forKey: .text) {
-                self = .text(text)
-            } else if let bytes = try values.decodeIfPresent(Data.self, forKey: .bytes) {
-                self = .bytes(
-                    bytes, of: try values.decode(String.self, forKey: .of),
-                    final: try values.decode(Bool.self, forKey: .final))
-            } else {
-                self = .continuation(
-                    try values.decode(Data.self, forKey: .continuation),
-                    final: try values.decode(Bool.self, forKey: .final))
-            }
-        }
-
-        public func encode(to encoder: Encoder) throws {
-            var values = encoder.container(keyedBy: CodingKeys.self)
-            switch self {
-            case .text(let text): try values.encode(text, forKey: .text)
-            case .bytes(let bytes, let type, let final):
-                try values.encode(bytes, forKey: .bytes)
-                try values.encode(type, forKey: .of)
-                try values.encode(final, forKey: .final)
-            case .continuation(let bytes, let final):
-                try values.encode(bytes, forKey: .continuation)
-                try values.encode(final, forKey: .final)
-            }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        if let header = try values.decodeIfPresent(Header.self, forKey: .start) {
+            self = .start(header)
+        } else if let chunk = try values.decodeIfPresent(Data.self, forKey: .chunk) {
+            self = .chunk(chunk)
+        } else {
+            self = .end
         }
     }
 
-    public let id: MessageID
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .start(let header): try values.encode(header, forKey: .start)
+        case .chunk(let chunk): try values.encode(chunk, forKey: .chunk)
+        case .end: try values.encode(true, forKey: .end)
+        }
+    }
+}
+
+/// What a part of a message is, said once, as it starts: how its chunks read, and, with the
+/// message's first part, what the message is.
+public struct Header: Codable, Equatable, Sendable {
+    /// What its chunks are, as a media type says it. Of text, each chunk is all of the text so far,
+    /// and takes the place of the one before; of anything else, each adds to those before.
+    public let mediaType: String
+    /// What the message is: said with its first part, and not again.
+    public let about: About?
+
+    public init(_ mediaType: String, about: About? = nil) {
+        self.mediaType = mediaType
+        self.about = about
+    }
+
+    /// Text, in UTF-8.
+    public static let text = "text/plain;charset=utf-8"
+
+    /// Whether its chunks are text: each all of it so far.
+    public var isText: Bool { mediaType.lowercased().hasPrefix("text/") }
+}
+
+/// What a message being made is.
+public struct About: Codable, Equatable, Sendable {
     public let kind: MessageKind
-    public let content: Content
     /// Who's making it: none where whoever sends it is.
     public let author: ParticipantSummary?
     /// Whom it names: none for no one in particular.
@@ -228,12 +251,10 @@ public struct Writing: Codable, Equatable, Sendable, Identifiable {
     public let replyingTo: [MessageID]
 
     public init(
-        id: MessageID, kind: MessageKind = .written, content: Content, author: ParticipantSummary? = nil,
-        to: [ParticipantRef] = [], replyingTo: [MessageID] = []
+        kind: MessageKind = .written, author: ParticipantSummary? = nil, to: [ParticipantRef] = [],
+        replyingTo: [MessageID] = []
     ) {
-        self.id = id
         self.kind = kind
-        self.content = content
         self.author = author
         self.to = to
         self.replyingTo = replyingTo

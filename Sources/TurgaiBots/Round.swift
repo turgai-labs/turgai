@@ -48,12 +48,15 @@ extension Round {
         public let context: [Fact]
         public let at: Date
         public let kind: Kind
+        /// Who said it, by name, as wherever it was said names them: none when it doesn't.
+        public let from: String?
 
         public init(
             id: UUID = UUID(), reference: String? = nil, text: String, attachments: [Attachment] = [],
-            context: [Fact] = [], at: Date, kind: Kind = .written
+            context: [Fact] = [], at: Date, kind: Kind = .written, from: String? = nil
         ) {
             self.kind = kind
+            self.from = from
             self.id = id
             self.reference = reference
             self.text = text
@@ -72,6 +75,7 @@ extension Round {
             context = try values.decodeIfPresent([Fact].self, forKey: .context) ?? []
             at = try values.decode(Date.self, forKey: .at)
             kind = try values.decodeIfPresent(Kind.self, forKey: .kind) ?? .written
+            from = try values.decodeIfPresent(String.self, forKey: .from)
         }
     }
 
@@ -105,19 +109,13 @@ extension Round {
         if case .said(let message) = opening { message.kind } else { .written }
     }
 
-    /// Bytes of what someone says to a bot, or of what it answers, as they come, frame by frame as
-    /// a WebSocket's: the first, what they are and whether they're all; or more, and whether
-    /// they're the last.
-    public enum Bytes: Hashable, Codable, Sendable {
-        case first(Data, of: String, final: Bool)
-        case more(Data, final: Bool)
-
-        /// Whether they're the last of what they're bytes of.
-        public var isFinal: Bool {
-            switch self {
-            case .first(_, _, let final), .more(_, let final): final
-            }
-        }
+    /// A frame of what someone says to a bot, or of a part of what it answers, as it comes, as a
+    /// WebSocket's frames are: it starts, saying what it is, as a media type says it; its chunks
+    /// follow; and it ends.
+    public enum Frame: Hashable, Codable, Sendable {
+        case start(mediaType: String)
+        case chunk(Data)
+        case end
     }
 }
 
@@ -183,10 +181,10 @@ extension Round {
         case phase(Phase)
         case status(String)
         case step(Step)
-        /// The reply so far, whole: it replaces what was shown before.
-        case partial(String)
-        /// Bytes of the reply, besides its text, such as the next stretch of it said aloud.
-        case added(Bytes)
+        /// A frame of the reply being made, of its part `part`: its text is its first part, each
+        /// chunk all of it so far; what else it has, such as its sound, comes after, each chunk
+        /// adding to those before.
+        case frame(Frame, part: Int)
         /// It's still answering, said now and then for those that stop showing it otherwise.
         case stillAnswering(Phase)
     }

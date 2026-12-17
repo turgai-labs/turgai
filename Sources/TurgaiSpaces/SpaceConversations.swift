@@ -204,12 +204,33 @@ extension Space {
         return try await conversation(id).reading(by: Person(person))
     }
 
+    /// A page of what's been said in its conversation `id`, as `reader`, in it, reads it back: the
+    /// last `limit` messages before the message `before`, or the last said when it names none,
+    /// each with who said it, by name, when they're named.
+    public distributed func said(
+        in id: ConversationID, before: MessageID?, limit: Int, for reader: Participant
+    ) async throws -> SaidPage {
+        let page = try await conversation(id).said(before: before, limit: limit, for: reader)
+        let said = page.messages.map { message in
+            let from: String? =
+                switch message.by {
+                case .participant(.person): message.author?.displayName
+                case .participant(.bot(let bot)):
+                    TurgaiAgents.BotID(role: bot.rawValue).flatMap { state.space?.bots[$0]?.name.rawValue }
+                case .object(let poster): poster.name
+                case .space: nil
+                }
+            return SaidPage.Said(from: from, text: message.text, at: message.at)
+        }
+        return SaidPage(said: said, earlier: page.hasEarlier ? page.messages.first?.id : nil)
+    }
+
     /// What's been said in its conversation `id`, as `person` reads it.
-    public distributed func messages(of id: ConversationID, for person: TurgaiPeople.UserID) async throws
-        -> [Message]
-    {
+    public distributed func messages(
+        of id: ConversationID, before: MessageID?, limit: Int, for person: TurgaiPeople.UserID
+    ) async throws -> MessagePage {
         _ = try permissions(of: person)
-        return try await conversation(id).messages(for: Person(person))
+        return try await conversation(id).messages(before: before, limit: limit, for: Person(person))
     }
 
     /// Who read each message of its conversation `id`, as `person` sees it.

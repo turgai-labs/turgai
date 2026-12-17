@@ -150,7 +150,7 @@ extension TurgaiMainWebApp {
             let names = ParticipantNames(auth: dependencies.auth, in: conversation.space, on: dependencies.system)
             do {
                 let space = try await conversation.reached(on: dependencies.system)
-                let history = try await publicAPIMessages(of: conversation.domainID, in: space, for: userID, names: names)
+                let history = try await publicAPIHistory(of: conversation.domainID, in: space, for: userID, names: names)
                 // The durable snapshot before live delivery, which could otherwise come first and be
                 // replaced by it.
                 let writer = HTMLChatSocketWriter(outbound: outbound, viewer: userID, names: names)
@@ -234,22 +234,28 @@ extension TurgaiMainWebApp {
                                 try await say(
                                     request, in: conversation, as: person, through: topics, on: dependencies.system,
                                     writer: writer)
-                            case .writing(let message, let id):
+                            case .frame(let frame, let message, let part, let id):
                                 guard let conversation = await topics.conversation(id) else { continue }
-                                let content: TurgaiConversations.Writing.Content =
-                                    switch message.content {
-                                    case .text(let text): .text(text)
-                                    case .bytes(let data, let type, let final): .bytes(data, of: type, final: final)
-                                    case .continuation(let data, let final): .continuation(data, final: final)
+                                // A frame of a message they're making: as it starts, it says who's
+                                // making it, by name, as they're named everywhere.
+                                let passed: TurgaiConversations.Frame
+                                switch frame {
+                                case .start(let header):
+                                    var about: TurgaiConversations.About?
+                                    if let said = header.about {
+                                        about = TurgaiConversations.About(
+                                            kind: said.kind == .spoken ? .spoken : .written,
+                                            to: Set(said.to.compactMap(Participant.init)),
+                                            replyingTo: said.replyingTo.map { .init(rawValue: $0.rawValue) },
+                                            author: MessageAuthor(
+                                                displayName: try await conversation.names.name(of: .person(Person(person)))))
                                     }
+                                    passed = .start(TurgaiConversations.Header(header.mediaType, about: about))
+                                case .chunk(let data): passed = .chunk(data)
+                                case .end: passed = .end
+                                }
                                 try await topics.say(
-                                    .writing(
-                                        TurgaiConversations.Writing(
-                                            id: .init(rawValue: message.id.rawValue),
-                                            kind: message.kind == .spoken ? .spoken : .written, content: content,
-                                            to: Set(message.to.compactMap(Participant.init)),
-                                            replyingTo: message.replyingTo.map { .init(rawValue: $0.rawValue) })),
-                                    in: conversation)
+                                    .frame(passed, of: .init(rawValue: message.rawValue), part: part), in: conversation)
                             case .status(let status, let id):
                                 guard let conversation = await topics.conversation(id) else { continue }
                                 try await topics.doing(status, in: conversation)
@@ -978,10 +984,12 @@ extension TurgaiMainWebApp {
                     context.parameters.get("id"), in: context.parameters.get("space"), readBy: owner.person,
                     dependencies: dependencies)
             else { return conversationNotFound() }
+            // The last page, or the one before the message `before` names.
+            let before = request.uri.queryParameters["before"].flatMap { UUID(uuidString: String($0)) }
             return try publicAPIResponse(
                 try await publicAPIMessages(
                     of: conversation.domainID, in: try await conversation.reached(on: dependencies.system),
-                    for: owner.person, names: conversation.names))
+                    for: owner.person, names: conversation.names, before: before.map { .init(rawValue: $0) }))
         }
 
         messages.post { request, context in
@@ -1468,19 +1476,41 @@ private func chatOwner(from request: Request, auth: TurgaiAuth) async throws -> 
 
 /// What's been said in the conversation `id` of `space`, as `person` reads it and the API shows
 /// it: each message with its author and who read it.
+/// How many messages one read of a conversation gives.
+let messagePageSize = 50
+
+/// A page of what's been said in the conversation `id`, as `person` reads it and the API shows it:
+/// the last before the message `before`, or the last said when it names none.
 func publicAPIMessages(
     of id: TurgaiConversations.ConversationID, in space: Space, for person: TurgaiPeople.UserID,
-    names: ParticipantNames
-) async throws -> [TurgaiModels.Message] {
+    names: ParticipantNames, before: TurgaiConversations.MessageID? = nil
+) async throws -> TurgaiModels.MessagePage {
     let seen = try await space.seen(in: id, for: person)
+    let page = try await space.messages(of: id, before: before, limit: messagePageSize, for: person)
     var messages: [TurgaiModels.Message] = []
-    for message in try await space.messages(of: id, for: person) {
+    for message in page.messages {
         messages.append(
             TurgaiModels.Message(
                 message, author: try await author(of: message, names: names),
                 seenBy: (seen[message.id] ?? [:]).sorted { $0.value < $1.value }.map { ParticipantRef($0.key) }))
     }
-    return messages
+    return TurgaiModels.MessagePage(messages: messages, hasEarlier: page.hasEarlier)
+}
+
+/// Everything said in the conversation `id`, as `person` reads it, read a page at a time: what the
+/// chat's web page shows, which shows all of it at once.
+func publicAPIHistory(
+    of id: TurgaiConversations.ConversationID, in space: Space, for person: TurgaiPeople.UserID,
+    names: ParticipantNames
+) async throws -> [TurgaiModels.Message] {
+    var page = try await publicAPIMessages(of: id, in: space, for: person, names: names)
+    var history = page.messages
+    while page.hasEarlier, let first = history.first {
+        page = try await publicAPIMessages(
+            of: id, in: space, for: person, names: names, before: .init(rawValue: first.id.rawValue))
+        history.insert(contentsOf: page.messages, at: 0)
+    }
+    return history
 }
 
 /// Who said `message`, as the API names them: a person, a bot or an object; none for the space.
@@ -1672,7 +1702,7 @@ private actor HTMLChatSocketWriter {
             try await write(ChatLiveFragment.accessAnswered(request.id.rawValue, answer: answer.public))
         case .reset:
             try await write(ChatLiveFragment.cleared())
-        case .writing, .withdrawn, .seen, .stopped, .joined, .left, .deleted:
+        case .frame, .withdrawn, .seen, .stopped, .joined, .left, .deleted:
             break
         }
     }
@@ -1730,7 +1760,8 @@ private func runHTMLChatSocket(
             let messageText = text.trimmed()
             guard !messageText.isEmpty else { continue }
             do {
-                try await user.send(.message(Said(text: messageText)), to: room)
+                let author = MessageAuthor(displayName: try await conversation.names.name(of: .person(Person(userID))))
+                try await user.send(.message(Said(author: author, text: messageText)), to: room)
             } catch {
                 system.log.warning(
                     "A message didn't reach its conversation",
@@ -1759,27 +1790,32 @@ struct PublicChatEvent: Sendable {
     /// What the client is sent, or `nil` for what the API doesn't show.
     let event: TurgaiModels.LiveEvent?
 
-    /// `event` as the API sends it, its message said by `author`, or `author` the one who joined.
+    /// `event` as the API sends it, its message said or being made by `author`, or `author` the one
+    /// who joined.
     init(event: OutboundEvent, publicConversationID: TurgaiModels.ConversationID, author: ParticipantSummary?) {
         switch event {
         case .said(let message):
             self.event = .init(
                 payload: .message(conversationID: publicConversationID, message: .init(message, author: author)))
-        case .writing(_, let message, _):
-            let content: TurgaiModels.Writing.Content =
-                switch message.content {
-                case .text(let text): .text(text)
-                case .bytes(let data, let type, let final): .bytes(data, of: type, final: final)
-                case .continuation(let data, let final): .continuation(data, final: final)
+        case .frame(_, let frame, let message, let part, _):
+            let passed: TurgaiModels.Frame =
+                switch frame {
+                case .start(let header):
+                    .start(
+                        TurgaiModels.Header(
+                            header.mediaType,
+                            about: header.about.map {
+                                TurgaiModels.About(
+                                    kind: $0.kind == .spoken ? .spoken : .written, author: author,
+                                    to: $0.to.map(ParticipantRef.init),
+                                    replyingTo: $0.replyingTo.map { .init(rawValue: $0.rawValue) })
+                            }))
+                case .chunk(let data): .chunk(data)
+                case .end: .end
                 }
             self.event = .init(
-                payload: .writing(
-                    conversationID: publicConversationID,
-                    TurgaiModels.Writing(
-                        id: .init(rawValue: message.id.rawValue), kind: message.kind == .spoken ? .spoken : .written,
-                        content: content, author: author,
-                        to: message.to.map(ParticipantRef.init),
-                        replyingTo: message.replyingTo.map { .init(rawValue: $0.rawValue) })))
+                payload: .frame(
+                    conversationID: publicConversationID, passed, of: .init(rawValue: message.rawValue), part: part))
         case .withdrawn(_, let message, _, _):
             self.event = .init(
                 payload: .withdrawn(conversationID: publicConversationID, messageID: .init(rawValue: message.rawValue)))

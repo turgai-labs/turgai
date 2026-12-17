@@ -102,6 +102,9 @@ public distributed actor Scheduler {
         .owned(by: space.address, "builtin", "scheduler")
     }
 
+    /// It sleeps whenever no one uses it: it keeps nothing itself, and what's due wakes it.
+    public func shouldDeactivate() async -> Bool { true }
+
     public init(actorSystem: ActorSystem, dependency space: SpaceID) async throws {
         self.actorSystem = actorSystem
         self.space = space

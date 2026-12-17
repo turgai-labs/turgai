@@ -34,7 +34,7 @@ struct LiveBotTests {
 
             let reply = try #require(await heard.reply(within: .seconds(150)))
             #expect(reply.text.lowercased().contains("pong"), "the bot replied \(reply.text)")
-            let messages = try await family.messages(of: chat, for: .ann)
+            let messages = try await family.messages(of: chat, before: nil, limit: 50, for: .ann).messages
             #expect(messages.first?.by == .participant(.person(Person(UserID.ann))))
             #expect(messages.last.map { if case .participant(.bot) = $0.by { true } else { false } } == true)
             #expect(await delivered(reply.id, in: Conversation.persistenceID(for: chat, in: id.address), of: store))
@@ -194,7 +194,7 @@ private actor Replies {
     func started(within limit: Duration) async -> Bool {
         await waiting(limit) { replies in
             replies.changes.contains {
-                guard case .conversation(_, .writing(_, _, .bot)) = $0 else { return false }
+                guard case .conversation(_, .frame(_, _, _, _, .bot)) = $0 else { return false }
                 return true
             } ? true : nil
         } ?? false

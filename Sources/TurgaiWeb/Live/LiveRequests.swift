@@ -51,7 +51,7 @@ func respond(
                 let author: ParticipantSummary? =
                     switch event {
                     case .said(let message): try await author(of: message, names: conversation.names)
-                    case .writing(_, _, let writer): try await conversation.names.summary(of: writer)
+                    case .frame(_, .start, _, _, let writer): try await conversation.names.summary(of: writer)
                     case .joined(_, let participant): try await conversation.names.summary(of: participant)
                     default: nil
                     }
@@ -107,6 +107,17 @@ func respond(
             guard let space = TurgaiSpaces.SpaceID(space) else { return .failed(notASpace) }
             try await Space.identified(by: space, on: system).delete(domainID(of: conversation), by: person)
             return .ok
+        case .messages(let id, let space, let before):
+            guard
+                let conversation = try await apiConversation(
+                    id.rawValue, in: space.rawValue, readBy: person, dependencies: dependencies)
+            else {
+                return .failed(ChatError(code: "conversation_not_found", message: "The conversation does not exist."))
+            }
+            return .messages(
+                try await publicAPIMessages(
+                    of: conversation.domainID, in: try await conversation.reached(on: system), for: person,
+                    names: conversation.names, before: .init(rawValue: before.rawValue)))
         case .stopConversation(let conversation, let space):
             guard let space = TurgaiSpaces.SpaceID(space) else { return .failed(notASpace) }
             try await Space.identified(by: space, on: system).stop(domainID(of: conversation), by: person)
