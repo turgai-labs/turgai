@@ -134,8 +134,8 @@ extension Agent {
 
     /// The bot `role` of `space`, asked as an object there, wherever and whenever it runs.
     public static func asked(_ role: Role, in space: SpaceID, on system: ClusterSystem) async throws -> Agent {
-        try await system.virtualActors.getActor(
-            identifiedBy: .owned(by: space.address, "bot", role.rawValue), dependency: asked(role, in: space))
+        // By its one id, where it is among its space's actors: the same that its agent id names.
+        try await system.virtualActors.getActor(identifiedBy: AgentPlace.asked(role, in: space.address).id)
     }
 
     /// The id the bot `role` of `space` is known by, as an object and in call chains: one of its

@@ -14,7 +14,6 @@ import VirtualActors
 @VirtualActor
 public distributed actor IntegrationRun {
     public typealias ActorSystem = ClusterSystem
-    public typealias Dependency = Config
 
     /// Which integration, of which space.
     public struct Config: Codable, Hashable, Sendable {
@@ -43,26 +42,29 @@ public distributed actor IntegrationRun {
         public let show: @Sendable (OutboundEvent, ConversationID) async -> Told
     }
 
-    public init(actorSystem: ClusterSystem, dependency: Config) async throws {
+    /// The run of the integration its id names, of the space that owns it:
+    /// `/space/S/integration/I`.
+    public init(actorSystem: ClusterSystem, id: VirtualActorID) async throws {
+        guard let owned = id.owned, owned.kind == "integration", let integration = IntegrationID(owned.name) else {
+            throw NotAnIntegrationsRun(id: id)
+        }
         self.actorSystem = actorSystem
-        self.config = dependency
+        self.config = Config(space: try SpaceID(owned.space), integration: integration)
     }
 
     /// `integration` of `space`'s run, wherever and whenever it runs.
     public static func of(_ integration: IntegrationID, in space: SpaceID, on system: ClusterSystem) async throws
         -> IntegrationRun
     {
-        try await system.virtualActors.getActor(
-            identifiedBy: actorID(of: integration, in: space),
-            dependency: Config(space: space, integration: integration))
+        try await system.virtualActors.getActor(identifiedBy: actorID(of: integration, in: space))
     }
 
     /// How a run kept running is brought back as a node starts: it asks its space how to run now.
     public static let recovery = RunningActors.Recovery.of(
-        IntegrationRun.self, dependency: Config.self, keptFor: Config.self
-    ) { run, config, _ in
+        IntegrationRun.self, keptFor: VirtualActorID.self
+    ) { run, id in
         // Its own doing, as a space's own actor: no one asked.
-        try await Call.asWork(of: actorID(of: config.integration, in: config.space)) { try await run.recovered() }
+        try await Call.asWork(of: id) { try await run.recovered() }
     }
 
     /// Brought back after a restart: it runs as its space says now, or stops, as when the
@@ -137,14 +139,13 @@ public distributed actor IntegrationRun {
         let serving: @Sendable (Serving?) async -> Void = { [weak self] serving in
             await self?.whenLocal { $0.serving = serving }
         }
-        return system.runningActors.keep(IntegrationRun.self, id: id, dependency: config, for: config) {
+        return system.runningActors.keep(IntegrationRun.self, id: id, for: id) {
             [weak self] in
             while !Task.isCancelled {
                 let why: IntegrationStopped
                 do {
                     // Itself, wherever and whenever it runs, as its chats' conversations reach it.
-                    let itself: IntegrationRun = try await system.virtualActors.getActor(
-                        identifiedBy: id, dependency: config)
+                    let itself: IntegrationRun = try await system.virtualActors.getActor(identifiedBy: id)
                     why =
                         switch integration.platform {
                         case .telegram(let access):
@@ -193,4 +194,11 @@ extension IntegrationRun: ConversationFollower {
         guard let serving else { return .missed }
         return await serving.show(event, try ConversationID(conversation))
     }
+}
+
+/// An actor asked for by this id is no integration's run.
+public struct NotAnIntegrationsRun: Error, Codable, Sendable, Equatable, CustomStringConvertible {
+    public let id: VirtualActorID
+
+    public var description: String { "`\(id.rawValue)` is no integration's run" }
 }

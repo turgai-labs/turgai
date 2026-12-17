@@ -63,14 +63,15 @@ struct EvalNode: Sendable {
                     objectsPageDescription: objectsPageDescription, sendsRequests: sendsRequests)
             },
             // What a turn may do is what its scope allows, as on every node.
-            authority: { _ in TurgaiAuthority() }
+            authority: { _ in TurgaiAuthority() },
+            naming: AgentPlace.naming
         )
         let system = await ClusterSystem("eval") { settings in
             settings.bindHost = "127.0.0.1"
             settings.bindPort = PortFinder.findAvailablePort(host: "127.0.0.1")
             settings.autoLeaderElection = .lowestReachable(minNumberOfMembers: 1)
             settings.plugins.install(plugin: ClusterSingletonPlugin())
-            let virtualActors = ClusterVirtualActorsPlugin.configuring(&settings)
+            let virtualActors = ClusterVirtualActorsPlugin.configuring(&settings) { $0.registerSpaceActors() }
             settings.plugins.install(plugin: virtualActors)
             settings.plugins.install(plugin: DiscoveryPlugin())
             settings.propagateCallChain()

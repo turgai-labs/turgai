@@ -106,7 +106,8 @@ private func withAgentNodes(
             return AgentSpawnConfig(agentID: agentID)
         },
         modelSelectionProvider: { _, _ in NonEmpty<[Model]>(Model(id: try AgentModel("ollama/test"), abilities: [.text])) },
-        authority: { _ in TurgaiAuthority() })
+        authority: { _ in TurgaiAuthority() },
+        naming: AgentPlace.naming)
     try await withClusterSystem(
         "objects", store: store, hostsVirtualActors: true, installing: { $0.plugins.install(plugin: agents) }
     ) { objects in

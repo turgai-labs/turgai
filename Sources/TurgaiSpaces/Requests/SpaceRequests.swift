@@ -23,8 +23,6 @@ public distributed actor SpaceRequests {
     public typealias Event = RequestsEvent
     public typealias ActorSystem = ClusterSystem
     public typealias State = RequestsState
-    public typealias Dependency = SpaceID
-
     public var state: RequestsState
 
     public let snapshotting: Snapshotting<RequestsEvent, RequestsState> = .every(
@@ -38,7 +36,9 @@ public distributed actor SpaceRequests {
         !state.hasNotices
     }
 
-    public init(actorSystem: ClusterSystem, dependency space: SpaceID) async throws {
+    /// Its space's, as its id says: the space that owns it.
+    public init(actorSystem: ClusterSystem, id: VirtualActorID) async throws {
+        let space = try SpaceID(of: id)
         self.actorSystem = actorSystem
         self.state = RequestsDecider.initial(space)
         try await actorSystem.journal.register(actor: self, with: Self.persistenceID(for: space))
@@ -54,7 +54,7 @@ public distributed actor SpaceRequests {
 
     /// The requests of the space `space`, wherever and whenever they run.
     static func of(_ space: SpaceID, on actorSystem: ClusterSystem) async throws -> SpaceRequests {
-        try await actorSystem.virtualActors.getActor(identifiedBy: actorID(for: space), dependency: space)
+        try await actorSystem.virtualActors.getActor(identifiedBy: actorID(for: space))
     }
 
     // MARK: Deciding
@@ -152,7 +152,7 @@ public distributed actor SpaceRequests {
         guard state.hasNotices else { return }
         let space = state.space
         await actorSystem.runningActors.keep(
-            SpaceRequests.self, id: Self.actorID(for: space), dependency: space, for: space
+            SpaceRequests.self, id: Self.actorID(for: space), for: space
         ) {
             [weak self] in
             await self?.whenLocal { await $0.carryingOut() }
@@ -198,8 +198,8 @@ public distributed actor SpaceRequests {
     /// How requests that were carrying out what answers change are brought back as a node starts:
     /// they finish it.
     public static let recovery = RunningActors.Recovery.of(
-        SpaceRequests.self, dependency: SpaceID.self, keptFor: SpaceID.self
-    ) { requests, space, _ in
+        SpaceRequests.self, keptFor: SpaceID.self
+    ) { requests, space in
         try await Call.asWork(of: actorID(for: space)) { try await requests.recovered() }
     }
 

@@ -73,35 +73,22 @@ extension ConversationBot {
         return (SpaceAddress(String(context[..<slash])), conversation)
     }
 
-    /// Where `bot`'s agent in the conversation `conversation` of `space` runs.
-    static func agentActor(of bot: Role, in conversation: ConversationID, of space: SpaceAddress) -> VirtualActorID {
-        VirtualActorID("bot", bot.rawValue, in: conversation.address(in: space).id)
-    }
-
     /// `bot`'s agent in the conversation `conversation` of `space`, wherever and whenever it runs.
     public static func agent(
         of bot: Role, in conversation: ConversationID, of space: SpaceAddress, on system: ClusterSystem
     ) async throws -> Agent {
+        // By its one id, where it is among its space's actors: the same that its agent id names,
+        // so Hail and anyone else reach the one agent.
         try await system.virtualActors.getActor(
-            identifiedBy: agentActor(of: bot, in: conversation, of: space),
-            dependency: agentID(of: bot, in: conversation, of: space))
+            identifiedBy: AgentPlace.answering(bot, in: conversation.address(in: space)).id)
     }
 
-    /// `bot` in the conversation `conversation`, wherever and whenever it runs, as its space, which
-    /// `spaceReference` reaches, has it: the space decides what its work may do, and keeps what it
-    /// heard.
+    /// `bot` in the conversation `conversation` of `space`, wherever and whenever it runs: its
+    /// space decides what its work may do, and keeps what it heard.
     public static func of(
-        _ bot: Role, in conversation: ConversationID, reachedBy spaceReference: StoredReference,
-        on system: ClusterSystem
+        _ bot: Role, in conversation: ConversationID, of space: SpaceAddress, on system: ClusterSystem
     ) async throws -> ConversationBot {
-        let space = try spaceReference.space(on: system)
-        let id = actorID(of: bot, in: conversation, of: space)
-        return try await system.virtualActors.getActor(
-            identifiedBy: id,
-            dependency: Config(
-                id: id, name: bot, agent: agentID(of: bot, in: conversation, of: space),
-                agentActor: agentActor(of: bot, in: conversation, of: space), access: spaceReference,
-                memory: spaceReference))
+        try await system.virtualActors.getActor(identifiedBy: actorID(of: bot, in: conversation, of: space))
     }
 }
 

@@ -1371,10 +1371,9 @@ struct TrackChanged: Codable, Sendable, Equatable {
 @VirtualActor
 distributed actor Player {
     typealias ActorSystem = ClusterSystem
-    typealias Dependency = ObjectIdentity
     private var current: Track?
 
-    init(actorSystem: ActorSystem, dependency: ObjectIdentity) async throws {
+    init(actorSystem: ActorSystem) async throws {
         self.actorSystem = actorSystem
     }
 
@@ -1414,10 +1413,9 @@ enum Card: Codable, Sendable, Equatable {
 @VirtualActor
 distributed actor Board {
     typealias ActorSystem = ClusterSystem
-    typealias Dependency = ObjectIdentity
     private var shown: Card?
 
-    init(actorSystem: ActorSystem, dependency: ObjectIdentity) async throws {
+    init(actorSystem: ActorSystem) async throws {
         self.actorSystem = actorSystem
     }
 
@@ -1441,7 +1439,7 @@ distributed actor Board {
 /// finds it by name.
 private func builtIn<Object: VirtualActor>(_ name: String, on actorSystem: ClusterSystem) async throws -> Object {
     let object: Object = try await actorSystem.virtualActors.getActor(
-        identifiedBy: VirtualActorID(rawValue: "builtin/\(name)"), dependency: ObjectIdentity(rawValue: name))
+        identifiedBy: VirtualActorID(rawValue: "builtin/\(name)"))
     await actorSystem.receptionist.checkIn(
         try DiscoverableObject.resolve(id: object.id, using: actorSystem),
         with: .virtualObjects(in: AsAPerson.person.space))

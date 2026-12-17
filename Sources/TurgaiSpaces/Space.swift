@@ -24,8 +24,6 @@ public distributed actor Space {
     public typealias Event = SpaceEvent
     public typealias ActorSystem = ClusterSystem
     public typealias State = SpaceState
-    public typealias Dependency = SpaceID
-
     public var state: SpaceState
     /// Who of its people follow what of it now, as swift-chat's room keeps who's online: kept
     /// nowhere else.
@@ -45,7 +43,9 @@ public distributed actor Space {
         online.isEmpty
     }
 
-    public init(actorSystem: ClusterSystem, dependency id: SpaceID) async throws {
+    /// The space the actor `actor` is: which space it is, its id says.
+    public init(actorSystem: ClusterSystem, id actor: VirtualActorID) async throws {
+        let id = try SpaceID(of: actor)
         self.actorSystem = actorSystem
         self.state = SpaceDecider.initial(id)
         try await actorSystem.journal.register(actor: self, with: Self.persistenceID(for: id))
@@ -82,7 +82,7 @@ public distributed actor Space {
 
     /// The space `id`, wherever and whenever it runs.
     public static func identified(by id: SpaceID, on actorSystem: ClusterSystem) async throws -> Space {
-        try await actorSystem.virtualActors.getActor(identifiedBy: actorID(for: id), dependency: id)
+        try await actorSystem.virtualActors.getActor(identifiedBy: actorID(for: id))
     }
 
     /// The space whose own actor `address` is, as what it owns reaches it: refused for an address

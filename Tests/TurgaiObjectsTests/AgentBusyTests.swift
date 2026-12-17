@@ -29,7 +29,8 @@ struct AgentBusyTests {
             spawnConfigProvider: { AgentSpawnConfig(agentID: $0) },
             modelEndpointProvider: { _, _ in endpoint },
             modelSelectionProvider: { _, _ in NonEmpty<[Model]>(Model(id: try AgentModel("ollama/test"), abilities: [.text])) },
-            authority: { _ in TurgaiAuthority() })
+            authority: { _ in TurgaiAuthority() },
+            naming: AgentPlace.naming)
         try await withClusterSystem(
             "probe", store: MemoryEventStore(), hostsVirtualActors: true,
             installing: { $0.plugins.install(plugin: agents) }

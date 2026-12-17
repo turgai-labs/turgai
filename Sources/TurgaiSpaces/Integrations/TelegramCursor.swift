@@ -47,13 +47,6 @@ public distributed actor TelegramCursor {
     public typealias ActorSystem = ClusterSystem
     public typealias Event = TelegramCursorEvent
     public typealias State = TelegramCursorState
-    public typealias Dependency = Address
-
-    /// Whose cursor it is: an integration of a space.
-    public struct Address: Codable, Sendable, Hashable {
-        public let space: SpaceID
-        public let integration: IntegrationID
-    }
 
     public var state = TelegramCursorState()
 
@@ -63,11 +56,17 @@ public distributed actor TelegramCursor {
     /// It sleeps whenever no one uses it: how far its integration has read is in its journal.
     public func shouldDeactivate() async -> Bool { true }
 
-    public init(actorSystem: ClusterSystem, dependency address: Address) async throws {
+    /// The cursor of the integration its id names, of the space that owns it:
+    /// `/space/S/integration/I/cursor/telegram`.
+    public init(actorSystem: ClusterSystem, id: VirtualActorID) async throws {
+        guard let steps = id.steps, steps.count == 3, steps[1].kind == "integration", steps[2].kind == "cursor",
+            let integration = IntegrationID(steps[1].name)
+        else { throw NotAnIntegrationsRun(id: id) }
+        let space = try SpaceID(of: id)
         self.actorSystem = actorSystem
         try await actorSystem.journal.register(
             actor: self,
-            with: "turgai-telegram-cursor-\(address.space.rawValue.uuidString)/\(address.integration)")
+            with: "turgai-telegram-cursor-\(space.rawValue.uuidString)/\(integration)")
     }
 
     /// The cursor of `integration`, one of `space`'s.
@@ -76,8 +75,7 @@ public distributed actor TelegramCursor {
     {
         try await actorSystem.virtualActors.getActor(
             identifiedBy: VirtualActorID(
-                "cursor", "telegram", in: .owned(by: space.address, "integration", integration.description)),
-            dependency: Address(space: space, integration: integration))
+                "cursor", "telegram", in: .owned(by: space.address, "integration", integration.description)))
     }
 
     /// How far it has read.

@@ -18,7 +18,8 @@ struct HailRuntimeTests {
             modelSelectionProvider: { _, _ in
                 NonEmpty<[Model]>(Model(id: try AgentModel("ollama/test"), abilities: [.text]))
             },
-            authority: { _ in FullAuthority() }
+            authority: { _ in FullAuthority() },
+            naming: .byItsAgentID
         )
 
         guard let compactor = await plugin.contextCompactor as? SlidingWindowCompactor else {

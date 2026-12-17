@@ -21,14 +21,12 @@ extension Space {
 
     /// Its conversation `id`, which only it reaches.
     func conversation(_ id: ConversationID) async throws -> Conversation {
-        try await Conversation.identified(
-            by: id, reachedBy: try await state.id.reference(on: actorSystem), on: actorSystem)
+        try await Conversation.identified(by: id, in: state.id.address, on: actorSystem)
     }
 
     /// Its bot `bot`, in its conversation `id`: a participant there of its own.
     func bot(_ bot: TurgaiAgents.BotID, in id: ConversationID) async throws -> ConversationBot {
-        try await ConversationBot.of(
-            Role(bot.role), in: id, reachedBy: try await state.id.reference(on: actorSystem), on: actorSystem)
+        try await ConversationBot.of(Role(bot.role), in: id, of: state.id.address, on: actorSystem)
     }
 
     /// Its bot `bot` in its conversation `id` from now on: the bot follows it, as its room.

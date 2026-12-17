@@ -29,13 +29,8 @@ public distributed actor DynamicObjects {
     public typealias ActorSystem = ClusterSystem
     public typealias Event = DynamicObjectsEvent
     public typealias State = DynamicObjectsState
-    public typealias Dependency = Config
 
     /// Whose they are: the space, and what reaches it, wherever and whenever it runs.
-    public struct Config: Codable, Hashable, Sendable {
-        public let spaceReference: StoredReference
-    }
-
     public var state = DynamicObjectsState()
 
     public let snapshotting: Snapshotting<DynamicObjectsEvent, DynamicObjectsState> = .every(
@@ -55,10 +50,13 @@ public distributed actor DynamicObjects {
     /// resolved and checked is read again.
     public func shouldDeactivate() async -> Bool { true }
 
-    public init(actorSystem: ClusterSystem, dependency: Config) async throws {
+    /// The types and objects of the space that owns it, as its id says. Its space it asks its
+    /// node's `spaces` for.
+    public init(actorSystem: ClusterSystem, id: VirtualActorID, spaces: Spaces) async throws {
+        guard let owned = id.owned, owned.kind == "objects" else { throw NotAnObject(id: id) }
         self.actorSystem = actorSystem
-        self.home = try dependency.spaceReference.space(on: actorSystem)
-        self.spaceReference = dependency.spaceReference
+        self.home = owned.space
+        self.spaceReference = try await spaces.space(at: owned.space, on: actorSystem)
         try await actorSystem.journal.register(actor: self, with: Self.persistenceID(for: home))
     }
 
@@ -66,9 +64,7 @@ public distributed actor DynamicObjects {
     package static func of(reachedBy spaceReference: StoredReference, on system: ClusterSystem) async throws
         -> DynamicObjects
     {
-        try await system.virtualActors.getActor(
-            identifiedBy: actorID(for: try spaceReference.space(on: system)),
-            dependency: Config(spaceReference: spaceReference))
+        try await system.virtualActors.getActor(identifiedBy: actorID(for: try spaceReference.space(on: system)))
     }
 
     static func actorID(for space: SpaceAddress) -> VirtualActorID {
