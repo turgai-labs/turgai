@@ -1034,7 +1034,7 @@ struct ChatOpeningTests {
         }
         #expect(store.state.messageList == .loading)
         await store.send(
-            .received(LiveEvent(payload: .conversation(ConversationShown(conversationID: trip, participants: [], messages: []))))
+            .received(LiveEvent(payload: .conversation(ConversationShown(conversationID: trip, participants: [], messages: MessagePage(messages: [], hasEarlier: false)))))
         ) {
             $0.open.history = .loaded(ChatFeature.History(messages: [], today: Date(timeIntervalSince1970: 3)))
         }

@@ -115,6 +115,8 @@ public enum LiveRequest: Equatable, Sendable {
     case deleteConversation(ConversationID, of: SpaceID)
     /// The reply the conversation of the space is working on stopped; everything said in it stays.
     case stopConversation(ConversationID, of: SpaceID)
+    /// What was said in the conversation of the space before the message `before`: a page of it.
+    case messages(in: ConversationID, of: SpaceID, before: MessageID)
     /// The schedule with this name in the space's chat changed, by whoever made it or someone who
     /// manages the space's tasks.
     case changeSchedule(in: TaskListing.Chat, of: SpaceID, named: String, ScheduleChange)
@@ -138,6 +140,8 @@ public enum LiveResponse: Equatable, Sendable {
     indirect case joined(LiveEvent)
     /// What's remembered about the person.
     case memory(MemorySummary)
+    /// A page of what's been said in a conversation.
+    case messages(MessagePage)
     /// It couldn't be done, and why.
     case failed(ChatError)
 }
@@ -149,6 +153,7 @@ extension LiveResponse: CustomStringConvertible {
         case .ok: "ok"
         case .joined(let now): "joined \(now.type.rawValue)"
         case .memory: "memory"
+        case .messages(let page): "messages \(page.messages.count)"
         case .failed(let error): "failed \(error.code)"
         }
     }
@@ -168,6 +173,7 @@ extension LiveRequest {
         case leaveConversation = "conversation.leave"
         case deleteConversation = "conversation.delete"
         case stopConversation = "conversation.stop"
+        case messages = "conversation.messages"
         case changeSchedule = "schedule.change"
         case cancelReminder = "reminder.cancel"
         case actOnPage = "page.act"
@@ -187,6 +193,7 @@ extension LiveRequest {
         case .leaveConversation: .leaveConversation
         case .deleteConversation: .deleteConversation
         case .stopConversation: .stopConversation
+        case .messages: .messages
         case .changeSchedule: .changeSchedule
         case .cancelReminder: .cancelReminder
         case .actOnPage: .actOnPage

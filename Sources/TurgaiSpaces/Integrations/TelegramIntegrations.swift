@@ -149,12 +149,40 @@ actor SpaceChats<Provider: IntegrationProvider> {
     /// there, when it must arrive, or once it's on its way. A chat that isn't its isn't followed.
     func show(_ event: OutboundEvent, in conversationID: ConversationID) async -> Told {
         guard conversationID.channel == channel else { return .unfollowed }
-        guard let showing = Showing(event) else { return .taken }
+        guard let showing = shown(of: event) else { return .taken }
         switch await provider.show(showing, in: ChatID(rawValue: conversationID.externalAddress.rawValue)) {
         case .shown: return .taken
         case .missed: return .missed
         case .noSuchChat: return .unfollowed
         }
+    }
+
+    /// The answers its bots are writing, by the message each will be: what each answers, as its
+    /// text said when it started.
+    private var writing: [MessageID: AnswerID] = [:]
+
+    /// What its chat shows of `event`: a bot's answer as far as it's written, under what it
+    /// answers, as the answer's text said once, when it started; anything else as it is.
+    private func shown(of event: OutboundEvent) -> Showing? {
+        switch event {
+        case .frame(_, let frame, let message, 0, .bot):
+            switch frame {
+            case .start(let header):
+                writing[message] = header.about?.replyingTo.first.map(AnswerID.init)
+                return nil
+            case .chunk(let text):
+                return writing[message].map { .preview($0, text: String(decoding: text, as: UTF8.self)) }
+            case .end:
+                return nil
+            }
+        case .said(let message):
+            writing[message.id] = nil
+        case .withdrawn(_, let message, _, _):
+            writing[message] = nil
+        default:
+            break
+        }
+        return Showing(event)
     }
 
     /// Something of its own told to the chat `conversationID`: a command's answer, or a greeting.
@@ -389,9 +417,6 @@ extension Showing {
                         buttons: message.actions.map { ChatButton(label: $0.label, command: $0.command) })
                 }
             }
-        case .writing(_, let message, .bot):
-            guard let answering = message.replyingTo.first, case .text(let text) = message.content else { return nil }
-            self = .preview(AnswerID(answering), text: text)
         case .withdrawn(_, _, let replyingTo, .bot):
             guard let answering = replyingTo.first else { return nil }
             self = .ended(AnswerID(answering))
@@ -401,7 +426,7 @@ extension Showing {
             self = .answered(request, answer)
         case .reset:
             self = .emptied
-        case .writing, .withdrawn, .seen, .stopped, .joined, .left, .deleted:
+        case .frame, .withdrawn, .seen, .stopped, .joined, .left, .deleted:
             return nil
         }
     }

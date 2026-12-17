@@ -46,12 +46,14 @@ public enum Following: Hashable, Codable, Sendable {
     case disconnect
 }
 
-/// What a participant sends to a conversation: what a follower sends; something they say in it, or
-/// are writing, or stopped writing; or that they read one of its messages.
+/// What a participant sends to a conversation: what a follower sends; something they say in it; a
+/// frame of a message they're making, or that it won't come; or that they read one of its messages.
 public enum ConversationMessage: Hashable, Codable, Sendable {
     case join
     case message(Said)
-    case writing(Writing)
+    /// A frame of the message `of` they're making, under the id it'll be said with: of its part
+    /// `part`. Its text is its first part; what else it has, such as its sound, comes after.
+    case frame(Frame, of: MessageID, part: Int)
     case withdrawn(MessageID)
     case seen(MessageID)
     case disconnect
@@ -64,38 +66,57 @@ public enum MessageKind: String, Hashable, Codable, Sendable {
     case spoken
 }
 
-/// A message a participant is making, as far as it's made: under the id it'll be said with. No
-/// one keeps it: whoever follows the conversation takes it as it comes.
-public struct Writing: Hashable, Codable, Sendable {
-    /// What a message being made has so far, or has more of.
-    public enum Content: Hashable, Codable, Sendable {
-        /// Its text so far, whole: it takes the place of what came before.
-        case text(String)
-        /// The first bytes of what it has that isn't text, such as what's said aloud, what they
-        /// are, as a media type says it, and whether they're all of it: as a WebSocket's first
-        /// frame of a message.
-        case bytes(Data, of: String, final: Bool)
-        /// More bytes of what its first bytes began, and whether they're the last.
-        case continuation(Data, final: Bool)
+/// One frame of a part of a message being made, as a WebSocket's frames are, with what a WebSocket
+/// leaves to whoever uses it: the part starts, saying what it is; its chunks follow; and it ends.
+/// No one keeps it: whoever follows the conversation takes it as it comes.
+public enum Frame: Hashable, Codable, Sendable {
+    /// The part begins: what it is.
+    case start(Header)
+    /// More of it.
+    case chunk(Data)
+    /// It's all there.
+    case end
+}
+
+/// What a part of a message is, said once, as it starts: how its chunks read, and, with the
+/// message's first part, what the message is.
+public struct Header: Hashable, Codable, Sendable {
+    /// What its chunks are, as a media type says it. Of text, each chunk is all of the text so far,
+    /// and takes the place of the one before; of anything else, each adds to those before.
+    public let mediaType: String
+    /// What the message is: said with its first part, and not again.
+    public let about: About?
+
+    public init(_ mediaType: String, about: About? = nil) {
+        self.mediaType = mediaType
+        self.about = about
     }
 
-    public let id: MessageID
+    /// Text, in UTF-8.
+    public static let text = "text/plain;charset=utf-8"
+
+    /// Whether its chunks are text: each all of it so far.
+    public var isText: Bool { mediaType.lowercased().hasPrefix("text/") }
+}
+
+/// What a message being made is: how it's made, whom it names, what it answers, and who's making
+/// it, by name, as wherever it's made names them.
+public struct About: Hashable, Codable, Sendable {
     public let kind: MessageKind
-    public let content: Content
     /// Whom it names: none for no one in particular.
     public let to: Set<Participant>
     /// What it answers: none for something new.
     public let replyingTo: [MessageID]
+    public let author: MessageAuthor?
 
     public init(
-        id: MessageID, kind: MessageKind = .written, content: Content, to: Set<Participant> = [],
-        replyingTo: [MessageID] = []
+        kind: MessageKind = .written, to: Set<Participant> = [], replyingTo: [MessageID] = [],
+        author: MessageAuthor? = nil
     ) {
-        self.id = id
         self.kind = kind
-        self.content = content
         self.to = to
         self.replyingTo = replyingTo
+        self.author = author
     }
 }
 

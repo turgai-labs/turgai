@@ -61,4 +61,33 @@ struct ConversationTests {
             try record.saying(said(by: .person(.ann), "pasta?", to: [.person(.cat)]))
         }
     }
+
+    /// What's been said is read a page at a time: the last messages, then those before the first of
+    /// a page, until none was said before; nothing before a message that wasn't said in it.
+    @Test
+    func whatsSaidIsReadInPagesFromItsEnd() throws {
+        var record = ConversationState(conversationID: conversationID)
+        for event in try record.starting(with: .bot(), by: .ann) { record.apply(event) }
+        let said = (1...5).map { number in
+            Message(
+                conversationID: conversationID, by: .participant(.person(.ann)), text: "\(number)",
+                at: Date(timeIntervalSince1970: Double(number)))
+        }
+        for message in said {
+            for event in try record.saying(message) { record.apply(event) }
+        }
+
+        let last = record.page(limit: 2)
+        #expect(last.messages.map(\.text) == ["4", "5"])
+        #expect(last.hasEarlier)
+        let before = record.page(before: last.messages.first?.id, limit: 2)
+        #expect(before.messages.map(\.text) == ["2", "3"])
+        #expect(before.hasEarlier)
+        let first = record.page(before: before.messages.first?.id, limit: 2)
+        #expect(first.messages.map(\.text) == ["1"])
+        #expect(!first.hasEarlier)
+        // All of it, when it's shorter than a page.
+        #expect(record.page(limit: 50) == MessagePage(messages: said, hasEarlier: false))
+        #expect(record.page(before: MessageID(), limit: 2) == MessagePage(messages: [], hasEarlier: false))
+    }
 }

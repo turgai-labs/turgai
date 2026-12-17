@@ -356,17 +356,24 @@ struct ReplyPieces: Equatable, Sendable {
             replies = Task { [weak self] in
                 for await event in await webSocketClient.events() where event.conversationID == conversation {
                     switch (event.payload, plays) {
+                    // A bot's answer starts: what it is, said once, with its first part.
+                    case (.frame(_, .start(let header), let id, _), _) where header.about?.author?.kind == .agent:
+                        await self?.answers(id)
                     // Words that answer are spoken as they're written, and their rest once they're said.
-                    case (.writing(_, let making), .words) where making.author?.kind == .agent:
-                        if case .text(let text) = making.content { await self?.replied(.soFar(text)) }
+                    case (.frame(_, .chunk(let text), let id, 0), .words):
+                        if await self?.isAnswer(id) == true {
+                            await self?.replied(.soFar(String(decoding: text, as: UTF8.self)))
+                        }
                     case (.message(_, let message), .words) where message.author?.kind == .agent:
                         await self?.replied(.whole(message.text))
-                    // A voice that answers is played as it comes, to its end once the answer's said.
-                    case (.writing(_, let making), .voice) where making.author?.kind == .agent:
-                        switch making.content {
-                        case .bytes(let bytes, let type, _): await self?.play(bytes, of: type)
-                        case .continuation(let bytes, _): await self?.play(bytes, of: nil)
-                        case .text: break
+                    // A voice that answers is played as it comes, to its end once the answer's said:
+                    // its sound says what it is as it starts.
+                    case (.frame(_, let frame, let id, let part), .voice) where part != 0:
+                        guard await self?.isAnswer(id) == true else { break }
+                        switch frame {
+                        case .start(let header): await self?.sounds(as: header.mediaType)
+                        case .chunk(let bytes): await self?.play(bytes)
+                        case .end: break
                         }
                     case (.message(_, let message), .voice) where message.author?.kind == .agent:
                         await self?.saidAll()
@@ -390,16 +397,18 @@ struct ReplyPieces: Equatable, Sendable {
             self.voice = voice
             return Task {
                 do {
-                    // The first stretch says what the bytes are; the rest continue it.
+                    // Their voice starts once, saying what it is and that it's spoken; each stretch
+                    // follows as a chunk. It's the message's sound: the part after its text.
                     var begun = false
                     for await stretch in microphone {
-                        let content: TurgaiModels.Writing.Content =
-                            begun
-                            ? .continuation(stretch.bytes, final: false)
-                            : .bytes(stretch.bytes, of: stretch.mediaType, final: false)
-                        begun = true
-                        try await webSocketClient.send(
-                            .writing(TurgaiModels.Writing(id: voice, kind: .spoken, content: content), in: conversation))
+                        if !begun {
+                            try await webSocketClient.send(
+                                .frame(
+                                    .start(Header(stretch.mediaType, about: About(kind: .spoken))), of: voice, part: 1,
+                                    in: conversation))
+                            begun = true
+                        }
+                        try await webSocketClient.send(.frame(.chunk(stretch.bytes), of: voice, part: 1, in: conversation))
                     }
                     continuation.finish()
                 } catch {
@@ -451,8 +460,17 @@ struct ReplyPieces: Equatable, Sendable {
 
         /// `bytes` of the bot's voice, which are `type` when they're its first, played after what's
         /// playing of it, or as its start.
-        private func play(_ bytes: Data, of type: String?) async {
-            if let type { soundType = type }
+        /// The bot's messages being made, which answer: those whose first part said a bot makes them.
+        private var answers: Set<MessageID> = []
+
+        private func answers(_ message: MessageID) { answers.insert(message) }
+
+        private func isAnswer(_ message: MessageID) -> Bool { answers.contains(message) }
+
+        /// The bot's voice is `type` from now on, as its sound said when it started.
+        private func sounds(as type: String) { soundType = type }
+
+        private func play(_ bytes: Data) async {
             guard let audio, let soundType, let stretch = AudioChunk(bytes, of: soundType) else { return }
             if let sound {
                 sound.yield(stretch)
@@ -559,14 +577,12 @@ struct ReplyPieces: Equatable, Sendable {
             sound?.finish()
             sound = nil
             soundType = nil
+            answers = []
             pieces = ReplyPieces()
-            // The voice has ended: its last frame says so.
+            // The voice has ended: it says so.
             if let voice, let chat {
                 do {
-                    try await chat.connection.send(
-                        .writing(
-                            TurgaiModels.Writing(id: voice, kind: .spoken, content: .continuation(Data(), final: true)),
-                            in: chat.conversation))
+                    try await chat.connection.send(.frame(.end, of: voice, part: 1, in: chat.conversation))
                 } catch {
                     log.error("The conversation wasn't told the voice ended: \(error, privacy: .public)")
                 }

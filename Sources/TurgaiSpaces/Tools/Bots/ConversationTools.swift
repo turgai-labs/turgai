@@ -45,6 +45,15 @@ public enum ConversationTools {
             tools += Telegram(fetch: { try await run.attachment($0) }).tools
         }
         var pages: any ToolPages = NoToolPages()
+        // What's been said in its conversation, to read back: pages it opens from a link.
+        var history: ConversationHistory?
+        if let (space, conversation) = place, let actorSystem {
+            history = ConversationHistory(
+                of: conversation, in: try SpaceID(space),
+                for: .bot(TurgaiConversations.BotID(rawValue: context.agentID.role.rawValue)), on: actorSystem)
+            tools.append(ConversationHistory.link)
+        }
+        if let history { pages = history }
         // The person the agent works for: in a conversation, whoever its turn answers. One asked
         // as an object works for no one person.
         let owner: TurgaiPeople.UserID?
@@ -59,11 +68,11 @@ public enum ConversationTools {
             // Its space lists what's in it, its other bots among them: never itself.
             let session = try await ObjectSession(
                 in: try SpaceID(space), actorSystem: actorSystem, asking: context.agentID.role)
-            // What objects can be: found, listed, made, changed and removed, at the root; and the
-            // objects themselves, each a tool to read it.
+            // What objects can be: found, listed, made, changed and removed, at the root. The
+            // objects themselves aren't: each is a page, reached from the list or a search, with
+            // its actions there, which are called by name all the same.
             tools += try await ObjectTools(session: session).offered()
-            tools += try await session.objectTools()
-            pages = session
+            pages = history.map { CombinedToolPages([$0, session]) } ?? session
             // What's remembered about whoever it answers, as each of their linked persons does too,
             // when there's anything to recall.
             if let owner {

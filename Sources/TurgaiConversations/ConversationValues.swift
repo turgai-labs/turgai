@@ -587,6 +587,34 @@ public struct ConversationState: Hashable, Codable, Sendable {
     }
 }
 
+/// Some of what's been said in a conversation, in order: the messages one read gives, and whether
+/// anything was said before them.
+public struct MessagePage: Hashable, Codable, Sendable {
+    public let messages: [Message]
+    public let hasEarlier: Bool
+
+    public init(messages: [Message], hasEarlier: Bool) {
+        self.messages = messages
+        self.hasEarlier = hasEarlier
+    }
+}
+
+extension ConversationState {
+    /// The last `limit` messages said in it before the message `before`, or the last `limit` said
+    /// when it names none. Nothing before a message that wasn't said in it.
+    public func page(before: MessageID? = nil, limit: Int) -> MessagePage {
+        var earlier = messages[...]
+        if let before {
+            guard let index = messages.firstIndex(where: { $0.id == before }) else {
+                return MessagePage(messages: [], hasEarlier: false)
+            }
+            earlier = messages[..<index]
+        }
+        let page = earlier.suffix(limit)
+        return MessagePage(messages: Array(page), hasEarlier: page.startIndex > messages.startIndex)
+    }
+}
+
 extension Message {
     /// It, its ask answered: no buttons any more.
     func settled() -> Message {
@@ -600,8 +628,8 @@ extension Message {
 public enum OutboundEvent: Hashable, Codable, Sendable {
     /// Something was said in it.
     case said(Message)
-    /// `by` is writing a message in it, as far as it's written: it's said once it's written.
-    case writing(conversationID: ConversationID, Writing, by: Participant)
+    /// A frame of a message `by` is making in it: it's said once it's made.
+    case frame(conversationID: ConversationID, Frame, of: MessageID, part: Int, by: Participant)
     /// `by` stopped making a message, which answered `replyingTo`, without saying it.
     case withdrawn(conversationID: ConversationID, MessageID, replyingTo: [MessageID], by: Participant)
     /// `participant` read the message `message`.
@@ -625,7 +653,7 @@ extension OutboundEvent {
     public var conversationID: ConversationID {
         switch self {
         case .said(let message): message.conversationID
-        case .writing(let conversation, _, _), .withdrawn(let conversation, _, _, _), .seen(let conversation, _, _),
+        case .frame(let conversation, _, _, _, _), .withdrawn(let conversation, _, _, _), .seen(let conversation, _, _),
             .settled(let conversation, _, _, _), .stopped(let conversation, _),
             .joined(let conversation, _), .left(let conversation, _), .reset(let conversation),
             .deleted(let conversation):

@@ -26,8 +26,12 @@ struct AnsweringTests {
 
     /// What the agent says it was given: `round`, in its turn `turn`.
     private func received(_ round: Round, in turn: String) throws -> AgentRunUpdate<AgentReply> {
-        guard case .content(let content) = try round.input.frame else { throw EmptyText() }
-        return update(.received(AgentHistory.Input(id: round.input.id, content: content, at: at), at: at), of: turn)
+        // What the agent took of it, whole: its words, after what's said about it.
+        guard let message = message(of: round) else { throw EmptyText() }
+        let input = try round.input
+        let words = try Content(message.text)
+        let content = input.header.about.map { Content(.structured($0)).appending(words) } ?? words
+        return update(.received(AgentHistory.Input(id: input.id, content: content, at: at), at: at), of: turn)
     }
 
     private func message(of round: Round) -> Round.Message? {
@@ -140,6 +144,12 @@ struct AnsweringTests {
 
         let bobs = said("what about me?", by: .bob)
         #expect(Answering.place(bobs, in: answering, waiting: []) == .waits)
+        // Something of theirs made another way, spoken while what's written is answered, waits too:
+        // it's answered its own way, aloud when the bot can talk.
+        let spoken = Round(
+            opening: .said(Round.Message(text: "and say it", at: Date(timeIntervalSince1970: 2), kind: .spoken)),
+            behalf: .ann)
+        #expect(Answering.place(spoken, in: answering, waiting: []) == .waits)
         #expect(Answering.place(bobs, in: answering, waiting: [bobs]) == .known)
     }
 

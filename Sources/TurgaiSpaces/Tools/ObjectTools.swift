@@ -947,17 +947,23 @@ extension ObjectSession {
     /// The tool list is the list of objects, all of them: a runtime too big for a model's context
     /// is one that model doesn't fit.
     public func objectTools() async throws -> [any HailCore.Tool] {
-        var handles = try await yourObjects()
-        for entry in try await entries() {
-            let handle = listed(entry)
-            if !handles.contains(handle) { handles.append(handle) }
-        }
+        let handles = try await handles()
         var tools: [any HailCore.Tool] = []
         for handle in handles {
             tools.append(try await pageLink(handle))
             tools += await actionTools(of: handle, naming: .asObject)
         }
         return tools
+    }
+
+    /// Every object here, by its handle: the ones made for you first, then the rest.
+    func handles() async throws -> [ObjectID] {
+        var handles = try await yourObjects()
+        for entry in try await entries() {
+            let handle = listed(entry)
+            if !handles.contains(handle) { handles.append(handle) }
+        }
+        return handles
     }
 
     /// The tool that reads an object: what it holds now, and what it takes, after which its actions
@@ -1484,6 +1490,17 @@ extension ObjectSession: ToolPages {
         } catch {
             throw .unreachable(String(describing: error))
         }
+    }
+
+    /// Where the tool called `name` is, which a turn doesn't start with: an object's page, for one
+    /// of its actions, called by its handle, as `weather_forecast` is `weather`'s; the objects
+    /// page, for the tool that reads one of them. None for a name no object here has.
+    public func page(linking name: String) async -> ToolPageAddress? {
+        guard let handles = try? await handles() else { return nil }
+        if handles.contains(where: { "object_\($0)" == name }) { return ObjectAddress.objects.address }
+        // The object whose handle it starts with: the longest, when one's handle starts another's.
+        let owner = handles.filter { name.hasPrefix("\($0)_") }.max { $0.description.count < $1.description.count }
+        return owner.map { ObjectAddress.object(handle: $0).address }
     }
 }
 

@@ -7,7 +7,7 @@ extension Workspace.State {
     /// What the speak button shows of the call: nothing going on; listening; the agent at work;
     /// speaking; just ended; or failed.
     var speakButtonShows: SpeakButton.Shows {
-        SpeakButton.Shows(call: callInChat, answering: chat?.open.working != nil || chat?.typing != nil)
+        SpeakButton.Shows(call: callInChat, answering: chat?.open.working.isEmpty == false || chat?.typing != nil)
     }
 
     /// Why the call ended, said over the speak button while its popup's down: none while it didn't fail.
@@ -19,7 +19,7 @@ extension Workspace.State {
     /// What the popup says while they speak.
     var voice: AgentVoice {
         AgentVoice(
-            call: callInChat, messages: chat?.open.messages ?? [], you: chat?.you, working: chat?.open.working,
+            call: callInChat, messages: chat?.open.messages ?? [], you: chat?.you, working: chat?.voiceWorking,
             typing: chat?.typing?.text)
     }
 }

@@ -40,6 +40,11 @@ public distributed actor Space {
         retention: .keepLast(2)
     )
 
+    /// It sleeps while none of its people follow anything of it: who's online is kept only here.
+    public func shouldDeactivate() async -> Bool {
+        online.isEmpty
+    }
+
     public init(actorSystem: ClusterSystem, dependency id: SpaceID) async throws {
         self.actorSystem = actorSystem
         self.state = SpaceDecider.initial(id)

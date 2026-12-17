@@ -124,7 +124,8 @@ package struct LiveConnection: Equatable, Sendable {
                 joined[topic, default: 0] -= 1
                 if joined[topic, default: 0] <= 0 { joined[topic] = nil }
             case .memory, .forgetMemory, .setRemembering, .setPreferences, .archiveSpace, .unarchiveSpace,
-                .leaveConversation, .deleteConversation, .stopConversation, .changeSchedule, .cancelReminder,
+                .leaveConversation, .deleteConversation, .stopConversation, .messages, .changeSchedule,
+                .cancelReminder,
                 .actOnPage, .answerRequest:
                 break
             }

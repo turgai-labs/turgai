@@ -233,7 +233,7 @@ struct SpeakingTests {
 
     /// The conversation as it is when it's joined: no one's said anything in it yet.
     private static func ready(_ id: ConversationID) -> LiveEvent {
-        LiveEvent(payload: .conversation(ConversationShown(conversationID: id, participants: [], messages: [])))
+        LiveEvent(payload: .conversation(ConversationShown(conversationID: id, participants: [], messages: MessagePage(messages: [], hasEarlier: false))))
     }
 
     private static let space = SpaceSummary(

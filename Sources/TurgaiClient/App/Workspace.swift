@@ -252,7 +252,7 @@ package struct Workspace {
         case .read:
             state.wanted = nil
             return .none
-        case .newConversationTapped, .turnTapped, .mentioned, .submitted, .newLineTyped, .markMoved, .sendTapped,
+        case .newConversationTapped, .turnTapped, .earlierReached, .mentioned, .submitted, .newLineTyped, .markMoved, .sendTapped,
             .stopTapped:
             return .none
         }

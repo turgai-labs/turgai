@@ -28,7 +28,7 @@ struct ConversationStartTests {
             let family = try await Space.identified(
                 by: try await madeSpace("Family", by: .ann, bot: helper, on: system), on: system)
             let id = ConversationID(channel: ChannelID("turgai"), externalAddress: .init(UUID().uuidString))
-            await #expect(throws: ConversationRefusal.notStarted) { try await family.messages(of: id, for: .ann) }
+            await #expect(throws: ConversationRefusal.notStarted) { try await family.messages(of: id, before: nil, limit: 50, for: .ann) }
             await #expect(throws: SpaceRefusal.notInIt) { try await family.start(id, with: nil, by: .bob) }
 
             try await family.start(id, with: nil, by: .ann)
@@ -46,7 +46,7 @@ struct ConversationStartTests {
                     ConversationID(channel: ChannelID("turgai"), externalAddress: .init(UUID().uuidString)),
                     with: ghost, by: .ann)
             }
-            await #expect(throws: SpaceRefusal.notInIt) { try await family.messages(of: id, for: .bob) }
+            await #expect(throws: SpaceRefusal.notInIt) { try await family.messages(of: id, before: nil, limit: 50, for: .bob) }
         }
     }
 
@@ -110,7 +110,7 @@ struct ConversationStartTests {
             try await User.identified(by: .ann, on: system).send(
                 .message(Said(text: "pasta tonight?", to: [.person(Person(TurgaiPeople.UserID.bob))])),
                 to: try await family.conversation(id, for: .ann))
-            #expect(try await family.messages(of: id, for: .bob).map(\.text) == ["pasta tonight?"])
+            #expect(try await family.messages(of: id, before: nil, limit: 50, for: .bob).messages.map(\.text) == ["pasta tonight?"])
         }
     }
 

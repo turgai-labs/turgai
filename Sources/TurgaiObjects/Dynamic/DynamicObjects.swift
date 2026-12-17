@@ -51,6 +51,10 @@ public distributed actor DynamicObjects {
     /// Each type's code as the checker read it, read again only when the type's code is another.
     private var checked: [BehaviorID: CheckedScript] = [:]
 
+    /// It sleeps whenever no one uses it: the types and objects are in its journal, and what it
+    /// resolved and checked is read again.
+    public func shouldDeactivate() async -> Bool { true }
+
     public init(actorSystem: ClusterSystem, dependency: Config) async throws {
         self.actorSystem = actorSystem
         self.home = try dependency.spaceReference.space(on: actorSystem)

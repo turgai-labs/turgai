@@ -110,29 +110,34 @@ package struct MessageBubble<Beside: View>: View {
 }
 
 /// A conversation's messages in runs, on the screen's margins: a run's close together, a new run,
-/// from someone else or after a while, apart; under them, what's at their foot. Only the messages in
-/// view are built.
-package struct MessageRuns<Data: RandomAccessCollection, Row: View, Foot: View>: View
+/// from someone else or after a while, apart; over them, what's at their head, and under them, what's
+/// at their foot. Only the messages in view are built.
+package struct MessageRuns<Data: RandomAccessCollection, Row: View, Head: View, Foot: View>: View
 where Data.Element: Identifiable {
     let data: Data
     let position: (Data.Element) -> RunPosition
     let row: (Data.Element) -> Row
+    let head: Head
     let foot: Foot
 
     package init(
         _ data: Data, position: @escaping (Data.Element) -> RunPosition,
-        @ViewBuilder row: @escaping (Data.Element) -> Row, @ViewBuilder foot: () -> Foot
+        @ViewBuilder row: @escaping (Data.Element) -> Row, @ViewBuilder head: () -> Head,
+        @ViewBuilder foot: () -> Foot
     ) {
         self.data = data
         self.position = position
         self.row = row
+        self.head = head()
         self.foot = foot()
     }
 
     package var body: some View {
         // What's at the foot comes after the lazy rows, not as one: a row added at the end of a
         // lazy stack under a bottom anchor can be made and never placed, and the rows go blank.
+        // What's at the head comes before them, the same way.
         VStack(alignment: .leading, spacing: Spacing.medium) {
+            head
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(data) { item in
                     row(item).padding(.top, position(item).gap)

@@ -377,12 +377,67 @@ struct ChatFeatureTests {
             .received(
                 LiveEvent(
                     payload: .conversation(
-                        ConversationShown(conversationID: ConversationID(rawValue: "c"), participants: [], messages: [taken])
+                        ConversationShown(conversationID: ConversationID(rawValue: "c"), participants: [], messages: MessagePage(messages: [taken], hasEarlier: false))
                     )))
         ) {
             $0.open.history = .loaded(ChatFeature.History(messages: [taken], today: Date(timeIntervalSince1970: 2)))
             $0.open.pending = []
         }
+    }
+
+    /// A conversation opens on its last messages. Their top coming into view reads the page before
+    /// the first one it has, and puts it in front, until nothing was said before.
+    @Test
+    func earlierMessagesAreReadAPageAtATime() async {
+        let chat = ConversationID(rawValue: "c")
+        let said = (0..<3).map { number in
+            Message(
+                id: MessageID(rawValue: UUID(number)), text: "\(number)", author: .you,
+                at: Date(timeIntervalSince1970: Double(number)))
+        }
+        let asked = LockIsolated<[LiveRequest]>([])
+        let store = TestStore(initialState: ChatFeature.State(connection: .connected, open: .told(chat))) {
+            ChatFeature()
+        } withDependencies: {
+            $0.date = .constant(Date(timeIntervalSince1970: 9))
+            $0.webSocketClient.request = { ask in
+                asked.withValue { $0.append(ask) }
+                return .messages(MessagePage(messages: [said[0], said[1]], hasEarlier: false))
+            }
+        }
+        let today = Date(timeIntervalSince1970: 9)
+
+        await store.send(
+            .received(
+                LiveEvent(
+                    payload: .conversation(
+                        ConversationShown(
+                            conversationID: chat, participants: [],
+                            messages: MessagePage(messages: [said[2]], hasEarlier: true)))))
+        ) {
+            $0.open.history = .loaded(ChatFeature.History(messages: [said[2]], today: today, earlier: .unread))
+        }
+        #expect(store.state.earlier == .unread)
+
+        await store.send(.view(.earlierReached)) {
+            $0.open.history = .loaded(ChatFeature.History(messages: [said[2]], today: today, earlier: .reading))
+        }
+        await store.receive(\.earlierRead) {
+            $0.open.history = .loaded(ChatFeature.History(messages: said, today: today, earlier: .none))
+        }
+        #expect(asked.value == [.messages(in: chat, of: store.state.space.id, before: said[2].id)])
+
+        // Opened again once the connection is back, what was read back stays in front.
+        await store.send(
+            .received(
+                LiveEvent(
+                    payload: .conversation(
+                        ConversationShown(
+                            conversationID: chat, participants: [],
+                            messages: MessagePage(messages: [said[2]], hasEarlier: true)))))
+        )
+        #expect(store.state.open.messages == said)
+        #expect(store.state.earlier == .none)
     }
 
     @Test
@@ -496,14 +551,19 @@ struct ChatFeatureTests {
         await store.send(
             .received(
                 LiveEvent(
-                    payload: .conversation(ConversationShown(conversationID: chatDinner, participants: [], messages: [asked])))))
+                    payload: .conversation(ConversationShown(conversationID: chatDinner, participants: [], messages: MessagePage(messages: [asked], hasEarlier: false))))))
         let reply = MessageID()
         let said = store.state.said
+        // Its text starts, saying what the message is, once; then comes whole each time.
+        await store.send(
+            .received(
+                LiveEvent(payload: .frame(conversationID: chatDinner, .start(Header(Header.text, about: About())), of: reply, part: 0))))
+        #expect(store.state.typing == nil)
         for words in ["Pasta", "Pasta at", "Pasta at eight"] {
             await store.send(
                 .received(
                     LiveEvent(
-                        payload: .writing(conversationID: chatDinner, Writing(id: reply, content: .text(words))))))
+                        payload: .frame(conversationID: chatDinner, .chunk(Data(words.utf8)), of: reply, part: 0))))
             #expect(store.state.said == said)
             #expect(store.state.typing?.text == words)
         }
@@ -665,6 +725,46 @@ struct ShownMessageTests {
     /// The reply being typed is its own row, under the id it's said with, typing until it's said:
     /// then it's a said row with that id, there once, saying when. Before it's typed, what the
     /// agent does shows instead.
+    /// What a bot is doing is shown as the bot says it, and is its own: another bot's doesn't end
+    /// it, and nothing said or written in the conversation does. Idle, it's shown no more.
+    @Test
+    func aBotsStatusIsItsOwn() async {
+        let chat = ConversationID(rawValue: "c")
+        let (inkling, turgai) = (ParticipantRef(kind: .agent, id: "inkling"), ParticipantRef(kind: .agent, id: "turgai"))
+        let store = TestStore(initialState: ChatFeature.State(connection: .connected, open: .told(chat))) {
+            ChatFeature()
+        } withDependencies: {
+            $0.date = .constant(Date(timeIntervalSince1970: 9))
+        }
+        store.exhaustivity = .off
+        func status(_ status: ParticipantStatus, by bot: ParticipantRef) -> ChatFeature.Action {
+            .received(LiveEvent(payload: .status(conversationID: chat, by: bot, status: status)))
+        }
+
+        await store.send(status(.thinking, by: inkling))
+        #expect(store.state.working == "Thinking…")
+        // The other bot has nothing to do: that's its own.
+        await store.send(status(.idle, by: turgai))
+        #expect(store.state.working == "Thinking…")
+        await store.send(status(.working("Using recall…"), by: inkling))
+        #expect(store.state.working == "Using recall…")
+        await store.send(status(.typing, by: inkling))
+        #expect(store.state.working == "Typing…")
+        // What it says doesn't change what it's doing: it says so itself.
+        await store.send(
+            .received(
+                LiveEvent(
+                    payload: .message(
+                        conversationID: chat,
+                        message: Message(
+                            id: MessageID(), text: "Fine, thanks.",
+                            author: ParticipantSummary(kind: .agent, id: "inkling", name: "Inkling"),
+                            at: Date(timeIntervalSince1970: 9))))))
+        #expect(store.state.working == "Typing…")
+        await store.send(status(.idle, by: inkling))
+        #expect(store.state.working == nil)
+    }
+
     @Test
     func theReplyBeingTypedIsTheMessageItBecomes() {
         let asked = on(hour: 14)
@@ -680,7 +780,8 @@ struct ShownMessageTests {
         #expect(state.typing?.id == reply)
         #expect(state.typing?.text == "Here")
         #expect(state.typing?.caption == "typing…")
-        #expect(state.working == nil)
+        // What it's doing is the bot's to say: its words showing doesn't end it.
+        #expect(state.working == "Using search…")
 
         let said = on(hour: 14, minute: 1)
         state.open.told.append(Message(id: reply, text: "Here's one.", at: said))

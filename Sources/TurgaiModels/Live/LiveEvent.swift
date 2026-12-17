@@ -11,7 +11,7 @@ public enum LiveEventKind: String, Codable, Sendable {
     case participantJoined = "participant.joined"
     case participantLeft = "participant.left"
     case message
-    case writing
+    case frame
     case status
     case withdrawn
     case seen
@@ -55,9 +55,9 @@ public struct LiveEvent: Codable, Equatable, Sendable {
         case participantLeft(conversationID: ConversationID, ParticipantRef)
         /// Something was said in it, by anyone in it.
         case message(conversationID: ConversationID, message: Message)
-        /// A message is being made in it, as far as it's made: it comes as a message once it's said,
-        /// under the same id.
-        case writing(conversationID: ConversationID, Writing)
+        /// A frame of the part `part` of the message `of`, being made in it: it comes as a message
+        /// once it's said, under the same id.
+        case frame(conversationID: ConversationID, Frame, of: MessageID, part: Int)
         /// `by` is doing what `status` says in it, now: never kept.
         case status(conversationID: ConversationID, by: ParticipantRef, status: ParticipantStatus)
         /// The message `messageID` that was being written won't come: its writer stopped.
@@ -140,7 +140,7 @@ public struct LiveEvent: Codable, Equatable, Sendable {
             case .participantJoined: .participantJoined
             case .participantLeft: .participantLeft
             case .message: .message
-            case .writing: .writing
+            case .frame: .frame
             case .status: .status
             case .withdrawn: .withdrawn
             case .seen: .seen
@@ -189,7 +189,7 @@ public struct LiveEvent: Codable, Equatable, Sendable {
         case conversation
         case ref, memory, preferences, tasks, task, id, space, listing
         case objects, pages, shown, reason, state, conversations, spaces, requests
-        case participant, people, bots, integrations
+        case participant, people, bots, integrations, frame, part, page
     }
 
     public init(from decoder: Decoder) throws {
@@ -211,10 +211,12 @@ public struct LiveEvent: Codable, Equatable, Sendable {
             payload = .message(
                 conversationID: try values.decode(ConversationID.self, forKey: .conversationID),
                 message: try values.decode(Message.self, forKey: .message))
-        case .writing:
-            payload = .writing(
+        case .frame:
+            payload = .frame(
                 conversationID: try values.decode(ConversationID.self, forKey: .conversationID),
-                try values.decode(Writing.self, forKey: .message))
+                try values.decode(Frame.self, forKey: .frame),
+                of: try values.decode(MessageID.self, forKey: .messageID),
+                part: try values.decodeIfPresent(Int.self, forKey: .part) ?? 0)
         case .status:
             payload = .status(
                 conversationID: try values.decode(ConversationID.self, forKey: .conversationID),
@@ -265,6 +267,8 @@ public struct LiveEvent: Codable, Equatable, Sendable {
                 case .ok:
                     if let state = try values.decodeIfPresent(LiveEvent.self, forKey: .state) {
                         .joined(state)
+                    } else if let page = try values.decodeIfPresent(MessagePage.self, forKey: .page) {
+                        .messages(page)
                     } else {
                         try values.decodeIfPresent(MemorySummary.self, forKey: .memory).map(LiveResponse.memory) ?? .ok
                     }
@@ -344,9 +348,11 @@ public struct LiveEvent: Codable, Equatable, Sendable {
         case .message(let conversationID, let message):
             try values.encode(conversationID, forKey: .conversationID)
             try values.encode(message, forKey: .message)
-        case .writing(let conversationID, let message):
+        case .frame(let conversationID, let frame, let message, let part):
             try values.encode(conversationID, forKey: .conversationID)
-            try values.encode(message, forKey: .message)
+            try values.encode(message, forKey: .messageID)
+            try values.encode(part, forKey: .part)
+            try values.encode(frame, forKey: .frame)
         case .status(let conversationID, let by, let status):
             try values.encode(conversationID, forKey: .conversationID)
             try values.encode(by, forKey: .by)
@@ -389,6 +395,9 @@ public struct LiveEvent: Codable, Equatable, Sendable {
             case .joined(let state):
                 try values.encode(LiveResponse.Status.ok, forKey: .status)
                 try values.encode(state, forKey: .state)
+            case .messages(let page):
+                try values.encode(LiveResponse.Status.ok, forKey: .status)
+                try values.encode(page, forKey: .page)
             case .failed(let error):
                 try values.encode(LiveResponse.Status.failed, forKey: .status)
                 try values.encode(error, forKey: .error)

@@ -26,61 +26,54 @@ extension Round.ID {
 }
 
 extension Round {
-    /// What its bot's agent is given for it: what was said, with what's attached and what was so
-    /// when it was; or the admin's answer, said with exactly what it answers.
-    var input: RoundInput {
-        switch opening {
-        case .said(let message): .round(InputID(id), said: RoundInput.Said(message).given)
-        case .answered(let request, let answer):
-            .round(InputID(id), said: GeneratedContent(answer.said(about: request.request)))
-        }
-    }
-}
-
-/// What the agent is given: a round, under the round's id, so one given again isn't answered
-/// twice; or bytes of what someone is saying, as they come.
-enum RoundInput: FrameRepresentable, Identifiable {
-    /// What the agent reads: the words alone, for something said with nothing else to tell.
-    case round(InputID, said: GeneratedContent)
-    case bytes(InputID, Round.Bytes)
-
-    var id: InputID {
-        switch self {
-        case .round(let id, _), .bytes(let id, _): id
-        }
-    }
-
-    var frame: Frame {
-        get throws(EmptyText) {
-            switch self {
-            case .round(_, let said): .content(try Content(answer: said))
-            case .bytes(_, .first(let data, let type, let final)):
-                .bytes(data, of: MediaType(rawValue: type), final: final)
-            case .bytes(_, .more(let data, let final)): .continuation(data, final: final)
+    /// What its bot's agent is given for it, under its id, so one given again isn't answered twice:
+    /// what was said, after what's said about it; or the admin's answer, said with exactly what it
+    /// answers.
+    var input: Hail.Input {
+        get throws {
+            switch opening {
+            case .said(let message):
+                let about = About(message)
+                let text = message.text.trimmed()
+                // Said with no words, as when only something is attached, it's what's said about it.
+                guard !text.isEmpty else {
+                    guard let about else { throw EmptyText() }
+                    return try Hail.Input(id: InputID(id), Content(structured: about))
+                }
+                return try Hail.Input(id: InputID(id), about: about, text)
+            case .answered(let request, let answer):
+                return try Hail.Input(
+                    id: InputID(id), try Content(answer: GeneratedContent(answer.said(about: request.request))))
             }
         }
     }
 }
 
-extension RoundInput {
-    /// Something said, as the agent reads it when there's more to it than its words.
-    @Generable
-    struct Said: Sendable {
-        @Guide(description: "What the person said")
-        let text: String
-        @Guide(description: "What was so when they said it, as their app tells it: how it was said, or what they pointed at")
-        let context: [Fact]?
-        @Guide(description: "What they attached: read one with the tools that take its id")
-        let attachments: [Attachment]?
+/// What's said about something said to a bot, as its agent reads it in front of what was said,
+/// whether that's typed or spoken: none when there's nothing to tell.
+@Generable
+struct About: Sendable {
+    @Guide(description: "Who said it, by name")
+    let from: String?
+    @Guide(description: "What was so when they said it, as their app tells it: how it was said, or what they pointed at")
+    let context: [Fact]?
+    @Guide(description: "What they attached: read one with the tools that take its id")
+    let attachments: [Attachment]?
 
-        /// `message`, as the agent reads it.
-        init(_ message: Round.Message) {
-            text = message.text.trimmed()
-            // Spoken, its answer is heard: the agent is told so with it.
-            let facts = message.context.map(Fact.init) + (message.kind == .spoken ? [Fact(.spoken)] : [])
-            context = facts.isEmpty ? nil : facts
-            attachments = message.attachments.isEmpty ? nil : message.attachments.map(Attachment.init)
-        }
+    /// What's said about `message`.
+    init?(_ message: Round.Message) {
+        self.init(from: message.from, kind: message.kind, context: message.context, attachments: message.attachments)
+    }
+
+    /// What's said about something `from` says, made as `kind` says, with what was so and what's
+    /// attached.
+    init?(from: String?, kind: Round.Kind, context: [Round.Fact] = [], attachments: [TurgaiBots.Attachment] = []) {
+        // Spoken, its answer is heard: the agent is told so with it.
+        let facts = context.map(Fact.init) + (kind == .spoken ? [Fact(.spoken)] : [])
+        guard from != nil || !facts.isEmpty || !attachments.isEmpty else { return nil }
+        self.from = from
+        self.context = facts.isEmpty ? nil : facts
+        self.attachments = attachments.isEmpty ? nil : attachments.map(Attachment.init)
     }
 
     /// Something that was so when a message was said.
@@ -126,11 +119,4 @@ extension Round.Fact {
         description: "Spoken in a voice call, and your reply is read aloud:"
             + " answer simply and naturally, the way you'd say it in conversation,"
             + " in short plain sentences, with no formatting, lists or links.")
-}
-
-extension RoundInput.Said {
-    /// What the agent is given: the words alone when there's nothing else to tell, as typed.
-    var given: GeneratedContent {
-        context == nil && attachments == nil ? GeneratedContent(text) : generatedContent
-    }
 }

@@ -75,7 +75,18 @@ extension WebSocketClient {
         switch try await self.request(request) {
         case .ok, .joined: return
         case .failed(let error): throw LiveSocketError.failed(error)
-        case .memory: throw LiveSocketError.refused
+        case .memory, .messages: throw LiveSocketError.refused
+        }
+    }
+
+    /// What was said in `conversation` of `space` before the message `before`: a page of it.
+    package func messages(
+        in conversation: ConversationID, of space: SpaceID, before: MessageID
+    ) async throws -> MessagePage {
+        switch try await request(.messages(in: conversation, of: space, before: before)) {
+        case .messages(let page): return page
+        case .failed(let error): throw LiveSocketError.failed(error)
+        case .ok, .joined, .memory: throw LiveSocketError.refused
         }
     }
 
@@ -86,7 +97,7 @@ extension WebSocketClient {
         case .joined(let now): return now
         case .ok: return nil
         case .failed(let error): throw LiveSocketError.failed(error)
-        case .memory: throw LiveSocketError.refused
+        case .memory, .messages: throw LiveSocketError.refused
         }
     }
 

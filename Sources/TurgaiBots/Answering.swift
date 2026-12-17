@@ -73,8 +73,6 @@ struct Answering: Equatable, Sendable {
     /// Whether whoever it answers is giving it pieces of what they're saying: it isn't finished
     /// while they are.
     private(set) var given = false
-    /// The agent's turns whose reply has bytes besides its text already.
-    private var sounding: Set<Hail.TurnID> = []
 
     /// Answering started with `round`, which is shown as started as it's taken.
     init(_ round: Round) {
@@ -110,6 +108,8 @@ struct Answering: Equatable, Sendable {
         guard let answering else { return .starts }
         if answering.open.contains(where: { $0.id == round.id }) { return .known }
         guard case .said = round.opening, answering.behalf == round.behalf else { return .waits }
+        // Made another way, it's answered its own way: after this, not within it.
+        guard round.kind == answering.kind else { return .waits }
         return .joins
     }
 
@@ -132,7 +132,7 @@ struct Answering: Equatable, Sendable {
                 // turn's first.
                 let heard = Round(
                     id: round,
-                    opening: .said(Round.Message(id: round.rawValue, text: input.content.asText, at: at, kind: kind)),
+                    opening: .said(Round.Message(id: round.rawValue, text: Self.words(of: input.content), at: at, kind: kind)),
                     behalf: behalf)
                 open.append(heard)
                 turns[update.turn, default: Shown()].rounds.append(round)
@@ -177,19 +177,19 @@ struct Answering: Equatable, Sendable {
 
         case .idle:
             turns[update.turn] = nil
-            sounding.remove(update.turn)
             return open.isEmpty && !given ? [.finish] : []
 
-        case .modelOutputAdded(let part, _, _):
-            // Bytes of the reply besides its text, such as the next stretch of it said aloud: its
-            // room's, as they come, the first saying what they are.
-            guard let round = turns[update.turn]?.rounds.first, case .audio(let audio) = part,
-                case .pcm16(let rate, _) = audio.format, let data = audio.source.data
-            else { return [] }
-            let bytes: Round.Bytes =
-                sounding.insert(update.turn).inserted
-                ? .first(data, of: "audio/pcm;rate=\(rate.hertz)", final: false) : .more(data, final: false)
-            return [.tell(.progress(round, .added(bytes)))]
+        case .modelOutputAdded(let frame, let part, _):
+            // A frame of what the reply has besides its text, such as its sound: its room's, as it
+            // comes.
+            guard let round = turns[update.turn]?.rounds.first else { return [] }
+            let passed: Round.Frame =
+                switch frame {
+                case .start(let header): .start(mediaType: header.mediaType.rawValue)
+                case .chunk(let data): .chunk(data)
+                case .end: .end
+                }
+            return [.tell(.progress(round, .frame(passed, part: part)))]
 
         case .runStarted, .runCompleted, .modelOutputGenerated, .modelOutputDiscarded, .modelOutputPartialUpdated,
             .toolRequested, .toolCompleted, .status, .reasoning:
@@ -216,12 +216,23 @@ struct Answering: Equatable, Sendable {
                 .tell(.progress(round, .step(.toolFinished(name: name, output: output, failure: failure, at: at))))
             ]
         case .reply(let text):
-            return phase(.typing, of: turn, as: round) + [.tell(.progress(round, .partial(text)))]
+            // Its text starts as it's first written, and comes whole each time: its reply's first part.
+            let typing = phase(.typing, of: turn, as: round)
+            let starts: [Effect] = typing.isEmpty ? [] : [.tell(.progress(round, .frame(.start(mediaType: Self.text), part: 0)))]
+            return typing + starts + [.tell(.progress(round, .frame(.chunk(Data(text.utf8)), part: 0)))]
         case .needed(let request):
             return [.ask(request)]
         case .started, .completed:
             return []
         }
+    }
+
+    /// What text is, as a media type says it.
+    static let text = "text/plain;charset=utf-8"
+
+    /// The words of `content`, something said to the agent: its text, without what's said about it.
+    static func words(of content: Content) -> String {
+        content.parts.compactMap { if case .text(let text) = $0 { text.rawValue } else { nil } }.joined(separator: "\n")
     }
 
     /// The turn `turn` shown in `phase`, once, as it gets there.

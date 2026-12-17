@@ -143,21 +143,20 @@ extension Conversation: BotRoom {
     public distributed func hear(_ event: BotEvent, from bot: ConversationBot) async throws {
         let said: ConversationMessage
         switch event {
-        case .progress(let round, .partial(let text)):
-            said = .writing(
-                Writing(
-                    id: try await Self.answer(to: round, by: bot), content: .text(text),
-                    replyingTo: [MessageID(rawValue: round.rawValue)]))
-        case .progress(let round, .added(let bytes)):
-            let content: Writing.Content =
-                switch bytes {
-                case .first(let data, let type, let final): .bytes(data, of: type, final: final)
-                case .more(let data, let final): .continuation(data, final: final)
+        case .progress(let round, .frame(let frame, let part)):
+            // A frame of its answer, as it's made: its text says, as it starts, what the answer is.
+            let passed: TurgaiConversations.Frame =
+                switch frame {
+                case .start(let mediaType):
+                    .start(
+                        TurgaiConversations.Header(
+                            mediaType,
+                            about: part == 0
+                                ? TurgaiConversations.About(replyingTo: [MessageID(rawValue: round.rawValue)]) : nil))
+                case .chunk(let data): .chunk(data)
+                case .end: .end
                 }
-            said = .writing(
-                Writing(
-                    id: try await Self.answer(to: round, by: bot), content: content,
-                    replyingTo: [MessageID(rawValue: round.rawValue)]))
+            said = .frame(passed, of: try await Self.answer(to: round, by: bot), part: part)
         case .started, .progress:
             return
         case .heard(let round):
@@ -260,20 +259,24 @@ extension ConversationBot: ConversationParticipant {
         case .left(_, .bot(bot)), .deleted:
             try await stop(.left)
             return .unfollowed
-        case .writing(_, let message, .person(let person)):
-            // Bytes its agent is given as they come; what's written is read once it's said.
-            let bytes: Round.Bytes
-            switch message.content {
-            case .text: return .read
-            case .bytes(let data, let type, let final): bytes = .first(data, of: type, final: final)
-            case .continuation(let data, let final): bytes = .more(data, final: final)
+        case .frame(_, let frame, let message, let part, .person(let person)):
+            // What someone is making that isn't its text, such as their voice, its agent is given
+            // as it comes, from the start that names it or no one; its text is read once it's said.
+            let behalf = Party.person(UserAddress(person.id))
+            switch frame {
+            case .start(let header):
+                guard !header.isText, try await isItsOwn(saidTo: header.about?.to ?? []) else { return .read }
+                try await take(
+                    .start(mediaType: header.mediaType), of: message.rawValue, part: part, by: behalf,
+                    made: header.about?.kind == .written ? .written : .spoken, from: header.about?.author?.displayName)
+            case .chunk(let data):
+                try await take(.chunk(data), of: message.rawValue, part: part, by: behalf)
+            case .end:
+                try await take(.end, of: message.rawValue, part: part, by: behalf)
             }
-            guard try await isItsOwn(saidTo: message.to) else { break }
-            try await take(
-                bytes, of: message.kind == .spoken ? .spoken : .written, by: .person(UserAddress(person.id)))
         case .withdrawn(_, _, _, .person(let person)):
             try await heardAll(by: .person(UserAddress(person.id)))
-        case .said, .writing, .withdrawn, .seen, .joined, .left:
+        case .said, .frame, .withdrawn, .seen, .joined, .left:
             break
         }
         return .read
@@ -305,6 +308,6 @@ extension Round.Message {
             context: message.context.map {
                 Round.Fact(kind: $0.kind, description: $0.description, reference: $0.reference)
             },
-            at: message.at, kind: message.kind == .spoken ? .spoken : .written)
+            at: message.at, kind: message.kind == .spoken ? .spoken : .written, from: message.author?.displayName)
     }
 }

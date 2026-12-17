@@ -64,6 +64,31 @@ struct PersonListsTests {
         }
     }
 
+    /// A connection that couldn't be told something goes on following: it's told the next thing,
+    /// and what it followed is still its own to leave when it closes.
+    @Test(.timeLimit(.minutes(1)))
+    func aConnectionThatCouldntBeToldStillFollowsUntilItCloses() async throws {
+        try await withClusterSystem("untold", store: MemoryEventStore(), hostsVirtualActors: true, people: []) {
+            system in
+            let family = try await madeSpace("Family", by: .ann, on: system)
+            let ann = try await User.identified(by: .ann, on: system)
+            let heard = Heard()
+            let connection = UserConnection(actorSystem: system) { change in
+                await heard.add(change)
+                // The first thing it's told can't be shown.
+                if await heard.changes.count == 1 { throw CancellationError() }
+            }
+            let tasks = UserTopic.space(family.address, .tasks)
+            #expect(try await ann.follow(tasks, from: connection).following == .started)
+
+            #expect(try await ann.changed(.tasks, in: family.address))
+            #expect(try await ann.changed(.tasks, in: family.address))
+            #expect(await heard.changes(2).count == 2, "it wasn't told again")
+            // Closed, what only it followed is told to whoever closes it.
+            #expect(try await ann.disconnect(connection) == [tasks])
+        }
+    }
+
     /// Their conversations, the one something was last said in first; one they left or that was
     /// deleted isn't theirs. Someone following them is told each change.
     @Test(.timeLimit(.minutes(1)))
