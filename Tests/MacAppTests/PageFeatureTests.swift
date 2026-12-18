@@ -181,7 +181,9 @@ struct PageFeatureTests {
     /// its half; every other size takes the row; rows 12 apart.
     @Test
     func theBoardPlacesWidgetsInTheirCells() {
-        let places = WidgetGrid.places(of: [.small, .medium, .small, .small, .small, .slim], width: 288)
+        let cells = WidgetCells(width: 288)
+        let sizes: [WidgetSize] = [.small, .medium, .small, .small, .small, .slim]
+        let places = WidgetGrid.places(of: sizes.map(cells.frame(of:)), width: 288)
         #expect(
             places == [
                 CGRect(x: 0, y: 0, width: 138, height: 138), CGRect(x: 0, y: 150, width: 288, height: 138),

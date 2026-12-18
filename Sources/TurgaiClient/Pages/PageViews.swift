@@ -124,7 +124,7 @@ private struct PagesLoading: View {
     var body: some View {
         WidgetGrid {
             ForEach(Self.placeholders, id: \.self) { title in
-                Widget(title, size: .small, tone: .surface) { Text(verbatim: title) }.inGrid(.small)
+                Widget(title, size: .small, tone: .surface) { Text(verbatim: title) }
             }
         }
         .redacted(reason: .placeholder)
@@ -161,7 +161,6 @@ private struct PagesGridTiles: View {
         WidgetGrid {
             ForEach(tiles) { placed in
                 PageTile(tile: placed.tile, address: placed.address, zoom: zoom, open: open)
-                    .inGrid(placed.tile.size)
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
             .reorderable()
