@@ -165,8 +165,12 @@ public distributed actor SpaceRequests {
         for id in ordered(Array(state.toShare.keys)) {
             guard let sharing = state.toShare[id] else { continue }
             do {
+                let started = ContinuousClock.now
                 try await Space.identified(by: state.space, on: actorSystem).share(sharing)
                 try await run(.shared(id))
+                actorSystem.log.info(
+                    "What an answer shares shared",
+                    metadata: ["request": "\(id)", "took": "\(ContinuousClock.now - started)"])
             } catch {
                 actorSystem.log.warning(
                     "A space didn't share what an answer shares", metadata: ["request": "\(id)", "error": "\(error)"])
@@ -183,8 +187,11 @@ public distributed actor SpaceRequests {
         for id in ordered(Array(state.untold.keys)) {
             guard let untold = state.untold[id] else { continue }
             // Once is for the calls that waited on it, which spend it; with none, the next work's.
+            let started = ContinuousClock.now
             let waited = await DynamicObject.answered(
                 untold.asker, id, untold.ended, reachedBy: reference, on: actorSystem)
+            actorSystem.log.info(
+                "Who asked told how it ended", metadata: ["request": "\(id)", "took": "\(ContinuousClock.now - started)"])
             do {
                 try await run(.told(id, spent: untold.ended == .granted && waited))
             } catch {

@@ -280,7 +280,7 @@ package struct PagesSheet<Content: View>: View {
 
     package var body: some View {
         content.sheet(item: $store.scope(\.open, action: \.open)) { (page: StoreOf<PageFeature>) in
-            PageSheet(store: page, namespace: zoom)
+            SheetAskingRequests { PageSheet(store: page, namespace: zoom) }
         }
     }
 }

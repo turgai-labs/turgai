@@ -161,7 +161,8 @@ extension ConfirmationDialogState where Action == RequestsFeature.Dialog {
             ButtonState(action: .answer(waiting, .once)) { TextState("Once") }
             ButtonState(action: .answer(waiting, .always)) { TextState("Always") }
             ButtonState(action: .answer(waiting, .everyone)) { TextState("Everyone") }
-            ButtonState(role: .cancel, action: .answer(waiting, .no)) { TextState("No") }
+            // Not its cancel: put away unanswered, it goes on waiting.
+            ButtonState(role: .destructive, action: .answer(waiting, .no)) { TextState("No") }
         } message: {
             TextState(
                 ([problem].compactMap { $0 } + [

@@ -293,6 +293,17 @@ public struct MessageButton: Codable, Equatable, Sendable {
     }
 }
 
+/// How a request a message asks was answered, and by whom.
+public struct RequestAnswer: Codable, Equatable, Sendable {
+    public let answer: AccessAnswer
+    public let by: ParticipantRef
+
+    public init(_ answer: AccessAnswer, by: ParticipantRef) {
+        self.answer = answer
+        self.by = by
+    }
+}
+
 /// Something said in a conversation, by anyone in it.
 public struct Message: Codable, Equatable, Sendable, Identifiable {
     public let id: MessageID
@@ -307,6 +318,8 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public let asking: AccessRequest?
     /// Its buttons: none for most.
     public let buttons: [MessageButton]
+    /// How what it asks was answered, and by whom: none while it waits, or asks nothing.
+    public let answered: RequestAnswer?
     /// Who read it.
     public let seenBy: [ParticipantRef]
     /// When it was said.
@@ -315,8 +328,9 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public init(
         id: MessageID, text: String, author: ParticipantSummary? = nil, to: [ParticipantRef] = [],
         replyingTo: [MessageID] = [], asking: AccessRequest? = nil, buttons: [MessageButton] = [],
-        seenBy: [ParticipantRef] = [], at: Date
+        answered: RequestAnswer? = nil, seenBy: [ParticipantRef] = [], at: Date
     ) {
+        self.answered = answered
         self.id = id
         self.text = text
         self.author = author

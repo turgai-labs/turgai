@@ -64,8 +64,9 @@ public struct LiveEvent: Codable, Equatable, Sendable {
         case withdrawn(conversationID: ConversationID, messageID: MessageID)
         /// `by` read the message `messageID`.
         case seen(conversationID: ConversationID, messageID: MessageID, by: ParticipantRef)
-        /// An admin answered what the request `requestID` asked: its message's buttons go.
-        case settled(conversationID: ConversationID, requestID: UUID, answer: AccessAnswer)
+        /// An admin, `by`, answered what the request `requestID` asked: its message's buttons go, and
+        /// it says how it was answered.
+        case settled(conversationID: ConversationID, requestID: UUID, answer: AccessAnswer, by: ParticipantRef)
         /// Something went wrong: in a conversation, or none.
         case notice(conversationID: ConversationID?, error: ChatError)
         /// The conversations the person is in, as they're listed now, the one something was last
@@ -235,7 +236,8 @@ public struct LiveEvent: Codable, Equatable, Sendable {
             payload = .settled(
                 conversationID: try values.decode(ConversationID.self, forKey: .conversationID),
                 requestID: try values.decode(UUID.self, forKey: .requestID),
-                answer: try values.decode(AccessAnswer.self, forKey: .answer))
+                answer: try values.decode(AccessAnswer.self, forKey: .answer),
+                by: try values.decode(ParticipantRef.self, forKey: .by))
         case .notice:
             payload = .notice(
                 conversationID: try values.decodeIfPresent(ConversationID.self, forKey: .conversationID),
@@ -364,10 +366,11 @@ public struct LiveEvent: Codable, Equatable, Sendable {
             try values.encode(conversationID, forKey: .conversationID)
             try values.encode(messageID, forKey: .messageID)
             try values.encode(by, forKey: .by)
-        case .settled(let conversationID, let requestID, let answer):
+        case .settled(let conversationID, let requestID, let answer, let by):
             try values.encode(conversationID, forKey: .conversationID)
             try values.encode(requestID, forKey: .requestID)
             try values.encode(answer, forKey: .answer)
+            try values.encode(by, forKey: .by)
         case .notice(let conversationID, let error):
             try values.encodeIfPresent(conversationID, forKey: .conversationID)
             try values.encode(error, forKey: .error)
