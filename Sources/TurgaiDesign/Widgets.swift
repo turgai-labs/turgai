@@ -67,57 +67,67 @@ package struct WidgetCells: Equatable, Sendable {
     }
 }
 
-/// Where each widget's size is said, for the grid to place it.
-private struct WidgetSlot: LayoutValueKey {
-    static let defaultValue = WidgetSize.medium
-}
-
-extension View {
-    /// Placed on a grid as a widget of `size`.
-    package func inGrid(_ size: WidgetSize) -> some View { layoutValue(key: WidgetSlot.self, value: size) }
-}
-
-/// The grid: its widgets in reading order, each in its cells; two smalls share a row, a small on
-/// its own keeps its half, every other size takes the row.
+/// The grid: its widgets in reading order, side by side while they fit its width, `gutter` apart;
+/// one that doesn't fit starts the next row, and a row is as tall as its tallest. Each widget is
+/// offered the grid's width and takes its own cells of it, so two smalls share a row, a small
+/// before a wider one keeps its half, and every other size takes the row.
+///
+/// It knows nothing of its widgets but the sizes they take, which reach it through whatever wraps
+/// them, as SwiftUI's reordering does.
 package struct WidgetGrid: Layout {
     package init() {}
 
     package func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? 0
-        let placed = Self.places(of: subviews.map { $0[WidgetSlot.self] }, width: width)
+        let placed = Self.places(of: Self.sizes(of: subviews, width: width), width: width)
         return CGSize(width: width, height: placed.map(\.maxY).max() ?? 0)
     }
 
     package func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let placed = Self.places(of: subviews.map { $0[WidgetSlot.self] }, width: bounds.width)
+        let offered = ProposedViewSize(width: bounds.width, height: nil)
+        let placed = Self.places(of: Self.sizes(of: subviews, width: bounds.width), width: bounds.width)
         for (subview, place) in zip(subviews, placed) {
-            subview.place(
-                at: CGPoint(x: bounds.minX + place.minX, y: bounds.minY + place.minY),
-                proposal: ProposedViewSize(place.size))
+            subview.place(at: CGPoint(x: bounds.minX + place.minX, y: bounds.minY + place.minY), proposal: offered)
         }
     }
 
-    /// Where each of `sizes` goes on a grid `width` wide.
-    package static func places(of sizes: [WidgetSize], width: CGFloat) -> [CGRect] {
-        let cells = WidgetCells(width: width)
+    /// The size each of `subviews` takes, offered a grid `width` wide.
+    private static func sizes(of subviews: Subviews, width: CGFloat) -> [CGSize] {
+        subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
+    }
+
+    /// Where widgets of `sizes` go on a grid `width` wide, in their order.
+    package static func places(of sizes: [CGSize], width: CGFloat) -> [CGRect] {
         let gutter = WidgetCells.gutter
-        var top: CGFloat = 0
-        /// The top of a row whose right half is free, after a small.
-        var openRow: CGFloat?
+        var origin = CGPoint.zero
+        var rowHeight: CGFloat = 0
         return sizes.map { size in
-            let frame = cells.frame(of: size)
-            if size == .small {
-                if let row = openRow {
-                    openRow = nil
-                    return CGRect(origin: CGPoint(x: frame.width + gutter, y: row), size: frame)
-                }
-                openRow = top
-                defer { top += frame.height + gutter }
-                return CGRect(origin: CGPoint(x: 0, y: top), size: frame)
+            // Compared to the point: cells add up to the grid's width only up to rounding.
+            if origin.x > 0, (origin.x + size.width).rounded() > width.rounded() {
+                origin = CGPoint(x: 0, y: origin.y + rowHeight + gutter)
+                rowHeight = 0
             }
-            openRow = nil
-            defer { top += frame.height + gutter }
-            return CGRect(origin: CGPoint(x: 0, y: top), size: frame)
+            defer {
+                origin.x += size.width + gutter
+                rowHeight = max(rowHeight, size.height)
+            }
+            return CGRect(origin: origin, size: size)
+        }
+    }
+}
+
+/// A widget's cells: offered a grid's width, it takes the cells of its size there, whatever it
+/// holds, and its content fills them.
+private struct WidgetCellsFrame: Layout {
+    let size: WidgetSize
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        WidgetCells(width: proposal.width ?? 0).frame(of: size)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for subview in subviews {
+            subview.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
         }
     }
 }
@@ -167,6 +177,11 @@ package struct Widget<Content: View>: View {
     }
 
     package var body: some View {
+        WidgetCellsFrame(size: size) { face }
+    }
+
+    /// What it shows, painted, in whatever cells it takes.
+    private var face: some View {
         Group {
             switch size {
             case .slim:
@@ -189,7 +204,6 @@ package struct Widget<Content: View>: View {
         .background(tone.fill, in: .rect(cornerRadius: Corner.panel, style: .continuous))
         .overlay { WidgetPadding(size: size) }
         .clipShape(.rect(cornerRadius: Corner.panel, style: .continuous))
-        .inGrid(size)
     }
 }
 
