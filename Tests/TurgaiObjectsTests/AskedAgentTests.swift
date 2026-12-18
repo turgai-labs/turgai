@@ -45,6 +45,9 @@ struct AskedAgentTests {
                     """), "\(page)")
             #expect(!page.contains("`conversation`"))
 
+            // Listed by name only, a bot with no name of its own is its id.
+            #expect(try await session.listMade().contains("chef, planner"))
+
             let planner = try await session.id(written: "planner")
             #expect(await session.actionTools(of: planner).map(\.name) == ["planner_respond"])
             #expect(await started.roles.isEmpty)
@@ -113,6 +116,30 @@ private func withAgentNodes(
     ) { objects in
         try await withClusterSystem("session", store: store, joining: objects, hostsVirtualActors: false) { session in
             try await body(objects, session)
+        }
+    }
+}
+
+extension AskedAgentTests {
+    /// A bot is listed among the objects by its id, with what it's called: its id alone says
+    /// nothing of who it is.
+    @Test(.timeLimit(.minutes(1)))
+    func aBotIsListedWithItsName() async throws {
+        let started = StartedAgents()
+        try await withAgentNodes(started) { _, sessionNode in
+            let chef = ollamaBot("Chef")
+            let offered = try await Agent.offered([chef], in: try SpaceID(askedIn), on: sessionNode)
+            let session = ObjectSession(
+                in: try SpaceID(AsAPerson.person.space),
+                objects: try await DynamicObjects.of(AsAPerson.person.space, on: sessionNode), actorSystem: sessionNode,
+                agents: offered)
+            var listed = ""
+            for _ in 0..<50 {
+                listed = try await session.listMade()
+                if listed.contains("Chef") { break }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            #expect(listed.contains("\(chef.id.role) (the bot Chef)"), "\(listed)")
         }
     }
 }

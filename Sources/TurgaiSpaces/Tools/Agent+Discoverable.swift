@@ -18,7 +18,7 @@ import VirtualActors
 // Turgai lists are the ones asked as objects: one per profile, shared as made objects are, with a
 // history of its own.
 extension Agent: @retroactive DiscoverableActor {
-    private static let objectType = "Agent"
+    static let objectType = "Agent"
 
     public distributed func describe() -> ObjectDescription {
         Self.describe()
