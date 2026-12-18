@@ -83,6 +83,8 @@ public enum RequestsCommand: Hashable, Sendable {
 public struct RequestsState: Hashable, Codable, Sendable {
     public let space: SpaceID
     public fileprivate(set) var requests: [AccessRequestID: AccessRequest] = [:]
+    /// Its requests, in the order they were asked.
+    public fileprivate(set) var asked: [AccessRequestID] = []
     public fileprivate(set) var policy: RequestPolicy = .asks
     /// What answers share that the space doesn't yet.
     public fileprivate(set) var toShare: [AccessRequestID: Sharing] = [:]
@@ -99,9 +101,7 @@ public struct RequestsState: Hashable, Codable, Sendable {
 
     /// What waits for an answer, oldest asked first.
     public var waiting: [AccessRequest] {
-        requests.values.filter { $0.standing == .waiting }.sorted {
-            $0.id.rawValue.uuidString < $1.id.rawValue.uuidString
-        }
+        asked.compactMap { requests[$0] }.filter { $0.standing == .waiting }
     }
 }
 
@@ -164,6 +164,7 @@ public enum RequestsDecider {
         switch event {
         case .asked(let request):
             next.requests[request.id] = request
+            if !next.asked.contains(request.id) { next.asked.append(request.id) }
         case .answered(let id, let answer, let sharing):
             guard let open = state.requests[id] else { return next }
             next.requests[id] = answer == .once ? open.standing(.allowedOnce) : nil
@@ -194,6 +195,8 @@ public enum RequestsDecider {
         case .policySet(let policy):
             next.policy = policy
         }
+        // Only what's still open is kept in order.
+        next.asked.removeAll { next.requests[$0] == nil }
         return next
     }
 }

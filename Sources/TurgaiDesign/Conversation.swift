@@ -53,7 +53,7 @@ package enum MenuMark: Equatable, Sendable {
 /// comfortable line of them; over it, its caption; faded while it's on its way. What's `beside` it
 /// sits just after its end on a Mac; on a phone, where its end can be the screen's, just after its
 /// caption.
-package struct MessageBubble<Beside: View>: View {
+package struct MessageBubble<Beside: View, Under: View>: View {
     @ScaledMetric(relativeTo: .body) private var readable = Size.readable
     let words: Text
     let tone: BubbleTone
@@ -61,12 +61,18 @@ package struct MessageBubble<Beside: View>: View {
     /// Who said it and when, over the first of a run; nothing over the rest.
     let caption: String?
     let delivery: BubbleDelivery
+    /// What's said of it under it, as its caption is over it: nothing for most.
+    let note: String?
     let beside: Beside
+    /// Its buttons, in a row under it: none for most.
+    let under: Under?
 
     package init(
-        _ words: Text, tone: BubbleTone, lean: Lean, caption: String?, delivery: BubbleDelivery,
-        @ViewBuilder beside: () -> Beside
+        _ words: Text, tone: BubbleTone, lean: Lean, caption: String?, delivery: BubbleDelivery, note: String? = nil,
+        under: Under?, @ViewBuilder beside: () -> Beside
     ) {
+        self.note = note
+        self.under = under
         self.words = words
         self.tone = tone
         self.lean = lean
@@ -94,6 +100,8 @@ package struct MessageBubble<Beside: View>: View {
             words
                 .textSelection(.enabled)
                 .foregroundStyle(tone.ink)
+                // A link too: the accent colour doesn't read on every bubble.
+                .tint(tone.ink)
                 .padding(.horizontal, Spacing.large)
                 .padding(.vertical, Spacing.medium)
                 .background(StampBackground(color: tone.fill, lean: lean))
@@ -103,6 +111,15 @@ package struct MessageBubble<Beside: View>: View {
                     #endif
                 }
                 .frame(maxWidth: readable, alignment: tone.alignment)
+            if let note {
+                Text(note).font(.meta).foregroundStyle(.secondary).padding(.horizontal, Spacing.large)
+            }
+            if let under {
+                HStack(spacing: Spacing.small) { under }
+                    .buttonStyle(.bordered)
+                    .padding(.horizontal, Spacing.large)
+                    .padding(.top, Spacing.tight)
+            }
         }
         .opacity(delivery.opacity)
         .frame(maxWidth: .infinity, alignment: tone.alignment)

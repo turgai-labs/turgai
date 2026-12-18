@@ -257,6 +257,14 @@ public struct AccessRequest: Hashable, Codable, Sendable, Identifiable {
         self.standing = standing
     }
 
+    /// How it's asked in a conversation: exactly what's asked for, and, when answering Always allows
+    /// more than that, what it allows.
+    public var words: String {
+        let always = Grant(covering: request)
+        let asked = "May I: \(request.description)?"
+        return always == .exactly(request) ? asked : "\(asked)\nAlways allows \(always.description)."
+    }
+
     /// The same request, standing as `standing`.
     public func standing(_ standing: Standing) -> AccessRequest {
         AccessRequest(id: id, request: request, by: by, place: place, standing: standing)

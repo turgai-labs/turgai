@@ -83,6 +83,36 @@ struct SpaceRequestsTests {
         #expect(RequestsDecider.decide(needing(id), none) == [.asked(waiting(id))])
     }
 
+    /// What waits is asked oldest first, whatever its id; answered, the rest keep their order.
+    @Test func whatWaitsIsAskedOldestFirst() throws {
+        let later = AccessRequestID(try #require(UUID(uuidString: "00000000-0000-0000-0000-000000000001")))
+        let first = AccessRequestID(try #require(UUID(uuidString: "F0000000-0000-0000-0000-000000000000")))
+        let last = AccessRequestID(try #require(UUID(uuidString: "80000000-0000-0000-0000-000000000000")))
+        let lookup = ExactRequest.http(method: "GET", url: "https://example.com/a", body: Data())
+        let other = ExactRequest.http(method: "GET", url: "https://example.com/b", body: Data())
+        let asked = run([needing(first), needing(later, by: nil, lookup), needing(last, by: nil, other)], from: none)
+        #expect(asked.waiting.map(\.id) == [first, later, last])
+        #expect(run([.answer(later, .no, sharing: nil)], from: asked).waiting.map(\.id) == [first, last])
+    }
+
+    /// Asked in a conversation, an HTTP request says what answering Always allows: its endpoint, not
+    /// only the one query asked now.
+    @Test func aRequestSaysWhatAlwaysAllows() {
+        let lookup = AccessRequest(
+            id: AccessRequestID(UUID()),
+            request: .http(method: "GET", url: "https://example.com/search?name=Munich", body: Data()),
+            by: .person(bob.actor), place: nil, standing: .waiting)
+        #expect(
+            lookup.words == """
+                May I: GET https://example.com/search?name=Munich?
+                Always allows GET https://example.com/search, with any query.
+                """)
+        let read = AccessRequest(
+            id: AccessRequestID(UUID()), request: .readFile(path: "/a"), by: .person(bob.actor), place: nil,
+            standing: .waiting)
+        #expect(read.words == "May I: read /a?")
+    }
+
     @Test func aRequestStillWaitingIsTheSameOne() {
         let id = AccessRequestID(UUID())
         let asked = run([needing(id)], from: none)

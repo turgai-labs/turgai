@@ -57,40 +57,43 @@ package struct SpacesScreen: View {
         // The speak button at the foot, where the sides don't fit side by side; over it, as they speak,
         // the voice; as they write over the spaces, the conversation. Tapped, they speak, or stop; slid
         // up, they write; slid down, they speak again; ✕, or a tap around it, they only read.
-        ConversationFoot(
-            showing: showing, voice: store.voice, problem: store.callProblem,
-            slideUp: { send(.writeSlid, animation: .default) },
-            slideDown: { send(.speakSlid, animation: .default) },
-            close: { send(.popupClosed, animation: .default) }
-        ) {
-            SpeakButton(
-                shows: store.speakButtonShows, tap: { send(.speakButtonTapped, animation: .default) },
-                swipeUp: { send(.writeSlid, animation: .default) })
-        } chat: {
-            // Another conversation is another view.
-            if let chat { PopupConversation(focus: $focus, store: chat).id(chat.id) } else { LoadingScreen() }
-        } board: {
-            SpacesSplit(column: column) {
-                side
-            } conversation: {
-                conversation
+        // What waits for an answer is asked over all of it, a sheet that's up included.
+        AskingRequests(store: store.scope(\.requests, action: \.requests)) {
+            ConversationFoot(
+                showing: showing, voice: store.voice, problem: store.callProblem,
+                slideUp: { send(.writeSlid, animation: .default) },
+                slideDown: { send(.speakSlid, animation: .default) },
+                close: { send(.popupClosed, animation: .default) }
+            ) {
+                SpeakButton(
+                    shows: store.speakButtonShows, tap: { send(.speakButtonTapped, animation: .default) },
+                    swipeUp: { send(.writeSlid, animation: .default) })
+            } chat: {
+                // Another conversation is another view.
+                if let chat { PopupConversation(focus: $focus, store: chat).id(chat.id) } else { LoadingScreen() }
+            } board: {
+                SpacesSplit(column: column) {
+                    side
+                } conversation: {
+                    conversation
+                }
             }
-        }
-        .bind($store.writingIn, to: $focus)
-        // The space's field, behind the whole window.
-        .background { WorkingField(hue: hue) }
-        // What the agent did for a reply: beside the window's sides, or over them where there's no
-        // room.
-        .inspector(isPresented: turnBeside) {
-            // A bar of its own, with its title and ✕: it's beside the sides, in no stack of theirs.
-            if let details = turnDetails { NavigationStack { TurnDetailsView(store: details) } }
-        }
-        .sheet(item: turnOver) { (details: StoreOf<TurnDetails>) in
-            NavigationStack { TurnDetailsView(store: details) }.presentationDetents([.medium, .large])
-        }
-        .confirmationDialog($store.scope(\.requests.dialog, action: \.requests.dialog))
-        .sheet(isPresented: accountShown) {
-            ClosingSheet(close: closeAccount) { ProfileView(store: profile) }
+            .bind($store.writingIn, to: $focus)
+            // The space's field, behind the whole window.
+            .background { WorkingField(hue: hue) }
+            // What the agent did for a reply: beside the window's sides, or over them where there's no
+            // room.
+            .inspector(isPresented: turnBeside) {
+                // A bar of its own, with its title and ✕: it's beside the sides, in no stack of theirs.
+                if let details = turnDetails { NavigationStack { TurnDetailsView(store: details) } }
+            }
+            .sheet(item: turnOver) { (details: StoreOf<TurnDetails>) in
+                SheetAskingRequests { NavigationStack { TurnDetailsView(store: details) } }
+                    .presentationDetents([.medium, .large])
+            }
+            .sheet(isPresented: accountShown) {
+                SheetAskingRequests { ClosingSheet(close: closeAccount) { ProfileView(store: profile) } }
+            }
         }
     }
 

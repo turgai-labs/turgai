@@ -189,7 +189,7 @@ extension Conversation: BotRoom {
 
     /// What a bot asking for `request` says.
     private static func words(asking request: AccessRequest) -> String {
-        "May I: \(request.request.description)?"
+        request.words
     }
 
     /// What a bot that couldn't answer, as `reason` says, says: nothing when it was stopped.

@@ -343,34 +343,48 @@ package struct SpacesSheets<Content: View>: View {
             content
             .alert(dialogs.asking)
             .sheet(item: dialogs.renaming) { (renaming: StoreOf<SpacesFeature.Renaming>) in
-                RenameSheet(store: renaming, rename: told(.renameConfirmed), cancel: told(.dialogClosed))
+                SheetAskingRequests {
+                    RenameSheet(store: renaming, rename: told(.renameConfirmed), cancel: told(.dialogClosed))
+                }
             }
             .sheet(item: dialogs.addSpace) { (adding: StoreOf<SpacesFeature.AddSpace>) in
-                AddSpaceSheet(store: adding, cancel: told(.dialogClosed))
+                SheetAskingRequests { AddSpaceSheet(store: adding, cancel: told(.dialogClosed)) }
             }
         // A space's invites, bots, integrations and settings.
         let configured =
             asked
             .sheet(item: dialogs.inviting) { (inviting: StoreOf<SpacesFeature.Inviting>) in
-                ClosingSheet(close: told(.dialogClosed)) { InvitePage(store: inviting) }
+                SheetAskingRequests {
+                    ClosingSheet(close: told(.dialogClosed)) { InvitePage(store: inviting) }
+                }
             }
             .sheet(item: dialogs.bots) { (bots: StoreOf<SpacesFeature.SpaceBots>) in
-                ClosingSheet(close: told(.dialogClosed)) { SpaceBotsPage(store: bots) }
+                SheetAskingRequests {
+                    ClosingSheet(close: told(.dialogClosed)) { SpaceBotsPage(store: bots) }
+                }
             }
             .sheet(item: dialogs.integrations) { (integrations: StoreOf<SpacesFeature.SpaceIntegrations>) in
-                ClosingSheet(close: told(.dialogClosed)) { SpaceIntegrationsPage(store: integrations) }
+                SheetAskingRequests {
+                    ClosingSheet(close: told(.dialogClosed)) { SpaceIntegrationsPage(store: integrations) }
+                }
             }
             .sheet(item: dialogs.settings) { (settings: StoreOf<SpacesFeature.SpaceSettings>) in
-                SpaceSettingsView(store: settings) {
-                    ToolbarItem(placement: .cancellationAction) { Button(role: .close, action: told(.dialogClosed)) }
+                SheetAskingRequests {
+                    SpaceSettingsView(store: settings) {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(role: .close, action: told(.dialogClosed))
+                        }
+                    }
                 }
             }
         // Every space, zooming out of the space's heading.
         configured.sheet(item: dialogs.choosingSpace) { (choosing: StoreOf<SpacesFeature.ChoosingSpace>) in
-            ClosingSheet(close: told(.dialogClosed)) {
-                SpacesChooser(
-                    store: choosing, sections: store.spaceSections, pick: { send(.spacePicked($0)) },
-                    submit: told(.spacesSubmitted), add: told(.addSpaceTapped))
+            SheetAskingRequests {
+                ClosingSheet(close: told(.dialogClosed)) {
+                    SpacesChooser(
+                        store: choosing, sections: store.spaceSections, pick: { send(.spacePicked($0)) },
+                        submit: told(.spacesSubmitted), add: told(.addSpaceTapped))
+                }
             }
             .presentationDetents([.medium, .large])
             .zooming(from: SpacesChooser.zoomSource, in: zoom)

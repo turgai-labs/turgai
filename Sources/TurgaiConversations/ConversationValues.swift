@@ -235,6 +235,8 @@ public struct Message: Hashable, Codable, Sendable {
     public let asking: AccessRequest?
     /// Its buttons: none for most.
     public let actions: [MessageAction]
+    /// How what it asks was answered, and by whom: none while it waits, or asks nothing.
+    public let answered: MessageAnswer?
     /// The follower it came through, which shows it already: none from its writer's own apps.
     public let through: VirtualActorID?
     /// What was so when it was said.
@@ -245,10 +247,11 @@ public struct Message: Hashable, Codable, Sendable {
         id: MessageID = MessageID(), channelMessageID: ChannelMessageID? = nil, conversationID: ConversationID,
         by speaker: Speaker, author: MessageAuthor? = nil, text: String, attachments: [Attachment] = [], at: Date,
         to: Set<Participant> = [], replyingTo: [MessageID] = [], asking: AccessRequest? = nil,
-        actions: [MessageAction] = [], through: VirtualActorID? = nil, context: [MessageFact] = [],
-        kind: MessageKind = .written
+        actions: [MessageAction] = [], answered: MessageAnswer? = nil, through: VirtualActorID? = nil,
+        context: [MessageFact] = [], kind: MessageKind = .written
     ) {
         self.kind = kind
+        self.answered = answered
         self.id = id
         self.channelMessageID = channelMessageID
         self.conversationID = conversationID
@@ -458,10 +461,10 @@ public struct ConversationState: Hashable, Codable, Sendable {
         case .seen(let message, let participant, let at):
             seen[message, default: [:]][participant] = at
 
-        case .settled(let request, _, _):
-            // What asked for it has no buttons any more.
+        case .settled(let request, let answer, let person):
+            // What asked for it has no buttons any more, and says how it was answered.
             guard let index = messages.firstIndex(where: { $0.asking?.id == request.id }) else { return }
-            messages[index] = messages[index].settled()
+            messages[index] = messages[index].settled(MessageAnswer(answer, by: person))
 
         case .delivered(let message):
             undelivered.removeAll { $0 == message }
@@ -616,12 +619,23 @@ extension ConversationState {
 }
 
 extension Message {
-    /// It, its ask answered: no buttons any more.
-    func settled() -> Message {
+    /// It, its ask answered as `answered` says: no buttons any more.
+    func settled(_ answered: MessageAnswer) -> Message {
         Message(
             id: id, channelMessageID: channelMessageID, conversationID: conversationID, by: by, author: author,
             text: text, attachments: attachments, at: at, to: to, replyingTo: replyingTo, asking: asking,
-            actions: [], through: through, context: context)
+            actions: [], answered: answered, through: through, context: context, kind: kind)
+    }
+}
+
+/// How what a message asks was answered, and by whom.
+public struct MessageAnswer: Hashable, Codable, Sendable {
+    public let answer: AccessAnswer
+    public let by: Person
+
+    public init(_ answer: AccessAnswer, by person: Person) {
+        self.answer = answer
+        self.by = person
     }
 }
 

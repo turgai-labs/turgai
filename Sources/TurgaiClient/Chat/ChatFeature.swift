@@ -218,7 +218,11 @@ package struct ChatFeature {
                     message.id, whose: whose, text: message.text,
                     name: posted ? message.author?.name : naming.name(whose == .yours ? "You" : message.author?.name),
                     when: Self.when(message.at, today: today), at: message.at, delivery: .said,
-                    turn: posted ? Turn.Link.none : nil)
+                    // What an object posted, or a request asked, has no turn behind it.
+                    turn: posted || message.asking != nil ? Turn.Link.none : nil,
+                    // What it asks waits while it has its buttons.
+                    asks: message.buttons.isEmpty ? nil : message.asking?.id,
+                    answered: message.answered.map(words))
             }
         }
 
@@ -256,6 +260,21 @@ package struct ChatFeature {
             participants.count > 2 ? .named : .unnamed
         }
 
+        /// How a request was answered, and by whom, as it's said under the message that asked it.
+        private func words(_ answered: RequestAnswer) -> String {
+            let how =
+                switch answered.answer {
+                case .once: "Allowed once"
+                case .always: "Always allowed"
+                case .everyone: "Allowed for everyone"
+                case .no: "Denied"
+                }
+            let who =
+                answered.by.id == you
+                ? "you" : participants.first { $0.kind == answered.by.kind && $0.id == answered.by.id }?.name
+            return who.map { "\(how) by \($0)" } ?? how
+        }
+
         /// Whose `message` is, as it's drawn.
         private func whose(_ message: Message) -> Whose {
             switch message.author {
@@ -269,7 +288,7 @@ package struct ChatFeature {
         /// unless `turn` says otherwise.
         private func shown(
             _ id: MessageID, whose: Whose, text: String, name: String?, when: String, at: Date?,
-            delivery: Delivery, turn: Turn.Link? = nil
+            delivery: Delivery, turn: Turn.Link? = nil, asks: UUID? = nil, answered: String? = nil
         ) -> ShownMessage {
             let caption = ((name.map { [$0] } ?? []) + [when]).joined(separator: " · ")
             let link: Turn.Link =
@@ -279,7 +298,7 @@ package struct ChatFeature {
                 }
             return ShownMessage(
                 id: id, whose: whose, name: name, at: at, text: text, caption: caption, delivery: delivery,
-                turn: turn ?? link)
+                turn: turn ?? link, asks: asks, answered: answered)
         }
 
         /// When `at` was, as a caption says it on `today`: its time that day, its weekday and time in
@@ -471,6 +490,8 @@ package struct ChatFeature {
         case sendFailed(SendMessageRequest)
         /// Stopping wasn't done, and why.
         case stopFailed(Failure)
+        /// What a message asked wasn't answered, and why.
+        case answerFailed(Failure)
         case view(View)
         case delegate(Delegate)
 
@@ -491,6 +512,8 @@ package struct ChatFeature {
             case turnTapped(MessageID)
             /// The top of the messages it has came into view: the page before them is read.
             case earlierReached
+            /// An answer picked under the message that asks the request: the space is told it.
+            case requestAnswered(UUID, AccessAnswer)
             /// `participant` was picked from `@`'s suggestions: the draft is said to them.
             case mentioned(ParticipantSummary)
             /// Return in the message field: picks the suggestion marked while `@` suggests someone,
@@ -611,6 +634,16 @@ package struct ChatFeature {
                     try await webSocketClient.perform(.stopConversation(id, of: space))
                 } catch {
                     await send(.stopFailed(Failure(error)))
+                }
+            }
+
+        case .requestAnswered(let request, let answer):
+            let space = state.space.id
+            return .run { send in
+                do {
+                    try await webSocketClient.perform(.answerRequest(space: space, id: request, answer: answer))
+                } catch {
+                    await send(.answerFailed(Failure(error)))
                 }
             }
 
@@ -751,6 +784,10 @@ package struct ChatFeature {
             state.open.error = Self.notDone("It wasn't stopped", failure)
             return .none
 
+        case .answerFailed(let failure):
+            state.open.error = Self.notDone("It wasn't answered", failure)
+            return .none
+
         case .sendFailed(let request):
             guard state.open.pending.contains(where: { $0.id == request.id }) == true else { return .none }
             state.open.pending.removeAll { $0.id == request.id }
@@ -889,7 +926,18 @@ package struct ChatFeature {
             open.working[by.id] = status == .idle ? nil : status
         case .status(_, let by, let status) where by.kind == .person && by.id != state.you:
             if status == .typing { open.typingPeople.insert(by.id) } else { open.typingPeople.remove(by.id) }
-        case .status, .seen, .settled:
+        case .settled(_, let request, let answer, let by):
+            // Answered, here or anywhere else: the message that asked it has no buttons any more,
+            // and says how it was answered.
+            guard case .loaded(var history) = open.history,
+                let index = history.messages.firstIndex(where: { $0.asking?.id == request })
+            else { break }
+            let asked = history.messages[index]
+            history.messages[index] = Message(
+                id: asked.id, text: asked.text, author: asked.author, to: asked.to, replyingTo: asked.replyingTo,
+                asking: asked.asking, answered: RequestAnswer(answer, by: by), seenBy: asked.seenBy, at: asked.at)
+            open.history = .loaded(history)
+        case .status, .seen:
             break
         case .notice(_, let error):
             // Said while it's opening, it's why it isn't: it doesn't open.
@@ -934,6 +982,10 @@ package struct ShownMessage: Equatable, Identifiable {
     package let delivery: Delivery
     /// The turn that made it: none but for an agent's reply, which has one, shown beside it or not.
     package let turn: ChatFeature.Turn.Link
+    /// The request it asks the space's admins, while it waits for an answer: answered under it.
+    package let asks: UUID?
+    /// How what it asked was answered, and by whom, once it was.
+    package let answered: String?
 }
 
 extension ShownMessage {
@@ -1094,7 +1146,7 @@ extension LiveEvent {
     package var conversationID: ConversationID? {
         switch payload {
         case .message(let id, _), .frame(let id, _, _, _), .status(let id, _, _),
-            .withdrawn(let id, _), .seen(let id, _, _), .settled(let id, _, _),
+            .withdrawn(let id, _), .seen(let id, _, _), .settled(let id, _, _, _),
             .conversationLeft(let id), .conversationDeleted(let id):
             id
         case .notice(let id, _):

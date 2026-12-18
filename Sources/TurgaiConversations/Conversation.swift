@@ -452,7 +452,7 @@ public distributed actor Conversation {
         try await say(
             TurgaiConversations.Message(
                 id: MessageID(rawValue: request.id.rawValue), conversationID: conversationID, by: .space,
-                text: "May I: \(request.request.description)?", at: Date(), asking: request,
+                text: request.words, at: Date(), asking: request,
                 actions: Self.answers(to: request)))
     }
 

@@ -252,8 +252,8 @@ package struct Workspace {
         case .read:
             state.wanted = nil
             return .none
-        case .newConversationTapped, .turnTapped, .earlierReached, .mentioned, .submitted, .newLineTyped, .markMoved, .sendTapped,
-            .stopTapped:
+        case .newConversationTapped, .turnTapped, .earlierReached, .requestAnswered, .mentioned, .submitted, .newLineTyped,
+            .markMoved, .sendTapped, .stopTapped:
             return .none
         }
         return .send(.spaces(.openLatest))

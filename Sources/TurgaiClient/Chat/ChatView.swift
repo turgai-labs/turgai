@@ -25,6 +25,8 @@ package struct ConversationPage: View {
                 send(.turnTapped($0))
             } earlierReached: {
                 send(.earlierReached)
+            } requestAnswered: {
+                send(.requestAnswered($0, $1))
             }
         } foot: {
             ChatFoot(
@@ -70,6 +72,8 @@ package struct PopupConversation: View {
                 send(.turnTapped($0))
             } earlierReached: {
                 send(.earlierReached)
+            } requestAnswered: {
+                send(.requestAnswered($0, $1))
             }
         } foot: {
             ChatFoot(
@@ -126,6 +130,8 @@ private struct Messages: View {
     let turnTapped: (MessageID) -> Void
     /// The top of the messages it has came into view, with something said before them.
     let earlierReached: () -> Void
+    /// An answer picked under a message that asks a request.
+    let requestAnswered: (UUID, AccessAnswer) -> Void
     /// Whether what was said before is being read: it goes in over what's shown, which stays where
     /// it is.
     @State private var readingEarlier = false
@@ -137,7 +143,9 @@ private struct Messages: View {
 
     var body: some View {
         ScrollView {
-            MessageList(presentation: presentation, turnTapped: turnTapped, earlierReached: earlierReached)
+            MessageList(
+                presentation: presentation, turnTapped: turnTapped, earlierReached: earlierReached,
+                requestAnswered: requestAnswered)
         }
         // It opens at its end, and a short conversation sits at the bottom.
         .defaultScrollAnchor(.bottom, for: .initialOffset)
@@ -488,10 +496,16 @@ private struct MessageList: View {
     let turnTapped: (MessageID) -> Void
     /// The top of the messages it has came into view, with something said before them.
     let earlierReached: () -> Void
+    /// An answer picked under a message that asks a request.
+    let requestAnswered: (UUID, AccessAnswer) -> Void
 
     var body: some View {
         MessageRuns(presentation.messages, position: \.position) { (listed: ListedMessage) in
-            MessageRow(shown: listed.shown, caption: listed.caption) { turnTapped(listed.id) }
+            MessageRow(shown: listed.shown, caption: listed.caption) {
+                turnTapped(listed.id)
+            } answered: { answer in
+                if let request = listed.shown.asks { requestAnswered(request, answer) }
+            }
         } head: {
             // Over the first message while something was said before it: in view, that's read. One
             // for each first message, so each top reached is its own.
@@ -509,6 +523,18 @@ private struct MessageList: View {
     }
 }
 
+/// The answers to a request a message asks, under it: Once, Always, Everyone, or No.
+private struct RequestAnswers: View {
+    let answered: (AccessAnswer) -> Void
+
+    var body: some View {
+        Button("Once") { answered(.once) }
+        Button("Always") { answered(.always) }
+        Button("Everyone") { answered(.everyone) }
+        Button("No", role: .destructive) { answered(.no) }
+    }
+}
+
 /// A message, and for a reply of the agent's, ⓘ just after it that shows the turn that made it:
 /// one view, stamping in as it comes.
 private struct MessageRow: View {
@@ -516,11 +542,21 @@ private struct MessageRow: View {
     /// Who said it and when, over the first of a run; nothing over the rest.
     let caption: String?
     let turnTapped: () -> Void
+    /// An answer picked to what it asks.
+    let answered: (AccessAnswer) -> Void
 
     var body: some View {
+        bubble.transition(.scale(scale: 0.78).combined(with: .opacity))
+    }
+
+    private var bubble: some View {
         MessageBubble(
             Self.words(of: shown), tone: shown.whose.tone, lean: shown.id.lean, caption: caption,
-            delivery: shown.delivery.bubble
+            delivery: shown.delivery.bubble,
+            // How what it asked was answered, once it was.
+            note: shown.answered,
+            // What it asks, while it waits: answered here as in the dialog that asks it.
+            under: shown.asks == nil ? nil : RequestAnswers(answered: answered)
         ) {
             switch shown.turn {
             case .none: EmptyView()
@@ -529,16 +565,17 @@ private struct MessageRow: View {
             case .shown: TurnButton(symbol: "info.circle.fill", tapped: turnTapped)
             }
         }
-        .transition(.scale(scale: 0.78).combined(with: .opacity))
     }
 
     /// Its words: an agent's as Markdown, inline; anyone else's as written.
     private static func words(of shown: ShownMessage) -> Text {
         guard shown.whose == .agent else { return Text(shown.text) }
         do {
-            return Text(
-                try AttributedString(
-                    markdown: shown.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            var words = try AttributedString(
+                markdown: shown.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+            // A link is in the bubble's own ink, which reads on it: underlined, to tell it from the rest.
+            for run in words.runs where run.link != nil { words[run.range].underlineStyle = .single }
+            return Text(words)
         } catch {
             // What isn't Markdown reads as it was written.
             return Text(shown.text)

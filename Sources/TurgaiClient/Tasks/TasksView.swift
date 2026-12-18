@@ -71,7 +71,9 @@ package struct TaskInfoSheet<Content: View>: View {
 
     package var body: some View {
         content.sheet(item: $store.scope(\.info, action: \.info)) { (info: StoreOf<TaskInfo>) in
-            ClosingSheet(close: { store.send(.info(.dismiss)) }) { TaskInfoPage(store: info) }
+            SheetAskingRequests {
+                ClosingSheet(close: { store.send(.info(.dismiss)) }) { TaskInfoPage(store: info) }
+            }
         }
     }
 }

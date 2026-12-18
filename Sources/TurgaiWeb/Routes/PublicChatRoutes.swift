@@ -1529,7 +1529,9 @@ extension TurgaiModels.Message {
             id: .init(rawValue: message.id.rawValue), text: message.text, author: author,
             to: message.to.map(ParticipantRef.init), replyingTo: message.replyingTo.map { .init(rawValue: $0.rawValue) },
             asking: message.asking.map(TurgaiModels.AccessRequest.init),
-            buttons: message.actions.map { MessageButton(label: $0.label, command: $0.command) }, seenBy: seenBy,
+            buttons: message.actions.map { MessageButton(label: $0.label, command: $0.command) },
+            answered: message.answered.map { RequestAnswer($0.answer.public, by: ParticipantRef(.person($0.by))) },
+            seenBy: seenBy,
             at: message.at)
     }
 }
@@ -1824,10 +1826,11 @@ struct PublicChatEvent: Sendable {
                 payload: .seen(
                     conversationID: publicConversationID, messageID: .init(rawValue: message.rawValue),
                     by: ParticipantRef(participant)))
-        case .settled(_, let request, let answer, _):
+        case .settled(_, let request, let answer, let person):
             self.event = .init(
                 payload: .settled(
-                    conversationID: publicConversationID, requestID: request.id.rawValue, answer: answer.public))
+                    conversationID: publicConversationID, requestID: request.id.rawValue, answer: answer.public,
+                    by: ParticipantRef(.person(person))))
         case .reset:
             self.event = .init(
                 payload: .notice(
