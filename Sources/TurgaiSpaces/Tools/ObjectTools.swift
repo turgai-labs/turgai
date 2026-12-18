@@ -154,10 +154,20 @@ public actor ObjectSession {
     /// agent's owner, then the others. What one holds and takes is its own tool, a call away.
     func listMade() async throws -> String {
         let yours = try await runtimeObjects().keys.sorted()
-        let others = try await entries().map { listed($0) }.filter { !yours.contains($0) }.sorted()
+        let entries = try await entries()
+        let others = entries.map { listed($0) }.filter { !yours.contains($0) }.sorted()
         for handle in yours + others { link(.object(handle)) }
+        // A bot is listed by its id, which says nothing of who it is: its name is said with it.
+        var named: [ObjectID: String] = [:]
+        let unnamed = Agent.describe().description
+        for entry in entries where entry.type == Agent.objectType {
+            if let name = entry.description, name != unnamed { named[listed(entry)] = name }
+        }
+        func written(_ handle: ObjectID) -> String {
+            named[handle].map { "\(handle.description) (the bot \($0))" } ?? handle.description
+        }
         var lines: [String] = []
-        if !others.isEmpty { lines.append("Objects: " + others.map(\.description).joined(separator: ", ") + ".") }
+        if !others.isEmpty { lines.append("Objects: " + others.map(written).joined(separator: ", ") + ".") }
         lines.append(
             yours.isEmpty
                 ? "None made for you yet: create_object makes one."
