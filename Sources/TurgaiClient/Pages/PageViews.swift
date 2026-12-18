@@ -233,13 +233,14 @@ extension Tile {
     }
 }
 
-/// `widget`, laid out in what it's offered.
+/// `widget`, laid out in what it's offered: in the middle of it, where SwiftUI puts a view that
+/// takes less room than it has.
 private struct Drawn: View {
     let widget: Mosaic.Widget
 
     var body: some View {
         WidgetView(widget) { _, _ in }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .allowsHitTesting(false)
     }
 }
