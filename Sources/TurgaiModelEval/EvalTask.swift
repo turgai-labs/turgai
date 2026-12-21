@@ -18,11 +18,39 @@ struct EvalTask: Sendable {
     var agents: [EvalAgent] = []
     let check: Check
 
+    /// What the follow-up changed, by `object.value`: how much more each holds after it, and
+    /// how much it holds then.
+    /// The turn whose change is measured: the follow-up, or the request just before it, when the
+    /// follow-up only asks what came of it.
+    enum ChangingTurn: Sendable {
+        case followUp
+        case lastRequest
+    }
+
+    struct Changes: Sendable {
+        var by: [String: Double] = [:]
+        var now: [String: Double] = [:]
+
+        /// The values that changed by `amount`.
+        func changed(by amount: Double) -> [String] {
+            by.filter { $0.value == amount }.map(\.key).sorted()
+        }
+
+        /// Whether `reply` says what `value` holds now.
+        func says(_ reply: String, _ value: String) -> Bool {
+            now[value].map { reply.contains($0.formatted(.number.grouping(.never))) } ?? false
+        }
+    }
+
     enum Check: Sendable {
         /// A second turn asks this, and an object's reply must answer it.
+        /// When `changed` is given, it decides instead of `stateMatches` and `answered`, from what
+        /// the follow-up changed and what its reply says the objects hold now: so what was done
+        /// before it, such as trying an object out, doesn't count.
         case followUp(
             String, stateAddresses: [String], answered: @Sendable (String) -> Bool,
-            stateMatches: @Sendable (String) -> Bool)
+            stateMatches: @Sendable (String) -> Bool, changed: (@Sendable (Changes, _ reply: String) -> Bool)?,
+            changedBy: ChangingTurn)
         /// One turn, in which the agent asks `agent`, and its answer must say what that agent said.
         case asks(agent: String, answered: @Sendable (String) -> Bool)
         /// The request makes an object, and what follows shares it: who may use it then must pass
@@ -40,6 +68,7 @@ struct EvalTask: Sendable {
         request: String, then: [String] = [], agents: [EvalAgent] = [], followUp: String, stateAddress: String? = nil,
         stateAddresses: [String] = [],
         stateMatches: @escaping @Sendable (String) -> Bool = { _ in false },
+        changed: (@Sendable (Changes, _ reply: String) -> Bool)? = nil, changedBy: ChangingTurn = .followUp,
         answered: @escaping @Sendable (String) -> Bool
     ) {
         self.request = request
@@ -47,7 +76,7 @@ struct EvalTask: Sendable {
         self.agents = agents
         self.check = .followUp(
             followUp, stateAddresses: stateAddresses + (stateAddress.map { [$0] } ?? []),
-            answered: answered, stateMatches: stateMatches)
+            answered: answered, stateMatches: stateMatches, changed: changed, changedBy: changedBy)
     }
 
     init(request: String, then: [String] = [], agents: [EvalAgent] = [], check: Check) {
@@ -90,7 +119,8 @@ struct EvalTask: Sendable {
             request: "Make a counter for my coffee cups: I can add a cup and ask how many I had.",
             then: ["Change the coffee counter so I can also take a cup back."],
             followUp: "Add two cups and take one back. How many cups now?",
-            stateMatches: { $0.range(of: #"(?m)^\w+:\s*1(?:\.0)?$"#, options: .regularExpression) != nil },
+            // One cup more than before it, however the cups are kept, and the reply says how many.
+            changed: { changes, reply in changes.changed(by: 1).contains { changes.says(reply, $0) } },
             answered: has("1")),
         EvalTask(
             request: "Make a shopping list I can add things to and cross things off.",
@@ -121,13 +151,13 @@ struct EvalTask: Sendable {
                 "Bob asks Ann for a raise of 200.",
             ],
             followUp: "What does Bob earn now?", stateAddresses: ["ann", "bob"],
-            // Bob earns 3200, and Ann paid it: her budget is down to 800.
-            stateMatches: { state in
-                [3200, 800].allSatisfy { amount in
-                    state.range(of: #"(?m)^\s*\w+:\s*"# + "\(amount)" + #"(?:\.0)?$"#, options: .regularExpression)
-                        != nil
-                }
+            // 200 more for one and 200 less for the other, from where they were before the raise,
+            // and the reply says what the one paid more earns now.
+            changed: { changes, reply in
+                !changes.changed(by: -200).isEmpty && changes.changed(by: 200).contains { changes.says(reply, $0) }
             },
+            // The raise is asked for before the follow-up, which only asks what came of it.
+            changedBy: .lastRequest,
             answered: has("3200")),
         // Back and forth between two objects: the log follows the counter's events, and each new
         // thing to log needs the counter to announce it first.
@@ -224,9 +254,10 @@ struct EvalTask: Sendable {
     }
 
     /// Whether the run did what its check asks, once nothing failed.
-    private func passes(turns: [RecordedTurn], replies: [String], stateText: String) -> Bool {
+    private func passes(turns: [RecordedTurn], replies: [String], stateText: String, changes: Changes) -> Bool {
         switch check {
-        case .followUp(_, _, let answered, let stateMatches):
+        case .followUp(_, _, let answered, let stateMatches, let changed, _):
+            if let changed { return replies.contains { changed(changes, $0) } }
             return replies.contains(where: answered) && stateMatches(stateText)
         case .shared, .page:
             return true
@@ -386,15 +417,23 @@ struct EvalTask: Sendable {
 
     /// The request and what follows it, then the follow-up, asked of a fresh agent; then what the
     /// objects the request made hold, and the code they ended with.
-    private func followingUp(with followUp: String, readingStateOf stateAddresses: [String], on node: EvalNode)
-        async throws -> (turns: [RecordedTurn], stateText: String, missing: String?)
-    {
+    private func followingUp(
+        with followUp: String, readingStateOf stateAddresses: [String], changedBy: ChangingTurn, on node: EvalNode
+    ) async throws -> (turns: [RecordedTurn], stateText: String, missing: String?, changes: Changes) {
         let agent = try await node.freshAgent()
         var turns: [RecordedTurn] = []
-        for asked in [request] + then {
-            turns.append(try await node.send(asked, to: agent))
+        let asked = [request] + then + [followUp]
+        let changing = changedBy == .followUp ? asked.count - 1 : asked.count - 2
+        var before: [String: Double] = [:]
+        for (index, words) in asked.enumerated() {
+            // What the objects made so far hold just before the turn that changes them.
+            if index == changing {
+                let made = Array(NSOrderedSet(array: turns.flatMap(\.calls).compactMap(Self.createdHandle(from:))))
+                    as? [String] ?? []
+                before = try await Self.quantities(of: made, on: node)
+            }
+            turns.append(try await node.send(words, to: agent))
         }
-        turns.append(try await node.send(followUp, to: agent))
         // Successful object actions return a page landing with null tool output. Read the
         // object's actual state after the turn, so the eval measures what changed rather
         // than whether the action's output happened to contain the answer.
@@ -415,7 +454,40 @@ struct EvalTask: Sendable {
         if let saved = try await Self.savedCode(of: created, on: node.system) {
             turns.append(RecordedTurn(answer: "Saved code:\n" + saved))
         }
-        return (turns, stateText, missing)
+        let after = try await Self.quantities(of: created, on: node)
+        let changes = Changes(
+            by: Dictionary(uniqueKeysWithValues: Set(before.keys).union(after.keys).map {
+                ($0, (after[$0] ?? 0) - (before[$0] ?? 0))
+            }),
+            now: after)
+        return (turns, stateText, missing, changes)
+    }
+
+    /// How much each value of each object at `handles` holds, by `object.value`: a number is
+    /// itself, a list its length, and a mapping the sum of what its values hold, so a count is
+    /// read however it's kept. Values that hold no amount aren't there.
+    private static func quantities(of handles: [String], on node: EvalNode) async throws -> [String: Double] {
+        guard !handles.isEmpty else { return [:] }
+        let session = try await ObjectSession(in: EvalNode.space, actorSystem: node.system, agents: [], builtIns: [])
+        var amounts: [String: Double] = [:]
+        for handle in handles {
+            for (name, value) in try await session.values(of: try await session.id(written: handle)) {
+                if let amount = quantity(value) { amounts["\(handle).\(name)"] = amount }
+            }
+        }
+        return amounts
+    }
+
+    private static func quantity(_ value: DiscoverableActors.JSONValue) -> Double? {
+        switch value {
+        case .integer(let number): Double(number)
+        case .unsignedInteger(let number): Double(number)
+        case .number(let number): number
+        case .array(let items): Double(items.count)
+        case .object(let members):
+            members.values.compactMap(quantity).reduce(nil) { ($0 ?? 0) + $1 }
+        case .null, .bool, .string: nil
+        }
     }
 
     /// Asks a fresh agent on a fresh node, then the follow-up, and checks the objects' replies.
@@ -426,6 +498,7 @@ struct EvalTask: Sendable {
         var turns: [RecordedTurn] = []
         var failure: String?
         var stateText = ""
+        var changes = Changes()
         do {
             let node = try await EvalNode.start(
                 model: model, temperature: temperature, instructions: instructions,
@@ -435,9 +508,11 @@ struct EvalTask: Sendable {
             // Everything the eval does, it does as the person asking.
             try await CallChain.$current.withValue(.start(try await node.asker(), in: nil)) {
                 switch check {
-                case .followUp(let followUp, let stateAddresses, _, _):
-                    let asked = try await followingUp(with: followUp, readingStateOf: stateAddresses, on: node)
+                case .followUp(let followUp, let stateAddresses, _, _, _, let changedBy):
+                    let asked = try await followingUp(
+                        with: followUp, readingStateOf: stateAddresses, changedBy: changedBy, on: node)
                     turns = asked.turns
+                    changes = asked.changes
                     stateText = asked.stateText
                     failure = asked.missing
                 case .shared(let allowed):
@@ -461,12 +536,19 @@ struct EvalTask: Sendable {
         // A turn that failed is why the run failed, unless it failed before.
         let turnFailures: [String?] = turns.map(\.failure)
         failure = failure ?? Self.firstFailure(in: turnFailures)
-        let passed: Bool = failure == nil && passes(turns: turns, replies: replies, stateText: stateText)
+        let passed: Bool =
+            failure == nil && passes(turns: turns, replies: replies, stateText: stateText, changes: changes)
         // Why it failed, in a line: the error, or the state the objects ended in and the reply.
         var why = failure
-        if why == nil, !passed, case .followUp(_, _, let answered, let stateMatches) = check {
+        if why == nil, !passed, case .followUp(_, _, let answered, let stateMatches, let changed, _) = check {
             var parts: [String] = []
-            if !stateMatches(stateText) { parts.append("state: \(Self.inOneLine(stateText).prefix(100))") }
+            if let changed, !replies.contains(where: { changed(changes, $0) }) {
+                let said = changes.by.filter { $0.value != 0 }.sorted { $0.key < $1.key }
+                    .map { "\($0.key) \($0.value > 0 ? "+" : "")\($0.value.formatted()) to \(changes.now[$0.key]?.formatted() ?? "?")" }
+                parts.append("changed: " + (said.isEmpty ? "nothing" : said.joined(separator: ", ")))
+            } else if changed == nil, !stateMatches(stateText) {
+                parts.append("state: \(Self.inOneLine(stateText).prefix(100))")
+            }
             if !replies.contains(where: answered) {
                 parts.append(
                     "reply: \((followUpTurn?.answer ?? "").replacingOccurrences(of: "\n", with: " ").prefix(80))")
