@@ -179,6 +179,16 @@ struct OfferedAfterMakingTests {
                 authority: TurgaiAuthority())
             #expect(notSaved.result.textRepresentation.hasPrefix("coffee isn't saved yet: it doesn't build:"))
             #expect(await session.unfinished() == ["coffee isn't saved yet: its change doesn't build. Open it with edit_object to fix it."])
+            // Changed by someone else meanwhile, it isn't saved over: the change starts again from it.
+            let coffee = try #require(try await objects.object(named: "coffee"))
+            try await objects.update(coffee, source: try Script(code: "actor Coffee {\n    var cups = 7\n}", type: "Coffee"))
+            let overwritten = await #expect(throws: CodeChangeRefused.self) {
+                _ = try await edit.runOutput(
+                    input: GeneratedContent(properties: ["old_string": "var cups = nothing", "new_string": "var cups = 2"]),
+                    authority: TurgaiAuthority())
+            }
+            #expect(String(describing: overwritten).contains("coffee isn't saved: its code was changed since this change began"))
+            #expect(await session.unfinished().isEmpty)
         }
     }
 
