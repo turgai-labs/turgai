@@ -76,4 +76,17 @@ struct AgentAnswerTests {
         }
         #expect(text == "hel")
     }
+
+    /// A reply set aside is taken back: what was shown of it goes, rather than staying while the
+    /// turn works on.
+    @Test
+    func aDiscardedReplyIsWithdrawn() throws {
+        let update = AgentRunUpdate<AgentReply>(
+            turn: Hail.TurnID("agent-turn"), event: .modelOutputDiscarded(at: Date(timeIntervalSince1970: 1)))
+        let events = try HailRunMapper.map(update)
+        guard events.count == 1, case .replyWithdrawn = events[0] else {
+            Issue.record("Expected the reply withdrawn, got \(events)")
+            return
+        }
+    }
 }

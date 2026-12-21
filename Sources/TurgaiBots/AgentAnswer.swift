@@ -60,6 +60,8 @@ public enum HailModelEvent: Sendable {
     case status(String)
     /// The reply so far, whole: it replaces what was shown before.
     case reply(String)
+    /// The reply so far is taken back, as its turn goes on without it: what was shown of it goes.
+    case replyWithdrawn
     case reasoning(String)
     /// A tool the model called, with its arguments as the model wrote them.
     case toolCalled(name: String, arguments: String, at: Date)
@@ -118,10 +120,12 @@ public enum HailRunMapper {
                     name: result.name, output: result.output.textRepresentation,
                     failure: result.failureKind.map(failure), at: at)
             ] + (try needed(by: result))
-        // A reply set aside for more that was said needs nothing told: the next reply so far takes
-        // its place.
+        // A reply set aside, for more that was said or for work it left unfinished, is taken back:
+        // the turn may work a while before it replies again, and what was shown of it mustn't stay.
+        case .modelOutputDiscarded:
+            [.replyWithdrawn]
         // What it was given, its reply and that it's idle again, its bot reads as they are.
-        case .received, .modelOutputGenerated, .modelOutputDiscarded, .responseRecorded, .idle:
+        case .received, .modelOutputGenerated, .responseRecorded, .idle:
             []
         // Pieces a model adds to its reply, such as its audio, its bot reads as they are too.
         case .modelOutputAdded:

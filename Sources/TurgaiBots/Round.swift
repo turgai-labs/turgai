@@ -185,6 +185,9 @@ extension Round {
         /// chunk all of it so far; what else it has, such as its sound, comes after, each chunk
         /// adding to those before.
         case frame(Frame, part: Int)
+        /// The reply being made is taken back: what's shown of it goes, and the next one starts
+        /// again.
+        case withdrawn
         /// It's still answering, said now and then for those that stop showing it otherwise.
         case stillAnswering(Phase)
     }
