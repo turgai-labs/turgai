@@ -47,21 +47,34 @@ public actor ObjectSession {
     private var made: [ObjectID: DynamicObject] = [:]
     /// What the last action's object printed handling it.
     private(set) var printed: [String] = []
-    /// Each object's code as it's being written, while it doesn't build: the turn's, gone when
-    /// it ends.
-    private var drafts: [ObjectID: String] = [:]
-    /// The objects being written that aren't made yet, by handle: made once their code builds.
-    private var unmade: [String: Unmade] = [:]
+    /// The code of each object being written, by the handle it has or will have, until it builds:
+    /// then it's the object's code, and its draft is gone. The turn's, gone when it ends.
+    private var drafts: [String: Draft] = [:]
 
-    /// An object being written that isn't made yet: its name, what it's for, its type, and its code
-    /// so far.
-    struct Unmade {
+    /// An object's code being written, until it builds.
+    enum Draft {
+        /// A new object: what it is, and its code so far, none before any is written.
+        case new(NewObject, code: String?)
+        /// A change to an object: the code it started from, which it's saved over, and its code now.
+        case change(base: String, code: String)
+
+        /// Its code as it is now: a new object's, before any is written, is its empty actor.
+        var code: String {
+            switch self {
+            case .new(let object, let code): code ?? object.empty
+            case .change(_, let code): code
+            }
+        }
+    }
+
+    /// An object being made: what it's called, what it's for, and its actor's type.
+    struct NewObject {
         let name: String
-        let description: String
+        let purpose: String
         let type: String
-        var code: String
-        /// Whether code was written for it: from then on, it's changed, not written again.
-        var written = false
+
+        /// Its code before any is written.
+        var empty: String { "actor \(type) {}" }
     }
 
     /// Something a result names, whose tools it links to.
@@ -491,9 +504,7 @@ public actor ObjectSession {
         let handle = ObjectNames.handle(for: name)
         let type = Self.typeName(of: name)
         // One being written already is gone back to, with its code as it was written.
-        if unmade[handle] == nil {
-            unmade[handle] = Unmade(name: name, description: task, type: type, code: "actor \(type) {}")
-        }
+        if drafts[handle] == nil { drafts[handle] = .new(NewObject(name: name, purpose: task, type: type), code: nil) }
         return CodeOpening(.unmade(handle), under: under)
     }
 
@@ -525,21 +536,32 @@ public actor ObjectSession {
 
     /// `target` as it is now: one that was being written and has since been made is the object.
     private func current(_ target: CodeTarget) async throws -> CodeTarget {
-        guard case .unmade(let handle) = target, unmade[handle] == nil else { return target }
+        guard case .unmade(let handle) = target, !isNew(handle) else { return target }
         return .object(try await id(written: handle))
     }
 
     /// The code of `target` as it's being written: what didn't build yet, or what it runs.
     private func code(of target: CodeTarget) async throws -> String {
         switch target {
-        case .object(let handle): if let draft = drafts[handle] { draft } else { try await dynamicObject(handle).source.code }
-        case .unmade(let handle): try unmadeObject(handle).code
+        case .object(let handle):
+            if case .change(_, let code)? = drafts[handle.description] {
+                code
+            } else {
+                try await dynamicObject(handle).source.code
+            }
+        case .unmade(let handle): try newObject(handle).draft.code
         }
     }
 
-    private func unmadeObject(_ handle: String) throws -> Unmade {
-        guard let found = unmade[handle] else { throw CodeChangeRefused.gone(handle) }
-        return found
+    /// The new object `handle` being written, and its draft.
+    private func newObject(_ handle: String) throws -> (object: NewObject, draft: Draft) {
+        guard let draft = drafts[handle], case .new(let object, _) = draft else { throw CodeChangeRefused.gone(handle) }
+        return (object, draft)
+    }
+
+    /// Whether `handle` is a new object being written.
+    private func isNew(_ handle: String) -> Bool {
+        if case .new? = drafts[handle] { true } else { false }
     }
 
     /// `code` as the code of `target`: saved, or the object made, once it builds against what its
@@ -556,6 +578,13 @@ public actor ObjectSession {
     private func save(_ code: String, to handle: ObjectID, from before: String?) async throws -> CodeChange {
         let object = try await dynamicObject(handle)
         let current = try await object.source
+        // A change begun on code that has changed since isn't saved over it: it starts again from
+        // the code as it is.
+        let base: String? = if case .change(let base, _)? = drafts[handle.description] { base } else { nil }
+        if let base, base != current.code {
+            drafts[handle.description] = nil
+            throw CodeChangeRefused.changedMeanwhile(.object(handle))
+        }
         // What it holds and takes, before and after, read before anything's saved.
         let shapeBefore = try ObjectShape(current)
         var shapeAfter: ObjectShape?
@@ -579,10 +608,10 @@ public actor ObjectSession {
             wrong = notShown.map { "its page can't be shown: \($0)" }
         }
         if let wrong {
-            drafts[handle] = code
+            drafts[handle.description] = .change(base: base ?? current.code, code: code)
             return .notSaved(handle, wrong: wrong)
         }
-        drafts[handle] = nil
+        drafts[handle.description] = nil
         let said = Self.changes(
             from: shapeBefore, to: shapeAfter, now: try await currentValues(handle))
         // As an editor shows it: the place it changed, as it is now.
@@ -592,12 +621,10 @@ public actor ObjectSession {
     /// The object `written` made with `code`, once it builds and its page, if it's one, can be
     /// shown.
     private func made(_ written: String, from code: String) async throws -> CodeChange {
-        var new = try unmadeObject(written)
-        new.code = code
-        new.written = true
-        unmade[written] = new
+        let object = try newObject(written).object
+        drafts[written] = .new(object, code: code)
         let source: Script
-        switch try await built(code, as: new.type) {
+        switch try await built(code, as: object.type) {
         case .failure(let problems): return .notMade(written, wrong: problems.description)
         case .success(let built): source = built
         }
@@ -605,7 +632,7 @@ public actor ObjectSession {
         let shape = try ObjectShape(source)
         let handle: ObjectID
         do {
-            handle = try await create(new.name, described: new.description, spec: .new(source))
+            handle = try await create(object.name, described: object.purpose, spec: .new(source))
         } catch {
             return .notMade(written, wrong: Self.problem(error))
         }
@@ -614,7 +641,7 @@ public actor ObjectSession {
             _ = try await remove(handle)
             return .notMade(written, wrong: "its page can't be shown: \(notShown)")
         }
-        unmade[written] = nil
+        drafts[written] = nil
         let said = Self.changes(
             from: nil, to: shape, now: try await currentValues(handle))
         return .made(handle, said: said)
@@ -677,7 +704,7 @@ public actor ObjectSession {
             if case .failing(let failure) = try await object.health {
                 parts.append("It last failed: \(failure.written)")
             }
-            if let draft = drafts[handle] {
+            if case .change(_, let draft)? = drafts[handle.description] {
                 code =
                     "Its code now, not saved yet:\n```swift\n\(draft)\n```"
                     + Self.codeChanges(from: current.code, to: draft, saying: "Changed since it was saved")
@@ -685,10 +712,10 @@ public actor ObjectSession {
                 code = "Its code now:\n```swift\n\(current.code)\n```"
             }
         case .unmade(let handle):
-            let new = try unmadeObject(handle)
-            type = new.type
-            description = Self.given(new.description)
-            code = "Its code now, not made yet:\n```swift\n\(new.code)\n```"
+            let new = try newObject(handle)
+            type = new.object.type
+            description = Self.given(new.object.purpose)
+            code = "Its code now, not made yet:\n```swift\n\(new.draft.code)\n```"
         }
         let others = try await others(except: type)
         let declared = others.declared
@@ -808,14 +835,14 @@ extension ObjectSession {
         let target = try await current(target)
         switch target {
         case .object(let handle): _ = try await dynamicObject(handle)
-        case .unmade(let handle): _ = try unmadeObject(handle)
+        case .unmade(let handle): _ = try newObject(handle)
         }
         return CodeOpening(target, under: under)
     }
 
     /// The objects being written that aren't made yet, by the handles they'll have.
     func writing() -> [String] {
-        unmade.keys.sorted()
+        drafts.keys.filter(isNew).sorted()
     }
 
     /// The objects that exist here but `type`, as code written here meets them: one spec, read
@@ -1822,6 +1849,8 @@ public enum CodeChangeRefused: Error, Equatable, CustomStringConvertible {
     case nothingWritten(CodeTarget)
     /// There's no such object, made or being written.
     case gone(String)
+    /// Its code was changed since this change began from it: the change isn't saved over it.
+    case changedMeanwhile(CodeTarget)
     /// Something outside its code failed: reaching it, or keeping it.
     case unavailable(String)
 
@@ -1832,6 +1861,8 @@ public enum CodeChangeRefused: Error, Equatable, CustomStringConvertible {
         case .hasCode(let target): "\(target) has code: edit_code changes it."
         case .nothingWritten(let target): "\(target) isn't changed: the code written is empty."
         case .gone(let handle): "There's no object \(handle) here."
+        case .changedMeanwhile(let target):
+            "\(target) isn't saved: its code was changed since this change began. read_code shows it as it is now."
         case .unavailable(let reason): "It couldn't be done: \(reason)"
         }
     }
@@ -1855,7 +1886,7 @@ extension ObjectSession {
     /// What `written` names on a code page: an object being written that isn't made yet, or one
     /// that's here.
     func target(written: String) async throws -> CodeTarget {
-        unmade[written] != nil ? .unmade(written) : .object(try await id(written: written))
+        isNew(written) ? .unmade(written) : .object(try await id(written: written))
     }
 }
 
@@ -1880,12 +1911,13 @@ extension ObjectSession: ToolPages {
     /// What's being written that isn't done: an object that isn't made because its code doesn't
     /// build, or has none, and a change to one that doesn't build, so isn't saved.
     public func unfinished() async -> [String] {
-        unmade.sorted { $0.key < $1.key }.map { handle, new in
-            "\(handle) isn't made yet: "
-                + (new.written
-                    ? "its code doesn't build. Open it with edit_object to fix its code."
-                    : "it has no code. Open it with edit_object to write its code.")
-        } + drafts.keys.sorted().map { "\($0) isn't saved yet: its change doesn't build. Open it with edit_object to fix it." }
+        drafts.sorted { $0.key < $1.key }.map { handle, draft in
+            switch draft {
+            case .new(_, nil): "\(handle) isn't made yet: it has no code. Open it with edit_object to write its code."
+            case .new: "\(handle) isn't made yet: its code doesn't build. Open it with edit_object to fix its code."
+            case .change: "\(handle) isn't saved yet: its change doesn't build. Open it with edit_object to fix it."
+            }
+        }
     }
 
     /// Where the tool called `name` is, which a turn doesn't start with: an object's page, for one
