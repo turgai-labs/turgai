@@ -521,12 +521,10 @@ struct EvalTask: Sendable {
 
     private static func createdHandle(from call: RecordedTurn.Call) -> String? {
         guard call.completed, !call.failed else { return nil }
-        let marker: String
-        switch call.name {
-        case "create_object": marker = "Made "
-        default: return nil
-        }
-        guard let range = call.output.range(of: marker),
+        // An object is made when code written for it first builds: by writing or changing it.
+        let marker = "Made "
+        guard ["write_code", "edit_code"].contains(call.name), call.output.hasPrefix(marker),
+            let range = call.output.range(of: marker),
             let word = call.output[range.upperBound...].split(whereSeparator: \.isWhitespace).first
         else { return nil }
         return String(word).trimmingCharacters(in: CharacterSet(charactersIn: ".:,`"))

@@ -16,4 +16,14 @@ struct EvalPages: ToolPages {
         }
         return page
     }
+
+    /// Where a tool not shown is, as the objects say: the eval changes no more than the
+    /// introduction.
+    func page(linking name: String) async -> ToolPageAddress? {
+        await base.page(linking: name)
+    }
+
+    func unfinished() async -> [String] {
+        await base.unfinished()
+    }
 }
