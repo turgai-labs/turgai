@@ -35,6 +35,8 @@ public struct ObjectWriter: Sendable {
         "Methods and properties without `private` are what it offers to others. Mark helper methods and state only it uses `private`.",
         CodableValues.rule,
         "Model data as algebraic data types: enums, with associated values, for alternatives, structs for records. Branch with `switch` and pattern matching, not string constants and if-else chains.",
+        "It uses another object as one Swift actor uses another: it reaches it by its type and its id, as the objects here are listed, and calls its methods and reads its properties with `try await`.",
+        "`@Subscribed` only follows another object's events: calling it needs none.",
         "Only the object goes in the file: code outside it never runs.",
         "An object conforming to `Page` is a page people can open; conforming to `Previewed` too, its page has a preview, like a widget, shown before it's opened.",
     ]

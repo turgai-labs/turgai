@@ -336,8 +336,8 @@ struct PageTests {
             ])
     }
 
-    /// Code whose page can't be shown isn't saved: why comes back, as what's wrong with code does,
-    /// and its code stays as it was. Code whose page can be is saved.
+    /// An object whose page can't be shown isn't made: why comes back, as what's wrong with code
+    /// does, and its code is kept as written. One whose page can be is made.
     @Test(.timeLimit(.minutes(1)))
     func aPageThatCantBeShownIsntSaved() async throws {
         try await withClusterSystem(
@@ -345,10 +345,7 @@ struct PageTests {
         ) { node in
             let session = ObjectSession(
                 in: family, objects: try await DynamicObjects.of(family.address, on: node), actorSystem: node)
-            let handle = try await self.as(ann) {
-                _ = try await session.make("Menu", described: "A menu.")
-                return try await session.id(written: "menu")
-            }
+            _ = try await self.as(ann) { try await session.make("Menu", described: "A menu.") }
             let twice = """
                 actor Menu: Page {
                     var layout: Layout {
@@ -356,12 +353,17 @@ struct PageTests {
                     }
                 }
                 """
-            let refused = await #expect(throws: ObjectToolError.self) {
-                _ = try await self.as(ann) { try await session.save(twice, to: handle) }
+            let refused = try await self.as(ann) { try await session.write(twice, to: .unmade("menu")) }
+            guard case .notMade("menu", let wrong) = refused else {
+                Issue.record("It was made: \(refused)")
+                return
             }
-            #expect(String(describing: refused).contains("its page can't be shown"), "\(String(describing: refused))")
-            let kept = try await self.as(ann) { try await session.codePage(of: handle).reading }
-            #expect(kept.contains("actor Menu {}"), "\(kept)")
+            #expect(wrong.contains("its page can't be shown"), "\(wrong)")
+            // Nothing's made, and its code is kept as it was written, to change.
+            #expect(try await self.as(ann) { try await session.yourObjects() }.isEmpty)
+            let kept = try await self.as(ann) { try await session.codePage(of: .unmade("menu")).reading }
+            #expect(kept.contains("Its code now, not made yet"), "\(kept)")
+            #expect(kept.contains("Pie"), "\(kept)")
 
             // Nothing in it, none too, is a page that's shown.
             let quiet = """
@@ -369,7 +371,13 @@ struct PageTests {
                     var layout: Layout { Layout(items: [.text(words: "")]) }
                 }
                 """
-            _ = try await self.as(ann) { try await session.save(quiet, to: handle) }
+            let made = try await self.as(ann) {
+                try await session.edit(CodeEdit(old: twice, new: quiet), in: .unmade("menu"))
+            }
+            guard case .made = made else {
+                Issue.record("It wasn't made: \(made)")
+                return
+            }
         }
     }
 
@@ -384,7 +392,7 @@ struct PageTests {
                 in: family, objects: try await DynamicObjects.of(family.address, on: node), actorSystem: node)
             let page = try await self.as(ann) {
                 _ = try await session.make("Menu", described: "A menu.")
-                return try await session.codePage(of: try await session.id(written: "menu")).reading
+                return try await session.codePage(of: .unmade("menu")).reading
             }
             #expect(
                 page.contains(
@@ -400,13 +408,13 @@ struct PageTests {
                 ), "\(page)")
             // Explained by name, as anything its code can use is, with what it names next.
             let explained = try await self.as(ann) {
-                try await session.declaration("Page", for: try await session.id(written: "menu"))
+                try await session.declaration("Page", besides: "Menu")
             }
             #expect(explained.contains("conforming to it makes the object a page"), "\(explained)")
             #expect(explained.hasSuffix("It names: `Layout`"), "\(explained)")
             // A preview's size is one of its cases, each saying the size it's drawn at.
             let preview = try await self.as(ann) {
-                try await session.declaration("Preview", for: try await session.id(written: "menu"))
+                try await session.declaration("Preview", besides: "Menu")
             }
             #expect(preview.contains(".small(PreviewLayout), a square, 160 by 160 points."), "\(preview)")
             #expect(

@@ -47,6 +47,22 @@ public actor ObjectSession {
     private var made: [ObjectID: DynamicObject] = [:]
     /// What the last action's object printed handling it.
     private(set) var printed: [String] = []
+    /// Each object's code as it's being written, while it doesn't build: the turn's, gone when
+    /// it ends.
+    private var drafts: [ObjectID: String] = [:]
+    /// The objects being written that aren't made yet, by handle: made once their code builds.
+    private var unmade: [String: Unmade] = [:]
+
+    /// An object being written that isn't made yet: its name, what it's for, its type, and its code
+    /// so far.
+    struct Unmade {
+        let name: String
+        let description: String
+        let type: String
+        var code: String
+        /// Whether code was written for it: from then on, it's changed, not written again.
+        var written = false
+    }
 
     /// Something a result names, whose tools it links to.
     private enum Named: Equatable {
@@ -191,12 +207,41 @@ public actor ObjectSession {
         return try await described(out)
     }
 
+    /// What `handle` says of itself, for a list of what's here: none for one whoever this is for
+    /// may not see, or that's gone, which isn't here for them.
+    private func listedDescription(_ handle: ObjectID) async throws -> ObjectDescription? {
+        try await listed(handle.description) { try await self.described(handle) }
+    }
+
+    /// What `describe` says of the object written `written`, for a list: none for one whoever
+    /// this is for may not see, or that's gone. One that can't be reached now is left out with a
+    /// trace, so a short list never hides why. Cancelling stops the list.
+    private func listed(_ written: String, _ describe: () async throws -> ObjectDescription) async throws
+        -> ObjectDescription?
+    {
+        do {
+            return try await describe()
+        } catch let cancelled as CancellationError {
+            throw cancelled
+        } catch is NotAllowed {
+            return nil
+        } catch ObjectToolError.unknownHandle {
+            return nil
+        } catch {
+            actorSystem.log.warning(
+                "An object couldn't describe itself, so it isn't listed",
+                metadata: ["object": .string(written), "problem": .string("\(error)")])
+            return nil
+        }
+    }
+
     /// `objects` by id, once each, as each describes itself.
     private func described(_ objects: [DynamicObject]) async throws -> [ObjectID: ObjectDescription] {
         var described: [ObjectID: ObjectDescription] = [:]
         for object in objects {
             let discoverable = try DiscoverableObject.resolve(id: object.id, using: actorSystem)
-            guard let description = try? await discoverable.describe() else { continue }
+            guard let description = try await listed(object.id.description, { try await discoverable.describe() })
+            else { continue }
             let id = id(of: discoverable, type: description.type)
             made[id] = object
             described[id] = description
@@ -250,7 +295,16 @@ public actor ObjectSession {
     private func contract(of description: ObjectDescription) -> ObjectContract? {
         let type = ObjectTypeName(rawValue: description.type)
         if let read = contracts[type], read.description == description { return read.contract }
-        guard let contract = try? ObjectContract(description) else { return nil }
+        let contract: ObjectContract
+        do {
+            contract = try ObjectContract(description)
+        } catch {
+            // Its description doesn't read as Swift: it's left out of what conforms, with a trace.
+            actorSystem.log.warning(
+                "An object's contract couldn't be read",
+                metadata: ["type": .string(description.type), "problem": .string(error.description)])
+            return nil
+        }
         contracts[type] = (description, contract)
         return contract
     }
@@ -267,7 +321,7 @@ public actor ObjectSession {
         }
         var contracts: [(handle: ObjectID, contract: ObjectContract)] = []
         for handle in handles {
-            let description = if let given = yours[handle] { given } else { try? await described(handle) }
+            let description = if let given = yours[handle] { given } else { try await listedDescription(handle) }
             if let description, let contract = contract(of: description) {
                 contracts.append((handle, contract))
             }
@@ -316,7 +370,7 @@ public actor ObjectSession {
         } catch DiscoveryError.invalidArgument(let argument, let reason) {
             throw ObjectToolError.invalidArgument(
                 "\(description.type).\(name)", argument: argument,
-                reason: Self.explanation(of: reason, for: argument, given: given, schema: action.input),
+                reason: try Self.explanation(of: reason, for: argument, given: given, schema: action.input),
                 usage: action.description)
         }
         return try await translate(result, schema: action.output, reference: mintHandle)
@@ -427,90 +481,242 @@ public actor ObjectSession {
 
     // MARK: Making objects
 
-    /// Makes an object named `name` that does `task`: an empty actor, live from now on, landed on
-    /// its code page, where its Swift is written and saved.
-    func make(_ name: String, described task: String) async throws -> CallReturn {
+    /// A new object named `name` that does `task`, to write: landed on its code page, with an
+    /// empty actor as its code, or, being written already, with its code as it was written. It's made once code written there builds; until then there's no
+    /// object. From the code pages `under`, its page opens on top of theirs.
+    func make(_ name: String, described task: String, under: [CodeTarget] = []) async throws -> CodeOpening {
         if let existing = try await madeObject(named: name) {
-            let type = try await existing.object.source.type
-            throw ObjectToolError.failed(
-                DynamicObjectsError.exists(existing.handle.description, type: type).description)
+            throw ObjectRefused.exists(existing.handle.description, type: try await existing.object.source.type)
         }
+        let handle = ObjectNames.handle(for: name)
         let type = Self.typeName(of: name)
-        let others = try await others(except: type)
-        let handle = try await create(
-            name, described: task, spec: .new(try Script(code: "actor \(type) {}", type: type, uses: others.uses)))
-        return landing("Made \(handle): an empty `actor \(type)`, on its code page.", on: .code(handle: handle))
+        // One being written already is gone back to, with its code as it was written.
+        if unmade[handle] == nil {
+            unmade[handle] = Unmade(name: name, description: task, type: type, code: "actor \(type) {}")
+        }
+        return CodeOpening(.unmade(handle), under: under)
     }
 
-    /// The code of `handle` saved as `code`: checked as Swift is, against what its code can use,
-    /// then run, and for a page, its page drawn with what it holds now. What's wrong with it is
-    /// thrown, each at its line, or why its page can't be shown, with its code as it was; saved,
-    /// it lands on the object.
-    func save(_ code: String, to handle: ObjectID) async throws -> CallReturn {
+    /// `code` written as the whole code of `target`: one written once is changed from then on, and
+    /// no code writes nothing.
+    func write(_ code: String, to target: CodeTarget) async throws -> CodeChange {
+        let target = try await current(target)
+        guard case .unmade(let handle) = target, try unmadeObject(handle).written == false else {
+            throw CodeChangeRefused.hasCode(target)
+        }
+        guard !code.allSatisfy(\.isWhitespace) else { throw CodeChangeRefused.nothingWritten(target) }
+        return try await apply(code, to: target, from: nil)
+    }
+
+    /// The code of `target` as it is now changed by `change`. One that can't be made changes
+    /// nothing; one that quotes what isn't there says where the code is most like it.
+    func edit(_ change: CodeEdit, in target: CodeTarget) async throws -> CodeChange {
+        let target = try await current(target)
+        let code = try await code(of: target)
+        let edited: String
+        do {
+            edited = try change.applied(to: code).code
+        } catch {
+            // As an editor shows it: the place in the code most like what was quoted.
+            let closest = error == .notFound ? CodeEdit.closest(to: change.old, in: code) : nil
+            throw CodeChangeRefused.quote(target, error, closest: closest)
+        }
+        return try await apply(edited, to: target, from: code)
+    }
+
+    /// `target` as it is now: one that was being written and has since been made is the object.
+    private func current(_ target: CodeTarget) async throws -> CodeTarget {
+        guard case .unmade(let handle) = target, unmade[handle] == nil else { return target }
+        return .object(try await id(written: handle))
+    }
+
+    /// The code of `target` as it's being written: what didn't build yet, or what it runs.
+    private func code(of target: CodeTarget) async throws -> String {
+        switch target {
+        case .object(let handle): if let draft = drafts[handle] { draft } else { try await dynamicObject(handle).source.code }
+        case .unmade(let handle): try unmadeObject(handle).code
+        }
+    }
+
+    private func unmadeObject(_ handle: String) throws -> Unmade {
+        guard let found = unmade[handle] else { throw CodeChangeRefused.gone(handle) }
+        return found
+    }
+
+    /// `code` as the code of `target`: saved, or the object made, once it builds against what its
+    /// code can use and, for a page, its page is drawn. Until then it's kept as it is, to change
+    /// further. `before` is the code an edit changed: what was saved says where it changed.
+    private func apply(_ code: String, to target: CodeTarget, from before: String?) async throws -> CodeChange {
+        switch target {
+        case .object(let handle): try await save(code, to: handle, from: before)
+        case .unmade(let written): try await made(written, from: code)
+        }
+    }
+
+    /// `code` saved as `handle`'s, once it builds and its page, if it's one, can be shown.
+    private func save(_ code: String, to handle: ObjectID, from before: String?) async throws -> CodeChange {
         let object = try await dynamicObject(handle)
         let current = try await object.source
-        let before = try? ObjectShape(current)
-        let others = try await others(except: current.type)
+        // What it holds and takes, before and after, read before anything's saved.
+        let shapeBefore = try ObjectShape(current)
+        var shapeAfter: ObjectShape?
         let wrong: String?
-        do {
-            let source = try Script(code: code, type: current.type, uses: others.uses)
-            let problems = await ScriptInstance.problems(in: source)
-            if problems.isEmpty {
-                try await replace(handle, with: source)
-                // A page that can't be shown isn't saved: its code goes back to what it was, and so
-                // it does when its page can't be read at all, which fails the save.
-                let notShown: String?
-                do {
-                    notShown = try await pageNotShown(object)
-                } catch {
-                    try await replace(handle, with: current)
-                    throw error
-                }
-                if let notShown {
-                    try await replace(handle, with: current)
-                    wrong = "its page can't be shown: \(notShown)"
-                } else {
-                    wrong = nil
-                }
-            } else {
-                wrong = problems.map { $0.written(in: code) }.joined(separator: "\n")
+        switch try await built(code, as: current.type) {
+        case .failure(let problems):
+            wrong = problems.description
+        case .success(let source):
+            shapeAfter = try ObjectShape(source)
+            try await replace(handle, with: source)
+            // A page that can't be shown isn't saved: its code goes back to what it was, and so
+            // it does when its page can't be read at all, which fails the save.
+            let notShown: String?
+            do {
+                notShown = try await pageNotShown(object)
+            } catch {
+                try await replace(handle, with: current)
+                throw error
             }
-        } catch let problem as CodeProblem {
-            wrong = problem.written(in: code)
-        } catch {
-            wrong = Self.problem(error)
+            if notShown != nil { try await replace(handle, with: current) }
+            wrong = notShown.map { "its page can't be shown: \($0)" }
         }
-        if let wrong { throw ObjectToolError.failed("\(handle) wasn't saved:\n\(wrong)") }
-        let changed = try await object.source
-        let said = Self.changes(from: before, to: try? ObjectShape(changed), now: try await currentValues(handle))
-        return landing(
-            "Saved \(handle): \(said).\nEach of its methods is a tool now, \(handle)_<method>: calling one runs it, to test it."
-                + Self.codeChanges(from: current.code, to: changed.code),
-            on: .object(handle: handle))
+        if let wrong {
+            drafts[handle] = code
+            return .notSaved(handle, wrong: wrong)
+        }
+        drafts[handle] = nil
+        let said = Self.changes(
+            from: shapeBefore, to: shapeAfter, now: try await currentValues(handle))
+        // As an editor shows it: the place it changed, as it is now.
+        return .saved(handle, said: said, place: before.map { CodeEdit.changed(from: $0, to: code) })
+    }
+
+    /// The object `written` made with `code`, once it builds and its page, if it's one, can be
+    /// shown.
+    private func made(_ written: String, from code: String) async throws -> CodeChange {
+        var new = try unmadeObject(written)
+        new.code = code
+        new.written = true
+        unmade[written] = new
+        let source: Script
+        switch try await built(code, as: new.type) {
+        case .failure(let problems): return .notMade(written, wrong: problems.description)
+        case .success(let built): source = built
+        }
+        // What it holds and takes, read before it's made.
+        let shape = try ObjectShape(source)
+        let handle: ObjectID
+        do {
+            handle = try await create(new.name, described: new.description, spec: .new(source))
+        } catch {
+            return .notMade(written, wrong: Self.problem(error))
+        }
+        // One whose page can't be shown isn't made.
+        if let notShown = try await pageNotShown(handle) {
+            _ = try await remove(handle)
+            return .notMade(written, wrong: "its page can't be shown: \(notShown)")
+        }
+        unmade[written] = nil
+        let said = Self.changes(
+            from: nil, to: shape, now: try await currentValues(handle))
+        return .made(handle, said: said)
+    }
+
+    /// What a change to an object's code says, and where it goes: it stays on its code page, or,
+    /// saved or made from another code page, goes back to the one just below its own, of those
+    /// `under`. One made is offered with the others from then on.
+    func answer(_ change: CodeChange, under: [CodeTarget]) async throws -> CallReturn {
+        func done(_ text: String) -> CallReturn {
+            guard let below = under.last else { return CallReturn(.text(text)) }
+            return landing(text + " Back on \(below)'s code page.", on: .code(below, under: Array(under.dropLast())))
+        }
+        return switch change {
+        case .saved(let handle, let said, let place): done("Saved \(handle): \(said)." + (place.map { "\n" + $0 } ?? ""))
+        case .made(let handle, let said):
+            done("Made \(handle): \(said).").offering(try await ObjectTools(session: self).offered())
+        case .notSaved(let handle, let wrong): CallReturn(.text("\(handle) isn't saved yet: \(wrong)"))
+        case .notMade(let written, let wrong): CallReturn(.text("\(written) isn't made yet: \(wrong)"))
+        }
+    }
+
+    /// `code` as Swift for the actor `type`, checked against what it can use: what's wrong, each
+    /// at its line, when it doesn't build.
+    private func built(_ code: String, as type: String) async throws -> Result<Script, BuildProblems> {
+        let others = try await others(except: type)
+        do {
+            let source = try Script(code: code, type: type, uses: others.uses)
+            let problems = await ScriptInstance.problems(in: source)
+            return problems.isEmpty
+                ? .success(source)
+                : .failure(BuildProblems(text: problems.map { $0.written(in: code) }.joined(separator: "\n")))
+        } catch {
+            return .failure(BuildProblems(text: error.written(in: code)))
+        }
+    }
+
+    /// What's wrong with code that doesn't build, in words.
+    struct BuildProblems: Error, CustomStringConvertible {
+        let text: String
+        var description: String { "it doesn't build:\n\(text)" }
     }
 
     /// An object's code page: what it's for, how it last failed, how the runtime runs it, its code
-    /// now, and what its code can use, each by name; its links show one of those in full, and
-    /// save new code.
-    func codePage(of handle: ObjectID) async throws -> ToolPage {
-        let object = try await dynamicObject(handle)
-        let current = try await object.source
-        let others = try await others(except: current.type)
+    /// now, and what its code can use, each by name; its links show one of those in full, write
+    /// and change its code, and make or change another object its code uses, on a code page on top
+    /// of this one, as a function calls another. `under` are the code pages below it, from the
+    /// bottom.
+    func codePage(of target: CodeTarget, under: [CodeTarget] = []) async throws -> ToolPage {
+        let type: String
+        let description: String?
+        var parts: [String] = []
+        let code: String
+        switch target {
+        case .object(let handle):
+            let object = try await dynamicObject(handle)
+            let current = try await object.source
+            type = current.type
+            description = Self.given(try await described(handle).description)
+            if case .failing(let failure) = try await object.health {
+                parts.append("It last failed: \(failure.written)")
+            }
+            if let draft = drafts[handle] {
+                code =
+                    "Its code now, not saved yet:\n```swift\n\(draft)\n```"
+                    + Self.codeChanges(from: current.code, to: draft, saying: "Changed since it was saved")
+            } else {
+                code = "Its code now:\n```swift\n\(current.code)\n```"
+            }
+        case .unmade(let handle):
+            let new = try unmadeObject(handle)
+            type = new.type
+            description = Self.given(new.description)
+            code = "Its code now, not made yet:\n```swift\n\(new.code)\n```"
+        }
+        let others = try await others(except: type)
         let declared = others.declared
-        var parts = [
-            "`actor \(current.type)`" + (Self.given(try await described(handle).description).map { ": \($0)" } ?? "")
-        ]
-        if case .failing(let failure) = try await object.health { parts.append("It last failed: \(failure.written)") }
+        parts.insert("`actor \(type)`" + (description.map { ": \($0)" } ?? ""), at: 0)
         parts.append("How the runtime runs it:\n" + ObjectWriter.runtime.map { "- \($0)" }.joined(separator: "\n"))
         parts.append(RuntimeMacros.declared)
-        parts.append("Its code now:\n```swift\n\(current.code)\n```")
+        parts.append(code)
         if !others.protocols.isEmpty {
             parts.append("Protocols its code can conform to:\n" + others.protocols.joined(separator: "\n"))
         }
         // Where learning starts: what nothing else here names. The rest is reached by opening
         // what names it.
         let protocols = Set(others.uses.protocolsNamed.map(\.name))
-        let starting = Self.starting(declared, besides: others.protocols).filter { !protocols.contains($0.name) }
+        // The objects here, each by its type and its id, which is how code reaches it.
+        let here = declared.compactMap { thing -> (name: String, line: String)? in
+            let ids = others.uses.ids(of: thing.name).map { "\"\($0.rawValue)\"" }
+            guard !ids.isEmpty else { return nil }
+            return (
+                thing.name,
+                "- `\(thing.name)`, id \(ids.joined(separator: ", "))" + (thing.summary.isEmpty ? "" : ": \(thing.summary)")
+            )
+        }
+        if !here.isEmpty { parts.append("Objects here:\n" + here.map(\.line).joined(separator: "\n")) }
+        let listed = Set(here.map(\.name))
+        let starting = Self.starting(declared, besides: others.protocols).filter {
+            !protocols.contains($0.name) && !listed.contains($0.name)
+        }
         if !starting.isEmpty {
             parts.append(
                 "What its code can use:\n"
@@ -519,17 +725,31 @@ public actor ObjectSession {
         }
         var links: [any HailCore.Tool] = []
         if !declared.isEmpty {
-            links.append(try ExplainDeclarationTool(session: self, handle: handle, names: declared.map(\.name)))
+            links.append(try ExplainDeclarationTool(session: self, type: type))
         }
-        links.append(SaveCodeTool(session: self, handle: handle))
+        links.append(
+            ToolPageLink(
+                name: "read_code", description: "Show the object's code as it is now.",
+                address: ObjectAddress.code(target, under: under).address))
+        // Written whole until it's made; changed after.
+        if case .unmade(let handle) = target, try unmadeObject(handle).written == false {
+            links.append(WriteCodeTool(session: self, target: target, under: under))
+        }
+        links.append(EditCodeTool(session: self, target: target, under: under))
+        // Another object, on top; one whose code page is open already, this one too, is gone back
+        // to.
+        links.append(
+            try EditObjectTool(
+                session: self, objects: try await yourObjects(), writing: writing(), under: under + [target]))
+        links.append(try CreateObjectTool(session: self, under: under + [target]))
         return .text(parts.joined(separator: "\n\n"), links: links)
     }
 
-    /// One thing `handle`'s code can use, in full, with the others it names, to show next.
-    func declaration(_ name: String, for handle: ObjectID) async throws -> String {
-        let declared = try await others(except: try await dynamicObject(handle).source.type).declared
+    /// One thing the code of `type` can use, in full, with the others it names, to show next.
+    func declaration(_ name: String, besides type: String) async throws -> String {
+        let declared = try await others(except: type).declared
         guard let found = declared.first(where: { $0.name == name }) else {
-            throw ObjectToolError.failed("Nothing called `\(name)` is there for its code to use.")
+            throw ObjectRefused.noDeclaration(name)
         }
         let next = declared.filter { $0.name != name && Self.names(found.words, $0.name) }
         return found.words
@@ -574,26 +794,31 @@ public actor ObjectSession {
 extension ObjectSession {
     /// Shares `handle` with `audience` as far as `level`, or takes their access away: on behalf of
     /// whoever the turn is for, in the space they came in through. Only one who may change it does.
-    func share(_ handle: ObjectID, with audience: SharingAudience, _ level: SharingLevel) async throws -> CallReturn {
+    func share(_ handle: ObjectID, with audience: SharingAudience, _ level: SharingLevel) async throws {
         let object = try await dynamicObject(handle)
         guard let chain = CallChain.current else { throw CallOnBehalfOfNoOne(actor: handle.callActor) }
         do {
             try await object.share(with: audience.audience(in: try SpaceID(chain.scope.space)), level.access)
         } catch let refused as NotAllowed {
-            throw ObjectToolError.failed(refused.description)
-        }
-        return switch level {
-        case .read: try await page("\(handle) is shared with \(audience.rawValue): they may use it.")
-        case .write: try await page("\(handle) is shared with \(audience.rawValue): they may use and change it.")
-        case .none: try await page("\(handle) is no longer shared with \(audience.rawValue).")
+            throw ObjectRefused.notAllowed(refused.description)
         }
     }
 
     /// An object made here, to change: landed on its code page, where its Swift is changed and
-    /// saved.
-    func edit(_ handle: ObjectID) async throws -> CallReturn {
-        _ = try await dynamicObject(handle)
-        return landing("\(handle)'s code page.", on: .code(handle: handle))
+    /// saved. Changed from the code pages `under`, its page opens on top of theirs, and saving it
+    /// goes back to the one just below.
+    func edit(_ target: CodeTarget, under: [CodeTarget] = []) async throws -> CodeOpening {
+        let target = try await current(target)
+        switch target {
+        case .object(let handle): _ = try await dynamicObject(handle)
+        case .unmade(let handle): _ = try unmadeObject(handle)
+        }
+        return CodeOpening(target, under: under)
+    }
+
+    /// The objects being written that aren't made yet, by the handles they'll have.
+    func writing() -> [String] {
+        unmade.keys.sorted()
     }
 
     /// The objects that exist here but `type`, as code written here meets them: one spec, read
@@ -635,7 +860,7 @@ extension ObjectSession {
         var summaries: [String: String] = [:]
         var descriptions: [String: ObjectDescription] = [:]
         for handle in handles.sorted() {
-            let found = if let given = yours[handle] { given } else { try? await described(handle) }
+            let found = if let given = yours[handle] { given } else { try await listedDescription(handle) }
             guard let description = found, description.type != type else { continue }
             let typeName = description.type
             // What it publishes is read, never written: what isn't `private`, as Swift reads another
@@ -773,7 +998,9 @@ extension ObjectSession {
 
     /// How an edit changed the code, line by line, so that a change inside a method, which what
     /// the object holds and takes doesn't show, is seen too: the lines gone, then those added.
-    static func codeChanges(from before: String, to after: String, limit: Int = 12) -> String {
+    static func codeChanges(
+        from before: String, to after: String, saying heading: String = "Its code changed", limit: Int = 12
+    ) -> String {
         let difference = after.split(separator: "\n", omittingEmptySubsequences: false)
             .difference(from: before.split(separator: "\n", omittingEmptySubsequences: false))
         let lines = difference.compactMap { change -> String? in
@@ -788,7 +1015,7 @@ extension ObjectSession {
         }
         guard !lines.isEmpty else { return "\nIts code is the same as before." }
         let shown = lines.prefix(limit).joined(separator: "\n")
-        return "\nIts code changed:\n" + shown
+        return "\n\(heading):\n" + shown
             + (lines.count > limit ? "\n(\(lines.count - limit) more lines changed)" : "")
     }
 
@@ -805,10 +1032,7 @@ extension ObjectSession {
 
     /// What's wrong with code, as the writer reads it.
     static func problem(_ error: any Error) -> String {
-        if let error = error as? ObjectToolError, case .failed(let message) = error {
-            return message.hasPrefix("Not saved: ") ? String(message.dropFirst("Not saved: ".count)) : message
-        }
-        return String(describing: error)
+        String(describing: error)
     }
 
     /// The actor's type for an object's name, from its handle, so every spelling of one object
@@ -961,7 +1185,7 @@ extension ObjectSession {
         var tools: [any HailCore.Tool] = []
         for handle in handles {
             tools.append(try await pageLink(handle))
-            tools += await actionTools(of: handle, naming: .asObject)
+            tools += try await actionTools(of: handle, naming: .asObject)
         }
         return tools
     }
@@ -986,27 +1210,17 @@ extension ObjectSession {
     }
 
     /// Removes an object made with create, for good.
-    func remove(_ handle: ObjectID) async throws -> DiscoveryJSON {
+    func remove(_ handle: ObjectID) async throws {
         let identity = try await dynamicObject(handle).identity
         try await making { try await $0.remove(identity) }
         made[handle] = nil
         objects[handle] = nil
-        return "removed"
     }
 
-    /// Runs `body` on the directory where objects are made, with its errors as the model reads them.
+    /// Runs `body` on the directory where objects are made. Its failures are kept as they are, for
+    /// each effect to say in its own terms.
     private func making<Result: Sendable>(_ body: (DynamicObjects) async throws -> Result) async throws -> Result {
-        let directory = spaceObjects
-        do {
-            return try await body(directory)
-        } catch let error as CodeProblem {
-            // Kept as it is, at its line, for whoever writes the code to read against it.
-            throw error
-        } catch let error as DynamicObjectsError {
-            throw ObjectToolError.failed(error.description)
-        } catch let error as DynamicObjectError {
-            throw ObjectToolError.failed(error.description)
-        }
+        try await body(spaceObjects)
     }
 
     /// The object behind `handle`, if it was made with create.
@@ -1021,10 +1235,7 @@ extension ObjectSession {
                 return named
             }
         }
-        guard let made = try await madeObject(handle) else {
-            throw ObjectToolError.failed(
-                "`\(handle)` wasn't made with create_object, so it can't be changed or removed this way.")
-        }
+        guard let made = try await madeObject(handle) else { throw ObjectRefused.notMadeHere(handle.description) }
         return made
     }
 
@@ -1091,9 +1302,9 @@ extension ObjectSession {
             case .object(let handle):
                 links.append(try await pageLink(handle))
             case .objectContents(let handle):
-                links += await actionTools(of: handle)
+                links += try await actionTools(of: handle)
             case .action(let handle, let action):
-                links += await actionTools(of: handle).filter {
+                links += try await actionTools(of: handle).filter {
                     $0.name == ActionNaming.byHandle.name(handle.description, action)
                 }
             }
@@ -1103,10 +1314,10 @@ extension ObjectSession {
 
     /// What an object does: a tool for each action, and one for its values. One an action returned
     /// is used through its type's tools, which take which one as their typed `object`.
-    func actionTools(of handle: ObjectID, naming: ActionNaming = .byHandle) async -> [any HailCore.Tool] {
+    func actionTools(of handle: ObjectID, naming: ActionNaming = .byHandle) async throws -> [any HailCore.Tool] {
         var tools: [any HailCore.Tool] = []
-        // One that can't describe itself now, such as a removed object, offers nothing.
-        guard let description = try? await described(handle) else { return [] }
+        // One that isn't here for whoever this is for, such as a removed object, offers nothing.
+        guard let description = try await listedDescription(handle) else { return [] }
         let receivers = returnedType(of: handle).map(returned)
         for (name, action) in description.actions.sorted(by: { $0.key < $1.key }) {
             do {
@@ -1197,10 +1408,10 @@ extension ObjectSession {
             throw ObjectToolError.unreachable(handle.description, reason: String(describing: error))
         } catch let error as GenericRemoteCallError {
             // The object failed with an error the cluster couldn't send back as it was.
-            throw ObjectToolError.failed(error.message)
+            throw ObjectToolError.objectFailed(handle.description, reason: error.message)
         } catch {
             // The object's own error, such as missing access: the model can act on it.
-            throw ObjectToolError.failed(String(describing: error))
+            throw ObjectToolError.objectFailed(handle.description, reason: String(describing: error))
         }
     }
 
@@ -1216,7 +1427,7 @@ extension ObjectSession {
             link(.object(named))
             return .string(named.description)
         case .itself?, .unmade?, nil:
-            throw ObjectToolError.failed("`\(value.inline)` isn't an object it can name.")
+            throw ObjectToolError.notNameable(value.inline)
         }
         let object = try reference.resolve(using: actorSystem)
         // One made by code is its holder's: shown as what it is and holds, never as one to call.
@@ -1284,6 +1495,7 @@ extension ObjectSession {
             // Text meant as JSON that doesn't parse is a mistake to report, not a bare value.
             value = try parse(text)
         } else {
+            // Text that isn't JSON is a bare value: nil here means just that.
             switch try? parse(text) {
             case .object(let members)? where members[name] != nil: value = .object(members)
             // A bare value stays one, even when it reads as a mapping, such as "Gorillaz: Demon Days".
@@ -1304,7 +1516,7 @@ extension ObjectSession {
     /// a mapping by name belongs, with the model's own list turned into that mapping.
     static func explanation(
         of reason: String, for argument: String, given: DiscoveryJSON, schema: DiscoveryJSON?
-    ) -> String {
+    ) throws -> String {
         guard reason.hasPrefix("expected object, got array"),
             schema?["properties"]?[argument]?["additionalProperties"] != nil
         else { return reason }
@@ -1320,9 +1532,9 @@ extension ObjectSession {
                     }
                     members.merge(entry) { first, _ in first }
                     merged = .object(members)
-                }),
-            let fixed = try? text([argument: .object(mapping)])
+                })
         else { return "\(explained)." }
+        let fixed = try text([argument: .object(mapping)])
         return "\(explained). Yours, as a mapping:\n\n"
             + fixed.split(separator: "\n").map { "    \($0)" }.joined(separator: "\n")
     }
@@ -1419,7 +1631,12 @@ public enum ObjectToolError: Error, Equatable, Sendable, CustomStringConvertible
     /// An argument the action rejected, with the action's own description of how to call it.
     case invalidArgument(String, argument: String, reason: String, usage: String?)
     case missingArguments(String, missing: [String], unexpected: [String])
-    case failed(String)
+    /// The object couldn't do it: its own error, such as missing access.
+    case objectFailed(String, reason: String)
+    /// The action is there, but not in the state the object is in now.
+    case actionUnavailable(String, on: String)
+    /// A value an action gave back names no object it can be called by.
+    case notNameable(String)
 
     public var description: String {
         switch self {
@@ -1443,8 +1660,34 @@ public enum ObjectToolError: Error, Equatable, Sendable, CustomStringConvertible
             "\(action) needs \(missing.map { "`\($0)`" }.joined(separator: " and "))"
                 + (unexpected.isEmpty ? "" : ", not \(unexpected.map { "`\($0)`" }.joined(separator: " or "))")
                 + ". Call it again with \(missing.count == 1 ? "it" : "them")."
-        case .failed(let reason):
-            reason
+        case .objectFailed(let handle, let reason):
+            "`\(handle)` couldn't do it: \(reason)"
+        case .actionUnavailable(let action, let handle):
+            "`\(handle)` can't do `\(action)` now: not in the state it's in."
+        case .notNameable(let value):
+            "`\(value)` isn't an object it can name."
+        }
+    }
+}
+
+extension ObjectToolError {
+    /// `body`'s failures as an action call's: its own as they are, the object's refusal of the call
+    /// in its terms, an object no one has as unknown, and any other as the object not reached.
+    static func typed<Value>(_ handle: ObjectID, _ body: () async throws -> Value) async throws(ObjectToolError)
+        -> Value
+    {
+        do {
+            return try await body()
+        } catch let refused as ObjectToolError {
+            throw refused
+        } catch DiscoveryError.unavailableAction(let action) {
+            throw .actionUnavailable(action, on: handle.description)
+        } catch let refused as DiscoveryError {
+            throw .objectFailed(handle.description, reason: "\(refused)")
+        } catch ObjectRefused.gone(let gone) {
+            throw .unknownHandle(gone)
+        } catch {
+            throw .unreachable(handle.description, reason: ObjectSession.problem(error))
         }
     }
 }
@@ -1457,27 +1700,34 @@ public enum ObjectToolError: Error, Equatable, Sendable, CustomStringConvertible
 /// What an object effect gives the model: its text, and the tools it links to, such as the
 /// actions of the objects it found.
 /// Where an object's pages are: the objects, and each object itself, to use it.
-enum ObjectAddress: Hashable {
+public enum ObjectAddress: Hashable, Sendable {
     /// The objects: what's here, and the tools to find, make and use them.
     case objects
     case object(handle: ObjectID)
-    /// An object's code: what it runs, and what its code can use, to write and save it.
-    case code(handle: ObjectID)
+    /// An object's code: what it runs, and what its code can use, to write it. Opened from other
+    /// code pages, `under` them, from the bottom: saving it goes back to the last.
+    case code(CodeTarget, under: [CodeTarget] = [])
 
     private static let objectsName = "objects"
     private static let codePrefix = "code:"
+    /// Between the objects of a code page's address, from the bottom: `code:menu > coffee`.
+    private static let codeSeparator = " > "
 
     var address: ToolPageAddress {
         switch self {
         case .objects: ToolPageAddress(rawValue: Self.objectsName)
         case .object(let handle): ToolPageAddress(rawValue: handle.description)
-        case .code(let handle): ToolPageAddress(rawValue: Self.codePrefix + handle.description)
+        case .code(let target, let under):
+            ToolPageAddress(
+                rawValue: Self.codePrefix + (under + [target]).map(\.description).joined(separator: Self.codeSeparator))
         }
     }
 
-    /// The object whose code page `address` is, as written: none for any other page.
-    static func codeHandle(of address: ToolPageAddress) -> String? {
-        address.rawValue.hasPrefix(codePrefix) ? String(address.rawValue.dropFirst(codePrefix.count)) : nil
+    /// The objects of the code page `address` is, as written, from the bottom: the last is the one
+    /// it's for. None for any other page.
+    static func codePath(of address: ToolPageAddress) -> [String]? {
+        guard address.rawValue.hasPrefix(codePrefix) else { return nil }
+        return address.rawValue.dropFirst(codePrefix.count).components(separatedBy: codeSeparator)
     }
 
     /// Whether `address` is the objects page's: any other is an object's, by its id as written.
@@ -1486,13 +1736,141 @@ enum ObjectAddress: Hashable {
     }
 }
 
+/// Why an effect on an object did nothing.
+public enum ObjectRefused: Error, Equatable, CustomStringConvertible {
+    /// There's no such object here.
+    case gone(String)
+    /// One by that name is here already, of this type.
+    case exists(String, type: String)
+    /// The name is another's: an object's, or a type's.
+    case nameTaken(String)
+    /// It wasn't made here, so it isn't changed or removed here.
+    case notMadeHere(String)
+    /// Whoever it's for may not do it, as the object says.
+    case notAllowed(String)
+    /// Nothing by this name is there for an object's code to use.
+    case noDeclaration(String)
+    /// Something outside the object failed: reaching it, or keeping it.
+    case unavailable(String)
+
+    public var description: String {
+        switch self {
+        case .gone(let handle): "There's no object \(handle) here."
+        case .exists(let handle, let type): DynamicObjectsError.exists(handle, type: type).description
+        case .nameTaken(let name): DynamicObjectsError.nameTaken(name).description
+        case .notMadeHere(let handle): "`\(handle)` wasn't made with create_object, so it can't be changed or removed this way."
+        case .notAllowed(let why): why
+        case .noDeclaration(let name): "Nothing called `\(name)` is there for its code to use."
+        case .unavailable(let reason): "It couldn't be done: \(reason)"
+        }
+    }
+
+    /// `body`'s failures as an object effect's: its own as they are, the directory's in its terms,
+    /// and any other as what couldn't be reached or kept.
+    static func typed<Value>(_ body: () async throws -> Value) async throws(ObjectRefused) -> Value {
+        do {
+            return try await body()
+        } catch let refused as ObjectRefused {
+            throw refused
+        } catch ObjectToolError.unknownHandle(let handle) {
+            throw .gone(handle)
+        } catch CodeChangeRefused.gone(let handle) {
+            throw .gone(handle)
+        } catch let refused as DynamicObjectsError {
+            throw switch refused {
+            case .unknownObject(let identity): .gone(identity.rawValue)
+            case .nameTaken(let name): .nameTaken(name)
+            case .exists(let handle, let type): .exists(handle, type: type)
+            case .unknownType: .unavailable(refused.description)
+            }
+        } catch {
+            throw .unavailable(ObjectSession.problem(error))
+        }
+    }
+}
+
+/// A code page opened: whose, and the code pages below it, from the bottom. One open already,
+/// below, is gone back to, as a page already open is.
+public struct CodeOpening: Sendable, Equatable {
+    public let target: CodeTarget
+    public let under: [CodeTarget]
+
+    init(_ target: CodeTarget, under: [CodeTarget]) {
+        self.target = target
+        self.under = under.firstIndex(of: target).map { Array(under[..<$0]) } ?? under
+    }
+
+    var address: ObjectAddress { .code(target, under: under) }
+}
+
+/// What writing or changing an object's code did.
+public enum CodeChange: Sendable, Equatable {
+    /// Its code is saved: what it now holds and takes, and the place it changed, as it is now.
+    case saved(ObjectID, said: String, place: String?)
+    /// It's made, with its code: what it holds and takes.
+    case made(ObjectID, said: String)
+    /// The code is kept as changed, and isn't saved yet: what's wrong with it.
+    case notSaved(ObjectID, wrong: String)
+    /// The code is kept as written, and the object isn't made yet: what's wrong with it.
+    case notMade(String, wrong: String)
+}
+
+/// Why writing or changing an object's code did nothing.
+public enum CodeChangeRefused: Error, Equatable, CustomStringConvertible {
+    /// What was quoted can't be changed as asked; for one that isn't there, the lines most like it.
+    case quote(CodeTarget, CodeEdit.Refused, closest: String?)
+    /// It has code already: it's changed from then on, not written again.
+    case hasCode(CodeTarget)
+    /// The code written is empty.
+    case nothingWritten(CodeTarget)
+    /// There's no such object, made or being written.
+    case gone(String)
+    /// Something outside its code failed: reaching it, or keeping it.
+    case unavailable(String)
+
+    public var description: String {
+        switch self {
+        case .quote(let target, let refused, let closest):
+            "\(target) isn't changed: \(refused)" + (closest.map { " The closest:\n\($0)" } ?? "")
+        case .hasCode(let target): "\(target) has code: edit_code changes it."
+        case .nothingWritten(let target): "\(target) isn't changed: the code written is empty."
+        case .gone(let handle): "There's no object \(handle) here."
+        case .unavailable(let reason): "It couldn't be done: \(reason)"
+        }
+    }
+}
+
+/// What a code page writes: an object, or one that's made once its code builds.
+public enum CodeTarget: Hashable, Sendable, CustomStringConvertible {
+    case object(ObjectID)
+    /// Not made yet, by the handle it'll have.
+    case unmade(String)
+
+    public var description: String {
+        switch self {
+        case .object(let handle): handle.description
+        case .unmade(let handle): handle
+        }
+    }
+}
+
+extension ObjectSession {
+    /// What `written` names on a code page: an object being written that isn't made yet, or one
+    /// that's here.
+    func target(written: String) async throws -> CodeTarget {
+        unmade[written] != nil ? .unmade(written) : .object(try await id(written: written))
+    }
+}
+
 extension ObjectSession: ToolPages {
     /// An object's page as it is now. One that's no longer there is gone.
     public func open(_ address: ToolPageAddress) async throws(ToolPageUnavailable) -> ToolPage {
         do {
             if ObjectAddress.isObjects(address) { return try await objectsPage() }
-            if let written = ObjectAddress.codeHandle(of: address) {
-                return try await codePage(of: try await id(written: written))
+            if let path = ObjectAddress.codePath(of: address), let written = path.last {
+                var under: [CodeTarget] = []
+                for below in path.dropLast() { under.append(try await target(written: below)) }
+                return try await codePage(of: try await target(written: written), under: under)
             }
             return try await usingPage(of: try await id(written: address.rawValue))
         } catch ObjectToolError.unknownHandle {
@@ -1502,11 +1880,30 @@ extension ObjectSession: ToolPages {
         }
     }
 
+    /// What's being written that isn't done: an object that isn't made because its code doesn't
+    /// build, or has none, and a change to one that doesn't build, so isn't saved.
+    public func unfinished() async -> [String] {
+        unmade.sorted { $0.key < $1.key }.map { handle, new in
+            "\(handle) isn't made yet: "
+                + (new.written
+                    ? "its code doesn't build. Open it with edit_object to fix its code."
+                    : "it has no code. Open it with edit_object to write its code.")
+        } + drafts.keys.sorted().map { "\($0) isn't saved yet: its change doesn't build. Open it with edit_object to fix it." }
+    }
+
     /// Where the tool called `name` is, which a turn doesn't start with: an object's page, for one
     /// of its actions, called by its handle, as `weather_forecast` is `weather`'s; the objects
     /// page, for the tool that reads one of them. None for a name no object here has.
     public func page(linking name: String) async -> ToolPageAddress? {
-        guard let handles = try? await handles() else { return nil }
+        let handles: [ObjectID]
+        do {
+            handles = try await self.handles()
+        } catch {
+            // Nothing can be said to have it when what's here can't be listed: none, with a trace.
+            actorSystem.log.warning(
+                "The objects couldn't be listed to find a tool", metadata: ["tool": .string(name), "problem": .string("\(error)")])
+            return nil
+        }
         if handles.contains(where: { "object_\($0)" == name }) { return ObjectAddress.objects.address }
         // The object whose handle it starts with: the longest, when one's handle starts another's.
         let owner = handles.filter { name.hasPrefix("\($0)_") }.max { $0.description.count < $1.description.count }
@@ -1515,107 +1912,156 @@ extension ObjectSession: ToolPages {
 }
 
 public struct FindObjectsEffect: ScopedEffect, Sendable {
+    public typealias Failure = ObjectRefused
     public let name = "objects.find"
     let session: ObjectSession
     let query: String
-    public static func run(in token: borrowing EffectToken<Self>) async throws -> CallReturn {
+    public static func run(in token: borrowing EffectToken<Self>) async throws(ObjectRefused) -> CallReturn {
         let (session, query) = token.withConfiguration { ($0.session, $0.query) }
-        return try await session.page(try ObjectSession.text(try await session.find(query)))
+        return try await ObjectRefused.typed { try await session.page(try ObjectSession.text(try await session.find(query))) }
     }
 }
 
 /// Lists the objects that belong to the agent's owner.
 public struct ListObjectsEffect: ScopedEffect, Sendable {
+    public typealias Failure = ObjectRefused
     public let name = "objects.list"
     let session: ObjectSession
-    public static func run(in token: borrowing EffectToken<Self>) async throws -> CallReturn {
+    public static func run(in token: borrowing EffectToken<Self>) async throws(ObjectRefused) -> CallReturn {
         let session = token.withConfiguration { $0.session }
-        return try await session.page(try await session.listMade())
+        return try await ObjectRefused.typed { try await session.page(try await session.listMade()) }
     }
 }
 
 /// Makes an object in the runtime, from its Swift.
 public struct MakeObjectEffect: ScopedEffect, Sendable {
+    public typealias Output = CodeOpening
+    public typealias Failure = ObjectRefused
     public let name = "objects.make"
     let session: ObjectSession
     let objectName: String
     let task: String
-    public static func run(in token: borrowing EffectToken<Self>) async throws -> CallReturn {
-        let (session, name, task) = token.withConfiguration { ($0.session, $0.objectName, $0.task) }
-        // There's one more object to choose from: the root's tools offer it from now on.
-        return try await session.make(name, described: task).offering(try await ObjectTools(session: session).offered())
+    /// The code pages it's made from, from the bottom: its own opens on top of them.
+    var under: [CodeTarget] = []
+    public static func run(in token: borrowing EffectToken<Self>) async throws(ObjectRefused) -> CodeOpening {
+        let (session, name, task, under) = token.withConfiguration {
+            ($0.session, $0.objectName, $0.task, $0.under)
+        }
+        return try await ObjectRefused.typed { try await session.make(name, described: task, under: under) }
     }
 }
 
 public struct RemoveObjectEffect: ScopedEffect, Sendable {
+    public typealias Failure = ObjectRefused
     public let name = "objects.remove"
     let session: ObjectSession
     let handle: ObjectID
-    public static func run(in token: borrowing EffectToken<Self>) async throws -> CallReturn {
+    public static func run(in token: borrowing EffectToken<Self>) async throws(ObjectRefused) {
         let (session, handle) = token.withConfiguration { ($0.session, $0.handle) }
-        let removed = try await session.page(try ObjectSession.text(try await session.remove(handle)))
-        // There's one object fewer to choose from: the root's tools offer what there is now.
-        return removed.offering(try await ObjectTools(session: session).offered())
+        try await ObjectRefused.typed { try await session.remove(handle) }
     }
 }
 
 public struct UseObjectEffect: ScopedEffect, Sendable {
+    public typealias Failure = ObjectRefused
     public let name = "objects.use"
     let session: ObjectSession
     let handle: ObjectID
-    public static func run(in token: borrowing EffectToken<Self>) async throws -> CallReturn {
+    public static func run(in token: borrowing EffectToken<Self>) async throws(ObjectRefused) -> CallReturn {
         let (session, handle) = token.withConfiguration { ($0.session, $0.handle) }
-        return try await session.use(handle)
+        return try await ObjectRefused.typed { try await session.use(handle) }
     }
 }
 
 /// Changes an object made here as described.
 public struct EditObjectEffect: ScopedEffect, Sendable {
+    public typealias Output = CodeOpening
+    public typealias Failure = ObjectRefused
     public let name = "objects.edit"
     let session: ObjectSession
-    let handle: ObjectID
-    public static func run(in token: borrowing EffectToken<Self>) async throws -> CallReturn {
-        let (session, handle) = token.withConfiguration { ($0.session, $0.handle) }
-        return try await session.edit(handle)
+    let target: CodeTarget
+    /// The code pages it's changed from, from the bottom: its own opens on top of them.
+    var under: [CodeTarget] = []
+    public static func run(in token: borrowing EffectToken<Self>) async throws(ObjectRefused) -> CodeOpening {
+        let (session, target, under) = token.withConfiguration { ($0.session, $0.target, $0.under) }
+        return try await ObjectRefused.typed { try await session.edit(target, under: under) }
     }
 }
 
 /// One thing an object's code can use, shown in full: reading it reaches nothing.
 public struct ObjectDeclarationEffect: ScopedEffect, Sendable {
+    public typealias Output = String
+    public typealias Failure = ObjectRefused
     public let name = "objects.declaration"
     let session: ObjectSession
-    let handle: ObjectID
+    /// The type of the object whose code it's for.
+    let type: String
     let declared: String
-    public static func run(in token: borrowing EffectToken<Self>) async throws -> CallReturn {
-        let (session, handle, declared) = token.withConfiguration { ($0.session, $0.handle, $0.declared) }
-        return .text(try await session.declaration(declared, for: handle))
+    public static func run(in token: borrowing EffectToken<Self>) async throws(ObjectRefused) -> String {
+        let (session, type, declared) = token.withConfiguration { ($0.session, $0.type, $0.declared) }
+        return try await ObjectRefused.typed { try await session.declaration(declared, besides: type) }
     }
 }
 
-/// An object's code saved: the object checks who may change it, as it does any change.
-public struct SaveObjectCodeEffect: ScopedEffect, Sendable {
-    public let name = "objects.save"
+/// An object's whole code written: saved, or the object made, once it builds.
+public struct WriteObjectCodeEffect: ScopedEffect, Sendable {
+    public typealias Output = CodeChange
+    public typealias Failure = CodeChangeRefused
+    public let name = "objects.write"
     let session: ObjectSession
-    let handle: ObjectID
+    let target: CodeTarget
     let code: String
-    public static func run(in token: borrowing EffectToken<Self>) async throws -> CallReturn {
-        let (session, handle, code) = token.withConfiguration { ($0.session, $0.handle, $0.code) }
-        return try await session.save(code, to: handle)
+    public static func run(in token: borrowing EffectToken<Self>) async throws(CodeChangeRefused) -> CodeChange {
+        let (session, target, code) = token.withConfiguration { ($0.session, $0.target, $0.code) }
+        return try await CodeChangeRefused.typed { try await session.write(code, to: target) }
+    }
+}
+
+/// An object's code changed in place: saved, or the object made, once it builds.
+public struct EditObjectCodeEffect: ScopedEffect, Sendable {
+    public typealias Output = CodeChange
+    public typealias Failure = CodeChangeRefused
+    public let name = "objects.editCode"
+    let session: ObjectSession
+    let target: CodeTarget
+    let change: CodeEdit
+    public static func run(in token: borrowing EffectToken<Self>) async throws(CodeChangeRefused) -> CodeChange {
+        let (session, target, change) = token.withConfiguration { ($0.session, $0.target, $0.change) }
+        return try await CodeChangeRefused.typed { try await session.edit(change, in: target) }
+    }
+}
+
+extension CodeChangeRefused {
+    /// `body`'s failures as a change's: its own as they are, an object no one has as gone, and any
+    /// other as what couldn't be reached or kept.
+    static func typed<Value>(_ body: () async throws -> Value) async throws(CodeChangeRefused) -> Value {
+        do {
+            return try await body()
+        } catch let refused as CodeChangeRefused {
+            throw refused
+        } catch ObjectToolError.unknownHandle(let handle) {
+            throw .gone(handle)
+        } catch ObjectRefused.gone(let handle) {
+            throw .gone(handle)
+        } catch {
+            throw .unavailable(ObjectSession.problem(error))
+        }
     }
 }
 
 /// Shares an object made here with an audience, as far as asked, or takes their access away.
 public struct ShareObjectEffect: ScopedEffect, Sendable {
+    public typealias Failure = ObjectRefused
     public let name = "objects.share"
     let session: ObjectSession
     let handle: ObjectID
     let audience: SharingAudience
     let level: SharingLevel
-    public static func run(in token: borrowing EffectToken<Self>) async throws -> CallReturn {
+    public static func run(in token: borrowing EffectToken<Self>) async throws(ObjectRefused) {
         let (session, handle, audience, level) = token.withConfiguration {
             ($0.session, $0.handle, $0.audience, $0.level)
         }
-        return try await session.share(handle, with: audience, level)
+        try await ObjectRefused.typed { try await session.share(handle, with: audience, level) }
     }
 }
 
@@ -1653,15 +2099,26 @@ public enum SharingLevel: String, CaseIterable, Sendable, Equatable {
 }
 
 public struct InvokeObjectEffect: ScopedEffect, Sendable {
+    public typealias Failure = ObjectToolError
     public let name = "objects.invoke"
     let session: ObjectSession
     let handle: ObjectID
     let action: String
     let arguments: String?
-    public static func run(in token: borrowing EffectToken<Self>) async throws -> CallReturn {
+    public static func run(in token: borrowing EffectToken<Self>) async throws(ObjectToolError) -> CallReturn {
         let (session, handle, action, arguments) = token.withConfiguration {
             ($0.session, $0.handle, $0.action, $0.arguments)
         }
+        return try await ObjectToolError.typed(handle) {
+            try await Self.called(session, handle, action: action, arguments: arguments)
+        }
+    }
+
+    /// What calling `action` on `handle` did, as a diff: its reply, each value it changed, and
+    /// what it printed.
+    private static func called(_ session: ObjectSession, _ handle: ObjectID, action: String, arguments: String?)
+        async throws -> CallReturn
+    {
         // What the action did, as a diff: its reply, each value it changed, and what it printed.
         let before = try await session.values(of: handle)
         let result = try await session.invoke(handle, action: action, arguments: arguments)
@@ -1700,7 +2157,7 @@ public struct ObjectTools: Sendable {
 
     /// What the objects are for: the objects page says it, and its link starts with it.
     public static let description =
-        "Objects are like small apps at runtime: they store information and perform actions. Open an object to see its current values and the actions you can call."
+        "Objects are like small apps at runtime: they store information and perform actions. An object can use other objects: call their actions, read their values, follow their events. Open an object to see its current values and the actions you can call."
 
     /// The link a turn starts from: going there shows the objects page, with what's here and the
     /// tools to find, make and use them.
@@ -1712,18 +2169,18 @@ public struct ObjectTools: Sendable {
     /// everything else is offered in the scopes of their calls.
     public func tools() async throws -> [any HailCore.Tool] {
         let objects = try await session.yourObjects()
+        let writing = await session.writing()
         let always: [any HailCore.Tool] = [
             ListObjectsTool(session: session), SearchObjectsTool(session: session),
             try CreateObjectTool(session: session),
         ]
         var tools = always
-        if !objects.isEmpty {
-            tools += [
-                try UseObjectTool(session: session, objects: objects),
-                try EditObjectTool(session: session, objects: objects),
-                try ShareObjectTool(session: session, objects: objects),
-            ]
+        if !objects.isEmpty { tools.append(try UseObjectTool(session: session, objects: objects)) }
+        // One being written is changed as any is: it's made once its code builds.
+        if !objects.isEmpty || !writing.isEmpty {
+            tools.append(try EditObjectTool(session: session, objects: objects, writing: writing))
         }
+        if !objects.isEmpty { tools.append(try ShareObjectTool(session: session, objects: objects)) }
         if !objects.isEmpty { tools.append(try RemoveObjectTool(session: session, objects: objects)) }
         return tools
     }
@@ -1778,17 +2235,25 @@ public struct CreateObjectTool: HailCore.Tool {
     public let name = "create_object"
     public let description = "Make a new object, written in Swift, which acts like a small app at runtime."
 
-    init(session: ObjectSession) throws {
+    /// The code pages it's offered on, from the bottom: what it makes opens on top of them.
+    let under: [CodeTarget]
+
+    init(session: ObjectSession, under: [CodeTarget] = []) throws {
         self.session = session
+        self.under = under
     }
 
     public func effect(for input: Input) throws -> MakeObjectEffect {
-        MakeObjectEffect(session: session, objectName: input.name, task: input.description)
+        MakeObjectEffect(session: session, objectName: input.name, task: input.description, under: under)
     }
     public func run(
         _ input: Input, in scope: borrowing ToolScope<Never>, token: borrowing EffectToken<MakeObjectEffect>
     ) async throws -> CallReturn {
-        try await MakeObjectEffect.run(in: token)
+        let opening = try await MakeObjectEffect.run(in: token)
+        // There's one more object to change: the root's tools offer it from now on.
+        return await session.landing(
+            "\(opening.target)'s code page. It's made when its code builds.", on: opening.address
+        ).offering(try await ObjectTools(session: session).offered())
     }
 }
 
@@ -1847,9 +2312,7 @@ public enum Receiver: Sendable, Equatable {
                 throw ObjectToolError.missingArguments(tool, missing: [Self.property], unexpected: [])
             }
             guard let id = ids.first(where: { $0.description == written }) else {
-                throw ObjectToolError.failed(
-                    UnofferedChoice(given: written, offered: ids.map(\.description), argument: Self.property)
-                        .description)
+                throw UnofferedChoice(given: written, offered: ids.map(\.description), argument: Self.property)
             }
             members[Self.property] = nil
             return (id, .object(members))
@@ -2063,9 +2526,7 @@ struct YourObject {
             throw ObjectToolError.missingArguments(tool, missing: [Self.property], unexpected: [])
         }
         guard let object = objects.first(where: { $0.description == written }) else {
-            throw ObjectToolError.failed(
-                UnofferedChoice(given: written, offered: objects.map(\.description), argument: Self.property)
-                    .description)
+            throw UnofferedChoice(given: written, offered: objects.map(\.description), argument: Self.property)
         }
         return object
     }
@@ -2154,30 +2615,45 @@ public struct UseObjectTool: HailCore.Tool {
 public struct EditObjectTool: HailCore.Tool {
     public typealias Input = GeneratedContent
     let session: ObjectSession
-    /// Your objects, to choose from: the only ones it can change.
-    let objects: YourObject
+    /// Your objects, and those being written, to choose from: the only ones it can change.
+    let choices: [CodeTarget]
+    /// The code pages it's offered on, from the bottom: the one it opens goes on top of them.
+    let under: [CodeTarget]
     public let name = "edit_object"
     public let description = "Open an object's code page, where its Swift is changed and saved."
     private let parameters: GenerationSchema
 
-    init(session: ObjectSession, objects: [ObjectID]) throws {
+    init(session: ObjectSession, objects: [ObjectID], writing: [String] = [], under: [CodeTarget] = []) throws {
         self.session = session
-        self.objects = YourObject(objects: objects)
+        self.choices = objects.map(CodeTarget.object) + writing.map(CodeTarget.unmade)
+        self.under = under
         self.parameters = try GenerationSchema(
             root: DynamicGenerationSchema(
-                name: "EditObject", properties: [self.objects.property("The object to change.")]),
+                name: "EditObject",
+                properties: [
+                    .init(
+                        name: YourObject.property, description: "The object to change.",
+                        schema: .init(type: String.self, guides: [.anyOf(choices.map(\.description))]))
+                ]),
             dependencies: [])
     }
 
     public var schema: ToolDefinition { ToolDefinition(name: name, description: description, parameters: parameters) }
 
     public func effect(for input: Input) throws -> EditObjectEffect {
-        EditObjectEffect(session: session, handle: try objects.object(in: input, for: name))
+        guard let written = try input.text(YourObject.property) else {
+            throw ObjectToolError.missingArguments(name, missing: [YourObject.property], unexpected: [])
+        }
+        guard let target = choices.first(where: { $0.description == written }) else {
+            throw UnofferedChoice(given: written, offered: choices.map(\.description), argument: YourObject.property)
+        }
+        return EditObjectEffect(session: session, target: target, under: under)
     }
     public func run(
         _ input: Input, in scope: borrowing ToolScope<Never>, token: borrowing EffectToken<EditObjectEffect>
     ) async throws -> CallReturn {
-        try await EditObjectEffect.run(in: token)
+        let opening = try await EditObjectEffect.run(in: token)
+        return await session.landing("\(opening.target)'s code page.", on: opening.address)
     }
 }
 
@@ -2230,14 +2706,10 @@ public struct ShareObjectTool: HailCore.Tool {
             throw ObjectToolError.missingArguments(tool, missing: missing.compactMap { $0 }, unexpected: [])
         }
         guard let audience = SharingAudience(rawValue: with) else {
-            throw ObjectToolError.failed(
-                UnofferedChoice(given: with, offered: SharingAudience.allCases.map(\.rawValue), argument: withProperty)
-                    .description)
+            throw UnofferedChoice(given: with, offered: SharingAudience.allCases.map(\.rawValue), argument: withProperty)
         }
         guard let reach = SharingLevel(rawValue: level) else {
-            throw ObjectToolError.failed(
-                UnofferedChoice(given: level, offered: SharingLevel.allCases.map(\.rawValue), argument: levelProperty)
-                    .description)
+            throw UnofferedChoice(given: level, offered: SharingLevel.allCases.map(\.rawValue), argument: levelProperty)
         }
         return (audience, reach)
     }
@@ -2246,6 +2718,12 @@ public struct ShareObjectTool: HailCore.Tool {
         _ input: Input, in scope: borrowing ToolScope<Never>, token: borrowing EffectToken<ShareObjectEffect>
     ) async throws -> CallReturn {
         try await ShareObjectEffect.run(in: token)
+        let (handle, audience, level) = token.withConfiguration { ($0.handle, $0.audience, $0.level) }
+        return switch level {
+        case .read: try await session.page("\(handle) is shared with \(audience.rawValue): they may use it.")
+        case .write: try await session.page("\(handle) is shared with \(audience.rawValue): they may use and change it.")
+        case .none: try await session.page("\(handle) is no longer shared with \(audience.rawValue).")
+        }
     }
 }
 
@@ -2280,6 +2758,9 @@ public struct RemoveObjectTool: HailCore.Tool {
         _ input: Input, in scope: borrowing ToolScope<Never>, token: borrowing EffectToken<RemoveObjectEffect>
     ) async throws -> CallReturn {
         try await RemoveObjectEffect.run(in: token)
+        let handle = token.withConfiguration { $0.handle }
+        // There's one object fewer to choose from: the root's tools offer what there is now.
+        return try await session.page("Removed \(handle).").offering(try await ObjectTools(session: session).offered())
     }
 }
 
@@ -2329,22 +2810,21 @@ public struct ExplainDeclarationTool: HailCore.Tool {
     public typealias Input = GeneratedContent
     static let property = "declaration"
     let session: ObjectSession
-    let handle: ObjectID
+    /// The type of the object whose code it's for.
+    let type: String
     public let name = "explain_declaration"
     public let description =
         "How code writes it, and what each of its parts means: its fields, cases or methods. Then the declarations it names."
     private let parameters: GenerationSchema
 
-    init(session: ObjectSession, handle: ObjectID, names: [String]) throws {
+    init(session: ObjectSession, type: String) throws {
         self.session = session
-        self.handle = handle
+        self.type = type
         self.parameters = try GenerationSchema(
             root: DynamicGenerationSchema(
                 name: "ExplainDeclaration",
                 properties: [
-                    .init(
-                        name: Self.property, description: "Its name.",
-                        schema: .init(type: String.self, guides: [.anyOf(names)]))
+                    .init(name: Self.property, description: "Its name, as the code page lists it.", schema: .init(type: String.self))
                 ]),
             dependencies: [])
     }
@@ -2355,37 +2835,86 @@ public struct ExplainDeclarationTool: HailCore.Tool {
         guard let declared = try input.text(Self.property) else {
             throw ObjectToolError.missingArguments(name, missing: [Self.property], unexpected: [])
         }
-        return ObjectDeclarationEffect(session: session, handle: handle, declared: declared)
+        return ObjectDeclarationEffect(session: session, type: type, declared: declared)
     }
     public func run(
         _ input: Input, in scope: borrowing ToolScope<Never>, token: borrowing EffectToken<ObjectDeclarationEffect>
     ) async throws -> CallReturn {
-        try await ObjectDeclarationEffect.run(in: token)
+        .text(try await ObjectDeclarationEffect.run(in: token))
     }
 }
 
-/// Checks Swift as the object's whole code and saves it: run from now on, or not saved, with what's
-/// wrong at its line.
-public struct SaveCodeTool: HailCore.Tool {
-    /// The object's code, whole.
+/// Writes the object's whole Swift, as Claude Code's and OpenCode's `write` write a
+/// file: for a new object, or one written again.
+public struct WriteCodeTool: HailCore.Tool {
     @Generable(description: "The object's code.")
     public struct Input: Sendable {
-        @Guide(description: "The whole file: the object's actor.")
+        @Guide(description: "Its whole code: the object's actor.")
         public let code: String
     }
 
     let session: ObjectSession
-    let handle: ObjectID
-    public let name = "save_code"
-    public let description =
-        "Save the object's whole Swift code. It's checked when it compiles and when it runs."
+    let target: CodeTarget
+    /// The code pages below its own, from the bottom.
+    var under: [CodeTarget] = []
+    public let name = "write_code"
+    public let description = "Write the object's whole code."
 
-    public func effect(for input: Input) throws -> SaveObjectCodeEffect {
-        SaveObjectCodeEffect(session: session, handle: handle, code: input.code)
+    public func effect(for input: Input) throws -> WriteObjectCodeEffect {
+        WriteObjectCodeEffect(session: session, target: target, code: input.code)
     }
     public func run(
-        _ input: Input, in scope: borrowing ToolScope<Never>, token: borrowing EffectToken<SaveObjectCodeEffect>
+        _ input: Input, in scope: borrowing ToolScope<Never>, token: borrowing EffectToken<WriteObjectCodeEffect>
     ) async throws -> CallReturn {
-        try await SaveObjectCodeEffect.run(in: token)
+        try await session.answer(try await WriteObjectCodeEffect.run(in: token), under: under)
+    }
+}
+
+/// Changes part of the object's code, as Claude Code's and OpenCode's `edit` change a file:
+/// `old_string` replaced with `new_string`, once, or everywhere with `replace_all`.
+public struct EditCodeTool: HailCore.Tool {
+    public typealias Input = GeneratedContent
+    static let oldProperty = "old_string"
+    static let newProperty = "new_string"
+    static let allProperty = "replace_all"
+    let session: ObjectSession
+    let target: CodeTarget
+    /// The code pages below its own, from the bottom.
+    var under: [CodeTarget] = []
+    public let name = "edit_code"
+    public let description = "Replace old_string with new_string in the object's code."
+    private static let parameters = try! GenerationSchema(
+        root: DynamicGenerationSchema(
+            name: "EditCode",
+            properties: [
+                .init(
+                    name: oldProperty, description: "The code to replace.",
+                    schema: .init(type: String.self)),
+                .init(name: newProperty, description: "The code to put in its place.", schema: .init(type: String.self)),
+                .init(
+                    name: allProperty, description: "Replace every place old_string is.",
+                    schema: .init(type: Bool.self), isOptional: true),
+            ]),
+        dependencies: [])
+
+    public var schema: ToolDefinition {
+        ToolDefinition(name: name, description: description, parameters: Self.parameters)
+    }
+
+    public func effect(for input: Input) throws -> EditObjectCodeEffect {
+        // Code is quoted as it is: its whitespace is never trimmed.
+        let old = try input.value(String?.self, forProperty: Self.oldProperty)
+        let new = try input.value(String?.self, forProperty: Self.newProperty)
+        guard let old, let new else {
+            let missing = [old == nil ? Self.oldProperty : nil, new == nil ? Self.newProperty : nil]
+            throw ObjectToolError.missingArguments(name, missing: missing.compactMap { $0 }, unexpected: [])
+        }
+        let all = try input.value(Bool?.self, forProperty: Self.allProperty) ?? false
+        return EditObjectCodeEffect(session: session, target: target, change: CodeEdit(old: old, new: new, all: all))
+    }
+    public func run(
+        _ input: Input, in scope: borrowing ToolScope<Never>, token: borrowing EffectToken<EditObjectCodeEffect>
+    ) async throws -> CallReturn {
+        try await session.answer(try await EditObjectCodeEffect.run(in: token), under: under)
     }
 }

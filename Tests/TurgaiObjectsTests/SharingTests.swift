@@ -36,7 +36,7 @@ struct SharingTests {
         #expect(throws: ObjectToolError.missingArguments("share_object", missing: ["level"], unexpected: [])) {
             try sharing(#"{"object": "tally", "with": "everyone"}"#)
         }
-        #expect(throws: ObjectToolError.self) {
+        #expect(throws: UnofferedChoice.self) {
             try sharing(#"{"object": "tally", "with": "the family", "level": "read"}"#)
         }
     }
@@ -64,7 +64,7 @@ struct SharingTests {
                 in: family, objects: try await DynamicObjects.of(family.address, on: node),
                 actorSystem: node)
             let bobsTally = try await self.as(bob) { try await bobSession.id(written: "tally") }
-            await #expect(throws: ObjectToolError.failed(NotAllowed(.write).description)) {
+            await #expect(throws: ObjectRefused.notAllowed(NotAllowed(.write).description)) {
                 try await self.as(bob) { _ = try await bobSession.share(bobsTally, with: .everyone, .write) }
             }
 

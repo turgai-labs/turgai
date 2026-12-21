@@ -26,10 +26,17 @@ struct OfferedAfterMakingTests {
             let offered = try await ObjectTools(session: session).offered()
             #expect(try Self.choices(of: "edit_object", in: offered) == ["tea"])
 
-            let made = try await withEffect(
+            _ = try await withEffect(
                 MakeObjectEffect(session: session, objectName: "Coffee", task: "Counts cups of coffee."),
                 authority: TurgaiAuthority()
             ) { try await MakeObjectEffect.run(in: $0) }
+            // Written, not made yet: nothing new to choose from.
+            #expect(try await session.yourObjects().map(\.description) == ["tea"])
+            let change = try await withEffect(
+                WriteObjectCodeEffect(session: session, target: .unmade("coffee"), code: "actor Coffee {\n    var cups = 0\n}"),
+                authority: TurgaiAuthority()
+            ) { try await WriteObjectCodeEffect.run(in: $0) }
+            let made = try await session.answer(change, under: [])
             for tool in ["edit_object", "share_object", "remove_object"] {
                 #expect(try Self.choices(of: tool, in: made.offered) == ["coffee", "tea"], "\(tool)")
             }
@@ -74,9 +81,9 @@ struct OfferedAfterMakingTests {
         }
     }
 
-    /// Making an object lands on its code page: its code now, what its code can use by name, and
-    /// tools to show one of those in full and to save code. Code that's wrong isn't saved, and
-    /// what's wrong comes back; code that's right is saved, and runs.
+    /// Making an object lands on its code page: its code so far, what its code can use by name,
+    /// and tools to show one of those in full and to write its code. Code that doesn't build makes
+    /// nothing, says what's wrong, and is kept to change; once it builds, the object is made.
     @Test(.timeLimit(.minutes(1)))
     func makingAnObjectOpensItsCodePage() async throws {
         let store = MemoryEventStore()
@@ -87,16 +94,23 @@ struct OfferedAfterMakingTests {
             let session = ObjectSession(
                 in: try SpaceID(AsAPerson.person.space),
                 objects: try await DynamicObjects.of(AsAPerson.person.space, on: node), actorSystem: node)
-            _ = try await withEffect(
-                MakeObjectEffect(session: session, objectName: "Coffee", task: "Counts cups of coffee."),
-                authority: TurgaiAuthority()
-            ) { try await MakeObjectEffect.run(in: $0) }
+            let writing = try await CreateObjectTool(session: session).runOutput(
+                input: CreateObjectTool.Input(name: "Coffee", description: "Counts cups of coffee."),
+                authority: TurgaiAuthority())
+            // What isn't done, as the turn's answer is held back for it.
+            #expect(await session.unfinished() == ["coffee isn't made yet: it has no code. Open it with edit_object to write its code."])
+            // Being written, it's changed as any object is.
+            #expect(try Self.choices(of: "edit_object", in: writing.offered) == ["coffee", "tea"])
 
             let page = try await session.open(ToolPageAddress(rawValue: "code:coffee"))
             let text = page.output.textRepresentation
             #expect(text.contains("actor Coffee {}"))
-            #expect(text.contains("- `Tea`"))
-            #expect(page.links.map(\.name) == ["explain_declaration", "save_code"])
+            // The objects here, each by the type and id code reaches it by.
+            #expect(text.contains("Objects here:\n- `Tea`, id \"tea\""), "\(text)")
+            #expect(
+                page.links.map(\.name) == [
+                    "explain_declaration", "read_code", "write_code", "edit_code", "edit_object", "create_object",
+                ])
 
             let explain = try #require(
                 page.links.first { $0.name == "explain_declaration" } as? ExplainDeclarationTool)
@@ -104,18 +118,130 @@ struct OfferedAfterMakingTests {
                 input: GeneratedContent(properties: ["declaration": "Tea"]), authority: TurgaiAuthority())
             #expect(tea.result.textRepresentation.contains("Tea(id:"))
 
-            let save = try #require(page.links.first { $0.name == "save_code" } as? SaveCodeTool)
-            await #expect(throws: ObjectToolError.self) {
-                _ = try await save.runOutput(
-                    input: SaveCodeTool.Input(code: "actor Coffee {\n    var cups = nothing\n}"),
-                    authority: TurgaiAuthority())
-            }
+            let write = try #require(page.links.first { $0.name == "write_code" } as? WriteCodeTool)
+            let edit = try #require(page.links.first { $0.name == "edit_code" } as? EditCodeTool)
+            // Code that doesn't build makes nothing, and is kept: what happened, not a failure.
+            let notMade = try await write.runOutput(
+                input: WriteCodeTool.Input(code: "actor Coffee {\n    var cups = nothing\n}"),
+                authority: TurgaiAuthority())
+            #expect(notMade.result.textRepresentation.hasPrefix("coffee isn't made yet: it doesn't build:"))
+            #expect(try await session.yourObjects().map(\.description) == ["tea"])
+            #expect(await session.unfinished() == ["coffee isn't made yet: its code doesn't build. Open it with edit_object to fix its code."])
             #expect(
                 try await session.open(ToolPageAddress(rawValue: "code:coffee")).output.textRepresentation.contains(
-                    "actor Coffee {}"))
-            let saved = try await save.runOutput(
-                input: SaveCodeTool.Input(code: "actor Coffee {\n    var cups = 0\n}"), authority: TurgaiAuthority())
-            #expect(saved.result.textRepresentation.hasPrefix("Saved coffee"))
+                    "var cups = nothing"))
+            // Written once, it's changed from then on, not written again.
+            let again = await #expect(throws: CodeChangeRefused.self) {
+                _ = try await write.runOutput(
+                    input: WriteCodeTool.Input(code: "actor Coffee {\n    var cups = 0\n}"), authority: TurgaiAuthority())
+            }
+            #expect(String(describing: again).contains("coffee has code: edit_code changes it."))
+            #expect(
+                !(try await session.open(ToolPageAddress(rawValue: "code:coffee")).links.map(\.name).contains("write_code")))
+            // A quote that isn't there shows the code as it is.
+            let missing = await #expect(throws: CodeChangeRefused.self) {
+                _ = try await edit.runOutput(
+                    input: GeneratedContent(properties: ["old_string": "actor Coffee {}", "new_string": "x"]),
+                    authority: TurgaiAuthority())
+            }
+            // As an editor shows it: the place most like what was quoted.
+            #expect(String(describing: missing).contains("The closest:\nactor Coffee {"), "\(String(describing: missing))")
+            // Made again by name, it's gone back to, with its code as it was written.
+            _ = try await withEffect(
+                MakeObjectEffect(session: session, objectName: "Coffee", task: "Counts cups of coffee."),
+                authority: TurgaiAuthority()
+            ) { try await MakeObjectEffect.run(in: $0) }
+            #expect(
+                try await session.open(ToolPageAddress(rawValue: "code:coffee")).output.textRepresentation.contains(
+                    "var cups = nothing"))
+            // Changed so it builds, it's made.
+            let made = try await edit.runOutput(
+                input: GeneratedContent(properties: ["old_string": "var cups = nothing", "new_string": "var cups = 0"]),
+                authority: TurgaiAuthority())
+            #expect(made.result.textRepresentation.hasPrefix("Made coffee"), "\(made.result.textRepresentation)")
+            #expect(try await session.yourObjects().map(\.description) == ["coffee", "tea"])
+            #expect(await session.unfinished().isEmpty)
+            // The page's tools, from before it was made, change the object it now is.
+            let saved = try await edit.runOutput(
+                input: GeneratedContent(properties: ["old_string": "var cups = 0", "new_string": "var cups = 1"]),
+                authority: TurgaiAuthority())
+            #expect(saved.result.textRepresentation.hasPrefix("Saved coffee"), "\(saved.result.textRepresentation)")
+            // With the place it changed, as it is now, and no more.
+            #expect(saved.result.textRepresentation.contains("    var cups = 1"))
+            if case .page = saved.next { Issue.record("It went to another page") }
+            // A change that doesn't build is held, unsaved, until one does.
+            let notSaved = try await edit.runOutput(
+                input: GeneratedContent(properties: ["old_string": "var cups = 1", "new_string": "var cups = nothing"]),
+                authority: TurgaiAuthority())
+            #expect(notSaved.result.textRepresentation.hasPrefix("coffee isn't saved yet: it doesn't build:"))
+            #expect(await session.unfinished() == ["coffee isn't saved yet: its change doesn't build. Open it with edit_object to fix it."])
+        }
+    }
+
+    /// Code pages nest as function calls do: changing or making another object from a code page
+    /// opens its code page on top, and once its code is saved, or it's made, it goes back to the one
+    /// below.
+    @Test(.timeLimit(.minutes(1)))
+    func codePagesNest() async throws {
+        let store = MemoryEventStore()
+        try await withClusterSystem("code-pages-nest", store: store, hostsVirtualActors: true) { node in
+            let objects = try await DynamicObjects.of(AsAPerson.person.space, on: node)
+            for name in ["Tea", "Coffee"] {
+                _ = try await objects.create(
+                    name: name, spec: .new(try Script(code: "actor \(name) {\n    var cups = 0\n}", type: name)))
+            }
+            let session = ObjectSession(
+                in: try SpaceID(AsAPerson.person.space),
+                objects: try await DynamicObjects.of(AsAPerson.person.space, on: node), actorSystem: node)
+            var turn = AgentSession(authority: TurgaiAuthority())
+            turn.offer(TurnTools(tools: try await ObjectTools(session: session).offered(), pages: session))
+            func call(_ id: String, _ name: String, _ arguments: GeneratedContent) async throws -> ToolResult {
+                let result = try await turn.execute(ToolCall(id: id, name: name, arguments: arguments)).result
+                #expect(result.failureKind == nil, "\(name) answered \(result.output.textRepresentation)")
+                return result
+            }
+
+            let coffee = try await call("1", "edit_object", GeneratedContent(properties: ["object": "coffee"]))
+            #expect(coffee.landed?.rawValue == "code:coffee")
+            let tea = try await call("2", "edit_object", GeneratedContent(properties: ["object": "tea"]))
+            #expect(tea.landed?.rawValue == "code:coffee > tea")
+            #expect(tea.ended.isEmpty)
+
+            // One whose page is open, below or this one, is gone back to.
+            let back = try await call("2b", "edit_object", GeneratedContent(properties: ["object": "coffee"]))
+            #expect(back.landed?.rawValue == "code:coffee")
+            #expect(back.ended.map(\.rawValue) == ["code:coffee > tea"])
+            let self_ = try await call("2c", "edit_object", GeneratedContent(properties: ["object": "coffee"]))
+            #expect(self_.landed?.rawValue == "code:coffee")
+            _ = try await call("2d", "edit_object", GeneratedContent(properties: ["object": "tea"]))
+
+            // Saved once it builds, it goes back to the page below.
+            let savedTea = try await call(
+                "3", "edit_code", GeneratedContent(properties: ["old_string": "var cups = 0", "new_string": "var cups = 1"]))
+            #expect(savedTea.landed?.rawValue == "code:coffee")
+            #expect(savedTea.ended.map(\.rawValue) == ["code:coffee > tea"])
+            #expect(savedTea.output.textRepresentation.contains("Back on coffee's code page"))
+
+            // One made from it too.
+            let milk = try await call(
+                "4", "create_object", GeneratedContent(properties: ["name": "Milk", "description": "Milk left."]))
+            #expect(milk.landed?.rawValue == "code:coffee > milk")
+            // Made again from its own page, it stays the one page.
+            let again = try await call(
+                "4b", "create_object", GeneratedContent(properties: ["name": "Milk", "description": "Milk left."]))
+            #expect(again.landed?.rawValue == "code:coffee > milk")
+            let madeMilk = try await call(
+                "5", "write_code", GeneratedContent(properties: ["code": "actor Milk {\n    var litres = 1\n}"]))
+            #expect(madeMilk.output.textRepresentation.hasPrefix("Made milk"))
+            #expect(madeMilk.landed?.rawValue == "code:coffee")
+
+            let savedCoffee = try await call(
+                "6", "edit_code",
+                GeneratedContent(properties: ["old_string": "cups = 0", "new_string": "cups = 2", "replace_all": true]))
+            #expect(savedCoffee.output.textRepresentation.hasPrefix("Saved coffee"))
+            // It stays on its own code page.
+            #expect(savedCoffee.landed == nil)
+            #expect(savedCoffee.ended.isEmpty)
         }
     }
 
