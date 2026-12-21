@@ -77,7 +77,16 @@ public struct Script: Codable, Sendable, Equatable {
             }
             actor = decl
         }
-        guard actor != nil else { throw CodeProblem("There's no `actor \(type)`.") }
+        guard let actor else { throw CodeProblem("There's no `actor \(type)`.") }
+        // An actor's methods change what it holds as they are: `mutating` is a value's, and Swift
+        // says it's not for a class, which an actor isn't.
+        for member in actor.memberBlock.members {
+            guard let function = member.decl.as(FunctionDeclSyntax.self),
+                function.modifiers.contains(where: { $0.name.text == "mutating" })
+            else { continue }
+            throw CodeProblem(
+                line: line(function), span: "mutating", "an actor's methods change its properties without it")
+        }
         self.type = type
         self.code = code
         self.uses = uses

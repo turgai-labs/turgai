@@ -49,7 +49,7 @@ struct AskedAgentTests {
             #expect(try await session.listMade().contains("chef, planner"))
 
             let planner = try await session.id(written: "planner")
-            #expect(await session.actionTools(of: planner).map(\.name) == ["planner_respond"])
+            #expect(try await session.actionTools(of: planner).map(\.name) == ["planner_respond"])
             #expect(await started.roles.isEmpty)
 
             // Code in a shared object finds one by its name; two of one type never collide.
