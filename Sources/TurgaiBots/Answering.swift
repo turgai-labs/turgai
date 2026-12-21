@@ -220,6 +220,9 @@ struct Answering: Equatable, Sendable {
             let typing = phase(.typing, of: turn, as: round)
             let starts: [Effect] = typing.isEmpty ? [] : [.tell(.progress(round, .frame(.start(mediaType: Self.text), part: 0)))]
             return typing + starts + [.tell(.progress(round, .frame(.chunk(Data(text.utf8)), part: 0)))]
+        case .replyWithdrawn:
+            // What it was writing goes, and its next reply starts again, as its first did.
+            return [.tell(.progress(round, .withdrawn))] + phase(.thinking, of: turn, as: round)
         case .needed(let request):
             return [.ask(request)]
         case .started, .completed:

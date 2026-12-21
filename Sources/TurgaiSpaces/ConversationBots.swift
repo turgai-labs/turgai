@@ -144,6 +144,9 @@ extension Conversation: BotRoom {
                 case .end: .end
                 }
             said = .frame(passed, of: try await Self.answer(to: round, by: bot), part: part)
+        case .progress(let round, .withdrawn):
+            // What it was writing is taken back, as when it's stopped: it goes from what's shown.
+            said = .withdrawn(try await Self.answer(to: round, by: bot))
         case .started, .progress:
             return
         case .heard(let round):
