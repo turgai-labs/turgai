@@ -19,6 +19,14 @@ struct WebSearchBackendTests {
         ]}
         """#
 
+    /// DuckDuckGo's puzzle for bots, in place of its results, is a refusal: never no results.
+    @Test func duckDuckGosPuzzleIsARefusal() {
+        #expect(throws: Search.Error.refused) {
+            try WebSearchBackend.duckDuckGo.parseSearchResults(
+                #"<div class="anomaly-modal__modal"><div class="anomaly-modal__puzzle"></div></div>"#)
+        }
+    }
+
     @Test func duckDuckGoParsesTitlesSnippetsAndRedirectTargets() throws {
         let results = try WebSearchBackend.duckDuckGo.parseSearchResults(duckDuckGoHTML)
         #expect(results.count == 2)

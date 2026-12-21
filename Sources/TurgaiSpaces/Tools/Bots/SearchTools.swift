@@ -114,7 +114,7 @@ public enum WebSearchBackend: Sendable, Hashable {
     func parseSearchResults(_ body: String) throws -> [WebSearchResult] {
         switch self {
         case .duckDuckGo:
-            return parseDuckDuckGoResults(body)
+            return try parseDuckDuckGoResults(body)
         case .searxng, .ollama:
             return try parseJSONResults(body)
         }
@@ -138,7 +138,10 @@ public enum WebSearchBackend: Sendable, Hashable {
 
     // MARK: - DuckDuckGo (HTML scraping)
 
-    private func parseDuckDuckGoResults(_ html: String) -> [WebSearchResult] {
+    /// The results on DuckDuckGo's page. Its puzzle asking to prove a person searched, in place
+    /// of results, is a refusal: never no results.
+    private func parseDuckDuckGoResults(_ html: String) throws -> [WebSearchResult] {
+        guard !html.contains("anomaly-modal") else { throw Search.Error.refused }
         let links = SearchHTML.captures(
             in: html,
             matching: #/(?is)<a[^>]*class=["'][^"']*result__a[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>(.*?)</a>/#)
@@ -481,6 +484,8 @@ public struct Search: Sendable {
         case invalidResponse
         case httpStatus(Int)
         case invalidUTF8
+        /// The search engine wouldn't search: it asked to prove a person is searching.
+        case refused
     }
 
     private static let maximumSearchResults = 5
@@ -577,4 +582,17 @@ public struct WebSearchFound: Sendable, Codable {
     public let query: String
     /// What it found, best first.
     public let results: [WebSearchResult]
+}
+
+extension Search.Error: CustomStringConvertible {
+    /// Why searching failed, as whoever searched reads it.
+    public var description: String {
+        switch self {
+        case .invalidURL: "The search couldn't be asked for: its address isn't one."
+        case .invalidResponse: "The search engine answered with something that isn't results."
+        case .httpStatus(let status): "The search engine answered with HTTP \(status)."
+        case .invalidUTF8: "The search engine's answer is empty or isn't text."
+        case .refused: "The search engine refused to search: it asked to prove a person is searching. Nothing was searched."
+        }
+    }
 }
