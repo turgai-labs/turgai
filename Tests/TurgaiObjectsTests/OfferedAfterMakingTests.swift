@@ -130,14 +130,12 @@ struct OfferedAfterMakingTests {
             #expect(
                 try await session.open(ToolPageAddress(rawValue: "code:coffee")).output.textRepresentation.contains(
                     "var cups = nothing"))
-            // Written once, it's changed from then on, not written again.
-            let again = await #expect(throws: CodeChangeRefused.self) {
-                _ = try await write.runOutput(
-                    input: WriteCodeTool.Input(code: "actor Coffee {\n    var cups = 0\n}"), authority: TurgaiAuthority())
-            }
-            #expect(String(describing: again).contains("coffee has code: edit_code changes it."))
+            // Not made yet, it's written whole again, as often as it takes.
+            let again = try await write.runOutput(
+                input: WriteCodeTool.Input(code: "actor Coffee {\n    var cups = nada\n}"), authority: TurgaiAuthority())
+            #expect(again.result.textRepresentation.hasPrefix("coffee isn't made yet: it doesn't build:"))
             #expect(
-                !(try await session.open(ToolPageAddress(rawValue: "code:coffee")).links.map(\.name).contains("write_code")))
+                try await session.open(ToolPageAddress(rawValue: "code:coffee")).links.map(\.name).contains("write_code"))
             // A quote that isn't there shows the code as it is.
             let missing = await #expect(throws: CodeChangeRefused.self) {
                 _ = try await edit.runOutput(
@@ -153,14 +151,20 @@ struct OfferedAfterMakingTests {
             ) { try await MakeObjectEffect.run(in: $0) }
             #expect(
                 try await session.open(ToolPageAddress(rawValue: "code:coffee")).output.textRepresentation.contains(
-                    "var cups = nothing"))
+                    "var cups = nada"))
             // Changed so it builds, it's made.
             let made = try await edit.runOutput(
-                input: GeneratedContent(properties: ["old_string": "var cups = nothing", "new_string": "var cups = 0"]),
+                input: GeneratedContent(properties: ["old_string": "var cups = nada", "new_string": "var cups = 0"]),
                 authority: TurgaiAuthority())
             #expect(made.result.textRepresentation.hasPrefix("Made coffee"), "\(made.result.textRepresentation)")
             #expect(try await session.yourObjects().map(\.description) == ["coffee", "tea"])
             #expect(await session.unfinished().isEmpty)
+            // Made, it's changed piece by piece: written whole again, it's refused.
+            let rewritten = await #expect(throws: CodeChangeRefused.self) {
+                _ = try await write.runOutput(
+                    input: WriteCodeTool.Input(code: "actor Coffee {\n    var cups = 9\n}"), authority: TurgaiAuthority())
+            }
+            #expect(String(describing: rewritten).contains("coffee has code: edit_code changes it."))
             // The page's tools, from before it was made, change the object it now is.
             let saved = try await edit.runOutput(
                 input: GeneratedContent(properties: ["old_string": "var cups = 0", "new_string": "var cups = 1"]),

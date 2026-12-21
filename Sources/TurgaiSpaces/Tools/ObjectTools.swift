@@ -440,7 +440,7 @@ public actor ObjectSession {
     /// names, such as `Ann` for `ann`.
     /// The id of the object the model wrote `written` for: one it was shown, as it was written,
     /// or the same with other capitals. Text becomes an id here, once, as it comes in.
-    func id(written: String) async throws -> ObjectID {
+    package func id(written: String) async throws -> ObjectID {
         guard let id = try await known(written: written) else { throw ObjectToolError.unknownHandle(written) }
         return id
     }
@@ -497,13 +497,12 @@ public actor ObjectSession {
         return CodeOpening(.unmade(handle), under: under)
     }
 
-    /// `code` written as the whole code of `target`: one written once is changed from then on, and
-    /// no code writes nothing.
+    /// `code` written as the whole code of `target`: written whole as often as it takes until it's
+    /// made, as there's nothing yet to change; changed piece by piece once it is. No code writes
+    /// nothing.
     func write(_ code: String, to target: CodeTarget) async throws -> CodeChange {
         let target = try await current(target)
-        guard case .unmade(let handle) = target, try unmadeObject(handle).written == false else {
-            throw CodeChangeRefused.hasCode(target)
-        }
+        guard case .unmade = target else { throw CodeChangeRefused.hasCode(target) }
         guard !code.allSatisfy(\.isWhitespace) else { throw CodeChangeRefused.nothingWritten(target) }
         return try await apply(code, to: target, from: nil)
     }
@@ -731,10 +730,8 @@ public actor ObjectSession {
             ToolPageLink(
                 name: "read_code", description: "Show the object's code as it is now.",
                 address: ObjectAddress.code(target, under: under).address))
-        // Written whole until it's made; changed after.
-        if case .unmade(let handle) = target, try unmadeObject(handle).written == false {
-            links.append(WriteCodeTool(session: self, target: target, under: under))
-        }
+        // Written whole until it's made; changed piece by piece after.
+        if case .unmade = target { links.append(WriteCodeTool(session: self, target: target, under: under)) }
         links.append(EditCodeTool(session: self, target: target, under: under))
         // Another object, on top; one whose code page is open already, this one too, is gone back
         // to.
@@ -1060,7 +1057,7 @@ extension ObjectSession {
 
     /// An object's values now, by name, to say what an action changed: an object it holds is
     /// shown with what that object holds, so a change inside it is a change.
-    func values(of handle: ObjectID) async throws -> [String: DiscoveryJSON] {
+    package func values(of handle: ObjectID) async throws -> [String: DiscoverableActors.JSONValue] {
         let description = try await described(handle)
         var values: [String: DiscoveryJSON] = [:]
         for name in description.properties.keys {
