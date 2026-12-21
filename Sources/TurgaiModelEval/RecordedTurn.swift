@@ -82,6 +82,7 @@ struct RecordedTurn: Sendable {
             case .answerOutOfShape: "answer out of shape"
             case .toolCallsRanOut: "tool calls ran out"
             case .toolCallsRepeated: "tool calls repeated"
+            case .unfinished(let things): "unfinished: " + things.joined(separator: " ")
             }
         }
     }
