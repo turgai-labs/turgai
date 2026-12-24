@@ -13,16 +13,22 @@
   --signal-blue: #3155E7;
   --signal-coral: #FF5345;
   --link: var(--signal-blue);
+  /* the words on each signal colour, and how far a flag behind words may lean */
+  --on-yellow: #182C3B; --on-blue: #fff; --on-coral: #fff;
+  --flag-lean: 7deg;
 }
 @media (prefers-color-scheme: dark) {
   html:not([data-theme]) {
     --canvas: #0B1014; --ink: #fff;
     --signal-blue: #9DB0FF; --signal-yellow: #FFE58A; --signal-coral: #F28A72;
+    /* the signals are pale here, so their words are dark, and a flag leans less, to stay behind all of them */
+    --on-blue: #182C3B; --on-coral: #182C3B; --flag-lean: 2deg;
   }
 }
 html[data-theme="dark"] {
   --canvas: #0B1014; --ink: #fff;
   --signal-blue: #9DB0FF; --signal-yellow: #FFE58A; --signal-coral: #F28A72;
+  --on-blue: #182C3B; --on-coral: #182C3B; --flag-lean: 2deg;
 }
 .page-header .app-nav-links { white-space: nowrap; }
 @media (max-width: 780px) { .page-header .app-nav-links { gap: 1rem; } }
