@@ -39,7 +39,7 @@ struct Dropped {
 extension Principles {
     var sections: [SheetSection] {
         var drawn: [SheetSection] = [
-            SheetSection(id: "principles-start", ground: .ink, label: nil,
+            SheetSection(id: "principles-start", ground: .paper, label: nil,
                 body: HTMLGroup {
                     h1(.class("big chapter-opening")) { statement }
                     p(.class("sub")) {
@@ -56,17 +56,17 @@ extension Principles {
                 id: nil, ground: .paper, label: "What we believe",
                 body: p(.class("big belief")) { belief }))
         for goal in goals {
-            drawn.append(SheetSection(id: nil, ground: .ink, body: p(.class("goal")) { span { goal.0 }; span { goal.1 } }))
+            drawn.append(SheetSection(id: nil, ground: .sunken, body: p(.class("goal")) { span { goal.0 }; span { goal.1 } }))
         }
         for (index, principle) in principles.enumerated() {
             drawn.append(
                 SheetSection(
-                    id: nil, ground: index % 2 == 0 ? .ink : .paper, label: "Principle \(index + 1) of \(principles.count)",
+                    id: nil, ground: index % 2 == 0 ? .sunken : .paper, label: "Principle \(index + 1) of \(principles.count)",
                     body: PrincipleView(principle: principle)))
         }
         drawn.append(
             SheetSection(
-                id: nil, ground: .ink, label: "Photographs",
+                id: nil, ground: .sunken, label: "Photographs",
                 body: PhotoCredits(credits: inspirations.map { ($0.name, $0.photo.credit) })))
         return drawn
     }

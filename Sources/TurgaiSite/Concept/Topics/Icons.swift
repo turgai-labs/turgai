@@ -118,7 +118,7 @@ extension Topic {
 struct Sign: HTML {
     let name: String
     var size = 32.0
-    var ink = Tokens.ink800
+    var ink = "currentColor"
 
     var body: some HTML {
         HTMLRaw(

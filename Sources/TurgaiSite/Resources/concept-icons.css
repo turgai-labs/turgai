@@ -1,5 +1,6 @@
 /* Icons: the project's signs, the grid they are drawn on, the signs on things. */
 #icons {
+  .paper, .signed, .alone { color: #182C3B; }
   .signs { display: grid; grid-template-columns: repeat(8, 110px); gap: 18px 10px; }
   .sign { display: flex; flex-direction: column; align-items: center; gap: 6px; font: 400 12px/16px "Geist B"; }
   .sign span { opacity: .7; }

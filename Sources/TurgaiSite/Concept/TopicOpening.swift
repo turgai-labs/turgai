@@ -21,8 +21,8 @@ struct TopicOpening: HTML {
         case .patterns:
             div(.class("chapter-row chapter-week"), .init(name: "role", value: "img"),
                 .init(name: "aria-label", value: "Two weeks of progress. Filled circles show completed days.")) {
-                Marks(marks: Marks.week(done: 2), radius: 13, pitch: 40)
-                Marks(marks: Marks.week(done: 4), radius: 13, pitch: 40)
+                Marks(marks: Marks.week(done: 2), ink: "currentColor", radius: 13, pitch: 40)
+                Marks(marks: Marks.week(done: 4), ink: "currentColor", radius: 13, pitch: 40)
             }
         case .states:
             ChapterScene(name: "states-delay", alt: "The departure changes from 17:02 to 17:12. Platform 2 stays the same.")

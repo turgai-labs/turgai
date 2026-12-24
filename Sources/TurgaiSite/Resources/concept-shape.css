@@ -5,6 +5,6 @@
   figcaption { opacity: .8; font-feature-settings: "tnum"; }
   figcaption b { opacity: 1; }
   svg { display: block; }
-  .ln { width: 200px; background: #182C3B; }
+  .ln { width: 200px; background: currentColor; }
   .shd { width: 200px; height: 120px; background: #fff; border-radius: 19px; }
 }

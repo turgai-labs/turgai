@@ -154,7 +154,7 @@ private struct Vocabulary: HTML {
         }
         div(.class("set")) {
             Figure(title: "Rectangle", text: "") {
-                Shape(width: 170, height: 110, path: SmoothCorners.path(width: 170, height: 110, radius: 0), fill: Tokens.ink800)
+                Shape(width: 170, height: 110, path: SmoothCorners.path(width: 170, height: 110, radius: 0), fill: "currentColor")
             }
             Figure(title: "Bar", text: "") {
                 Shape(width: 170, height: 16, path: SmoothCorners.path(width: 170, height: 16, radius: 0), fill: Tokens.yellow500)
@@ -163,7 +163,7 @@ private struct Vocabulary: HTML {
                 Shape(width: 110, height: 110, path: SmoothCorners.path(width: 110, height: 110, radius: 55), fill: Tokens.cobalt500)
             }
             Figure(title: "Angled cut", text: "occasional") {
-                Shape(width: 150, height: 110, path: "M0 0H150V70L110 110H0Z", fill: Tokens.ink800)
+                Shape(width: 150, height: 110, path: "M0 0H150V70L110 110H0Z", fill: "currentColor")
             }
         }
         Foot("From the Turgai brand and typography plan. The drawings only show the four forms it names.")
@@ -179,7 +179,7 @@ private struct Corners: HTML {
             for corner in corners {
                 let side = corner.radius > 30 ? 132.0 : 96.0
                 Figure(title: "\(corner.radius.cssNumber) pt", text: corner.name) {
-                    Shape(width: side, height: side, path: SmoothCorners.path(width: side, height: side, radius: corner.radius), fill: Tokens.ink800)
+                    Shape(width: side, height: side, path: SmoothCorners.path(width: side, height: side, radius: corner.radius), fill: "currentColor")
                 }
             }
         }

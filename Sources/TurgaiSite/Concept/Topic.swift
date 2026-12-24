@@ -103,26 +103,9 @@ struct Section {
     var ground: Ground? = nil
 }
 
-/// The backgrounds the concept's pages are drawn on.
-enum Ground: String, CaseIterable {
-    case paper, sunken, night, ink, black
-
-    var colour: String {
-        switch self {
-        case .paper: Tokens.paper100
-        case .sunken: Tokens.paper200
-        case .night: Tokens.ink900
-        case .ink: Tokens.ink950
-        case .black: Tokens.black
-        }
-    }
-
-    var text: String {
-        switch self {
-        case .paper, .sunken: Tokens.ink800
-        case .night, .ink, .black: Tokens.white
-        }
-    }
+/// Reading surfaces follow the theme. Full-bleed photographs keep a black backing.
+enum Ground: String {
+    case paper, sunken, black
 }
 
 // MARK: - Drawing a topic

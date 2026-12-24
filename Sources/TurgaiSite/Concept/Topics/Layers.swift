@@ -162,7 +162,7 @@ private struct SevenLayers: HTML {
         let drawn = layers.reversed().enumerated().map { index, layer -> String in
             let opacity = layer.fill == Tokens.paper300 ? "1" : ".92"
             return
-                "<g transform=\"translate(60 \(440 - index * 58))\"><path d=\"M0 40 L180 0 L360 40 L180 80 Z\" fill=\"\(layer.fill)\" stroke=\"\(Tokens.ink800)\" stroke-opacity=\".25\" fill-opacity=\"\(opacity)\"/><text x=\"380\" y=\"46\" font-family=\"Geist B\" font-weight=\"700\" font-size=\"15\" fill=\"\(Tokens.ink800)\">\(layer.name)</text></g>"
+                "<g transform=\"translate(60 \(440 - index * 58))\"><path d=\"M0 40 L180 0 L360 40 L180 80 Z\" fill=\"\(layer.fill)\" stroke=\"currentColor\" stroke-opacity=\".25\" fill-opacity=\"\(opacity)\"/><text x=\"380\" y=\"46\" font-family=\"Geist B\" font-weight=\"700\" font-size=\"15\" fill=\"currentColor\">\(layer.name)</text></g>"
         }.joined()
         return "<svg width=\"700\" height=\"540\" viewBox=\"0 0 700 540\">\(drawn)</svg>"
     }

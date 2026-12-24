@@ -1,4 +1,13 @@
-/* Principles: dark, set in Geist; the inspirations as full photos with their caption at the foot. */
+/* Principles: set in Geist; the inspirations as full photos with their caption at the foot. */
+/* Principles opens the book on a dark ground in either system theme. */
+#principles,
+.concept-titles:has(a[href="#principles"][aria-current="page"]),
+.concept-titles:not(:has([aria-current="page"])) {
+  color-scheme: dark;
+  --canvas: #0B1014;
+  --ink: #fff;
+  --sheet-alt: #10161B;
+}
 #principles {
   font-family: "Geist B", sans-serif;
   section { padding: 9cqh 9cqw; justify-content: center; }
@@ -7,7 +16,7 @@
   .big.belief { max-width: 16ch; }
   .goal { font: 700 clamp(44px, 8cqw, 128px)/1 "Geist B"; letter-spacing: -.04em; margin: 0; }
   .goal span { display: block; }
-  .goal span + span { color: #FFD340; }
+  .goal span + span { color: #FFE58A; }
   h2 { font: 700 clamp(40px, 6.4cqw, 104px)/1 "Geist B"; letter-spacing: -.035em; margin: 0 0 6cqh; }
   ul { list-style: none; margin: 0; padding: 0; max-width: 34ch; font-size: clamp(20px, 2.3cqw, 34px); line-height: 1.3; letter-spacing: -.01em; }
   li { padding: .55em 0; }

@@ -7,14 +7,14 @@
   .wd small { font: 400 14px/20px "Geist B"; opacity: .75; }
   .wd .pt { margin-top: auto; display: flex; gap: 8px; }
   .dot { width: 18px; height: 18px; border-radius: 50%; box-sizing: border-box; display: block; }
-  .dot.f { background: #182C3B; }
-  .dot.o { border: 2px solid #182C3B; opacity: .45; }
+  .dot.f { background: currentColor; }
+  .dot.o { border: 2px solid currentColor; opacity: .45; }
   .dot.ring { border: 2px solid #FFD340; display: grid; place-items: center; }
   .dot.ring i { width: 8px; height: 8px; border-radius: 50%; background: #FFD340; display: block; }
   .ground { padding: 16px; background: #E2DFD6; }
 
   /* the swatches: each texture drawn with its own technique */
-  .sw { width: 200px; height: 150px; position: relative; overflow: hidden; display: flex; align-items: flex-end; padding: 14px; box-sizing: border-box; font: 700 17px/22px "Geist B"; }
+  .sw { color: #182C3B; width: 200px; height: 150px; position: relative; overflow: hidden; display: flex; align-items: flex-end; padding: 14px; box-sizing: border-box; font: 700 17px/22px "Geist B"; }
   .sw.flat, .sw.grain { background: #FFD340; }
   .sw.glass { background-position: center; background-size: cover; }
   .sw.glass span { position: absolute; inset: 30px 20px 20px 20px; background: rgba(255, 255, 255, .18); backdrop-filter: blur(28px) saturate(1.4); -webkit-backdrop-filter: blur(28px) saturate(1.4); border-radius: 16px; display: flex; align-items: flex-end; padding: 12px; color: #fff; }
@@ -31,7 +31,8 @@
   .bands { width: 550px; padding: 18px 0; background: #10161B; display: grid; place-items: center; }
   .bands > div { display: flex; flex-direction: column; gap: 10px; }
   .bands > div > div { height: 1em; font-size: 22px; background: #FFD340; }
-  .hp { width: 343px; background: #fff; padding: 20px; box-sizing: border-box; font: 400 17px/28px "Geist B"; isolation: isolate; }
+  .hp { color: #182C3B; width: 343px; background: #fff; padding: 20px; box-sizing: border-box; font: 400 17px/28px "Geist B"; isolation: isolate; }
+  .chapter-row .hl { color: #182C3B; }
   .hl { position: relative; isolation: isolate; white-space: nowrap; }
   .hl::before {
     content: ""; position: absolute; inset: .14em -.24em .02em -.24em; z-index: -1; mix-blend-mode: multiply; clip-path: var(--clip);
@@ -48,9 +49,9 @@
   .pan small { font: 400 14px/20px "Geist B"; opacity: .8; }
 
   /* touch: pulses, and where a finger meets a thing */
-  .wv { background: #fff; padding: 16px; }
+  .wv { color: #182C3B; background: #fff; padding: 16px; }
   .wv svg { display: block; }
-  .wv.sm { padding: 8px 0 0; background: none; }
+  .wv.sm { color: inherit; padding: 8px 0 0; background: none; }
   .mo { position: relative; padding: 16px; background: #E2DFD6; }
   .tp { position: absolute; width: 44px; height: 44px; border-radius: 50%; border: 2px solid #182C3B; background: rgba(24, 44, 59, .12); transform: translate(-50%, -50%); opacity: .5; }
   .picker { justify-content: center; gap: 2px; }

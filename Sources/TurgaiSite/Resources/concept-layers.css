@@ -1,5 +1,6 @@
 /* Layers: three shadow heights, the seven layers as plates, windows, a tablet. */
 #layers {
+  .wall, .win, .tab { color: #182C3B; }
   .wall { background: #F8F7F2; padding: 28px 16px 34px; width: 375px; box-sizing: border-box; }
   .wall .wd { width: 343px; height: 165.5px; background: #fff; }
   .wd .lb { font: 700 14px/20px "Geist B"; letter-spacing: .06em; opacity: .75; }
