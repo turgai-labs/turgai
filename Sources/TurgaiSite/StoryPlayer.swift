@@ -67,7 +67,7 @@ enum StoryPlayer {
         })();
         """
 
-    /// The script's hash, which the site's content security policy allows on the home page and nowhere else.
+    /// The script's hash, the only one the site's content security policy allows outside the concept page.
     static var scriptHash: String {
         "sha256-" + Data(SHA256.hash(data: Data(script.utf8))).base64EncodedString()
     }
