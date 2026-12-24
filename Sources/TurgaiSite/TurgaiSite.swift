@@ -588,16 +588,13 @@ struct TurgaiSite {
         try Discovery.writeFiles(to: output)
         try await Preview.render(sky: resource(Sky.day.file(.h264), "mp4"), to: output.appending(path: Preview.file))
         try """
+        # the only script is the home page's, which plays the story on, allowed by its hash. It's allowed here, not in a rule for /:
+        # Cloudflare applies rules in alphabetical order, so one for / comes before this one and can't replace its policy
         /*
           X-Content-Type-Options: nosniff
           Referrer-Policy: strict-origin-when-cross-origin
-          Content-Security-Policy: default-src 'none'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
-          X-Frame-Options: DENY
-
-        # the home page runs its one script, which plays the story on, allowed by its hash
-        /
-          ! Content-Security-Policy
           Content-Security-Policy: default-src 'none'; script-src '\(StoryPlayer.scriptHash)'; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+          X-Frame-Options: DENY
 
         # the concept page runs its one script, the titles and illustrations, allowed by its hash: no other script, anywhere
         /\(ConceptPage.path)*
