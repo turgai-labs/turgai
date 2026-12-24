@@ -7,6 +7,13 @@ if CommandLine.arguments.dropFirst().contains("--homepage") {
     try HomePreview.write()
     exit(0)
 }
+// Writes the weather story and the pattern behind it into a folder: swift run --package-path scripts/ConceptMotion ConceptMotion --story <folder>
+if let flag = CommandLine.arguments.firstIndex(of: "--story"), CommandLine.arguments.indices.contains(flag + 1) {
+    let folder = URL(fileURLWithPath: CommandLine.arguments[flag + 1], isDirectory: true)
+    try WeatherStory.write(to: folder)
+    try PartsPattern.write(to: folder)
+    exit(0)
+}
 
 let transparent = Color(sRGB: 0, alpha: 0)
 let paper = Color(sRGB: 0xf8f7f2)

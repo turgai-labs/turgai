@@ -10,5 +10,5 @@ let package = Package(
         .executableTarget(
             name: "ConceptMotion",
             dependencies: [.product(name: "BlinkWeb", package: "blink"), .product(name: "BlinkCoreText", package: "blink")],
-            path: ".", sources: ["main.swift", "Home.swift"])
+            path: ".", exclude: ["Geist"], sources: ["main.swift", "Home.swift", "WeatherStory.swift", "WorldStory.swift", "PartsPattern.swift"])
     ])

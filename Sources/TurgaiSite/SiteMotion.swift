@@ -16,33 +16,7 @@ func track<Value: Interpolatable>(
 }
 
 enum HomeMotion {
-    private static var cycle: Length { .seconds(8) }
     static var ease: Curve { .bezier(Bezier(0.25, 0.1, 0.25, 1) ?? .linear) }
-    private static func fade(_ start: Int, _ ready: Int) -> Track<Opacity> {
-        var stops: [(Int, Opacity)] = [(ready, 1), (7360, 1), (8000, 0)]
-        if start > 0 { stops.insert((start, 0), at: 0) }
-        return track(0, stops, curve: ease)
-    }
-
-    private static func bubble(after delay: Int) -> PageAnimation {
-        var rise = Track(Blink.Point(x: 0, y: 8))
-        if delay > 0 { rise = rise.hold(for: .milliseconds(delay)) }
-        let path = rise.move(to: .zero, over: .milliseconds(480), ease)
-        return PageAnimation(over: cycle) { $0.offset(path).opacity(fade(delay, delay + 480)) }
-    }
-
-    static let customer = bubble(after: 0)
-    static let reply = bubble(after: 2560)
-    static let typing = PageAnimation(over: cycle) {
-        $0.opacity(track(Opacity.unseen, [(960, 0), (1200, 1), (2400, 1), (2640, 0)], curve: ease))
-    }
-    static let cancelled = PageAnimation(over: cycle) {
-        $0.opacity(track(Opacity.solid, [(2720, 1), (3040, 0)], curve: ease))
-    }
-    static let rebooked = PageAnimation(over: cycle) {
-        $0.scale(track(Scale(clamping: 0.9), [(2720, 0.9), (3040, 1)], curve: ease)).opacity(fade(2720, 3040))
-    }
-    static let note = PageAnimation(over: cycle) { $0.opacity(fade(2880, 3360)) }
     static let word = PageAnimation(over: .milliseconds(2200), playing: .once) {
         $0.opacity(Track<Opacity>(0).move(to: 1, over: .milliseconds(2200), ease))
             .scale(Track<Scale>(0.97).move(to: 1, over: .milliseconds(2200), ease))
@@ -60,14 +34,10 @@ enum HomeMotion {
     static let night = PageAnimation(over: .seconds(1), playing: .scrolling(ScrollSection("closing"))) {
         $0.opacity(Track<Opacity>(0).linear(to: 1, over: .seconds(1)))
     }
-    static let live = PageAnimation(over: .milliseconds(1600)) {
-        $0.opacity(track(Opacity.solid, [(800, 0.3), (1600, 1)]))
-            .scale(track(Scale.none, [(800, 0.8), (1600, 1)]))
-    }
     static let bob = PageAnimation(over: .milliseconds(2400)) {
         $0.offset(track(Blink.Point.zero, [(1200, Blink.Point(x: 0, y: 5)), (2400, .zero)]))
     }
-    static let all = [live, bob, word, customer, typing, reply, cancelled, rebooked, note, sky, veil, headline, night]
+    static let all = [bob, word, sky, veil, headline, night]
 }
 
 /// Journal entries, in-memory state, and the status line all replay on the same clock.
@@ -142,62 +112,14 @@ func broadcast(radius: Double, growth: Double, opacity: Opacity, start: Int = 0,
 }
 
 enum FieldMotion {
-    static let dust: [PageAnimation] = [
-        orbit(140, 360), twinkle(7), drift(56, to: .init(x: 28, y: 20.16)),
-        orbit(200, -360), twinkle(11), drift(72, to: .init(x: -22.4, y: 26.88)),
-    ]
-
-    private static func orbit(_ seconds: Int, _ degrees: Double) -> PageAnimation {
-        let duration = Length.seconds(seconds)
-        return PageAnimation(over: duration) { $0.rotation(Track(Angle.zero).linear(to: .degrees(degrees), over: duration)) }
-    }
-
-    private static func twinkle(_ seconds: Double) -> PageAnimation {
-        let half = Length.seconds(seconds / 2)
-        return PageAnimation(over: .seconds(seconds)) {
-            $0.opacity(Track<Opacity>(1).slowInOut(to: 0.15, over: half).slowInOut(to: 1, over: half))
-        }
-    }
-
-    private static func drift(_ seconds: Double, to target: Blink.Point) -> PageAnimation {
-        let half = Length.seconds(seconds / 2)
-        return PageAnimation(over: .seconds(seconds)) {
-            $0.offset(Track(Blink.Point.zero).slowInOut(to: target, over: half).slowInOut(to: .zero, over: half))
-        }
-    }
-
-    static let outage = PageAnimation(over: .seconds(8)) {
-        $0.opacity(track(Opacity.unseen, [(200, 1), (1100, 1), (1400, 0)], curve: .linear))
-    }
-    static let stopped = PageAnimation(over: .seconds(8)) {
-        $0.opacity(track(Opacity.unseen, [(200, 1), (1100, 0)], curve: .hold))
-    }
-    static let restored = PageAnimation(over: .seconds(8)) {
-        $0.opacity(track(Opacity.unseen, [(1100, 1), (2400, 0)], curve: .hold))
-    }
-    static let model = PageAnimation(over: .milliseconds(7200)) {
-        $0.opacity(Track<Opacity>(1).move(to: 0, over: .milliseconds(2400), .hold))
-    }
-    // Chapters share the same progress curves. CSS binds each copy to its own section.
-    private static var chapter: Playback { .scrolling(ScrollSection("inside")) }
-    static let scene = PageAnimation(over: .seconds(1), playing: chapter) {
-        $0.opacity(track(Opacity.unseen, [(300, 0), (420, 1), (580, 1), (700, 0)], curve: .linear))
-            .scale(track(Scale(clamping: 0.96), [(300, 0.96), (420, 1), (580, 1), (700, 0.98)], curve: .linear))
-    }
-    static let last = PageAnimation(over: .seconds(1), playing: chapter) {
+    /// The stars come in with the last page.
+    static let last = PageAnimation(over: .seconds(1), playing: .scrolling(ScrollSection("closing"))) {
         $0.opacity(track(Opacity.unseen, [(300, 0), (420, 1)], curve: .linear))
-    }
-    static let join = PageAnimation(over: .seconds(1), playing: chapter) {
-        $0.opacity(Track<Opacity>(0).linear(to: 1, over: .seconds(1)))
-            .scale(Track<Scale>(0.4).linear(to: 1, over: .seconds(1)))
-    }
-    static let fade = PageAnimation(over: .seconds(1), playing: chapter) {
-        $0.opacity(Track<Opacity>(0).linear(to: 1, over: .seconds(1)))
     }
     static let draw = PageAnimation(over: .seconds(1), playing: .scrolling(ScrollSection("closing"))) {
         $0.opacity(Track<Opacity>(0).linear(to: 0.35, over: .seconds(1)))
     }
-    static let all = dust + [outage, stopped, restored, model, scene, last, join, fade, draw]
+    static let all = [last, draw]
 
     static func bird(_ flights: [(Point, Point)]) -> String {
         func point(_ p: Point) -> Blink.Point { Blink.Point(x: p.x + 60, y: p.y + 60) }

@@ -4,11 +4,16 @@ import Foundation
 import TurgaiBrand
 
 /// The landing page. Everything moving on it is computed here and played by the browser:
-/// CSS scroll-driven animations for the story, SVG animation for the loops. The page has no executable script.
-/// Its structure comes from `Chapter` and `Departure`; nothing here repeats their order.
+/// CSS scroll-driven animations for the intro and the last page, and the story behind the chapters. Its one script plays
+/// the story on while nobody scrolls.
+/// Its structure comes from `Departure`; nothing here repeats its order.
 struct LandingPage: HTMLDocument {
     let styles: String
     let field: Field
+    /// The story behind the chapters, drawn for each screen and theme.
+    let scenes: [StoryScene]
+    let world: [StoryScene]
+    let servers: [StoryScene]
     let skylarkPath: String
     let angles: GeometryAngles
     let structuredData: String
@@ -31,19 +36,16 @@ struct LandingPage: HTMLDocument {
         style {
             for animation in HomeMotion.all { animation }
             for animation in FieldMotion.all { animation }
-            for animation in field.animations { animation }
         }
         HTMLRaw("<style>\n\(styles)\n\(angles.css)\n\(Self.timelines)\n\(Arrow.css)\n</style>")
     }
 
-    /// Each chapter's section and the closing page name a view timeline; the field's layers follow them.
+    /// The sections name their view timelines; the field and the story follow them.
     static var timelines: String {
-        let names = (["--intro"] + Layer.all.map(\.timeline)).joined(separator: ", ")
-        return "body { timeline-scope: \(names); }\n"
-            + Layer.all.map {
-                ".s-\($0.name), .s-\($0.name) .reveal { animation-timeline: \($0.timeline); }\n.s-\($0.name) .joins, .s-\($0.name) .joins-fade { animation-timeline: \($0.timeline); }"
-            }.joined(separator: "\n")
-            + "\n.dust, .dust .reveal { animation-timeline: \(Chapter.allCases.first?.timeline ?? Layer.constellation.timeline); }"
+        """
+        body { timeline-scope: \(Timeline.allCases.map(\.name).joined(separator: ", ")); }
+        .s-closing, .s-closing .reveal { animation-timeline: \(Timeline.closing.name); }
+        """
     }
 
     var body: some HTML {
@@ -58,10 +60,11 @@ struct LandingPage: HTMLDocument {
         main(.class("page")) {
             SkyIntro()
 
-            for chapter in Chapter.allCases { ChapterSection(chapter: chapter) }
+            Story(scenes: scenes, world: world, servers: servers)
 
             Finale()
         }
+        HTMLRaw("<script>\(StoryPlayer.script)</script>")
     }
 }
 
@@ -86,6 +89,16 @@ struct SiteBar: HTML {
 struct EarlyStage: HTML {
     var body: some HTML {
         span(.class("early-stage")) { "Early stage" }
+    }
+}
+
+/// The words that matter on a page, under a stroke of the concept's highlighter.
+struct Highlight: HTML {
+    let text: String
+    let seed: UInt64
+
+    var body: some HTML {
+        span(.class("hl"), .style("--clip:\(HighlightStroke.outlines(1, seed: seed)[0])")) { text }
     }
 }
 
@@ -206,26 +219,76 @@ struct PageTag: HTML {
     }
 }
 
-/// One chapter's screen: the claim on the left (about any product), the proof on the right (Dopline doing it),
-/// under the field. A chapter without an example shows the field alone beside its claim.
+/// The chapters, going by over the side of the app's window that's out of focus, which plays what they say as they're
+/// scrolled, over a field of parts.
+struct Story: HTML {
+    let scenes: [StoryScene]
+    /// What's in front of the app and behind it, over the same ground.
+    let world: [StoryScene]
+    let servers: [StoryScene]
+
+    var body: some HTML {
+        div(.class("story"), .follows(ScrollSection("story"))) {
+            div(.class("behind")) {
+                div(.class("parts"), .init(name: "aria-hidden", value: "true")) {}
+                div(.class("world"), .init(name: "aria-hidden", value: "true")) {
+                    for scene in servers { div(.class(scene.classes)) { HTMLRaw(scene.drawing) } }
+                }
+                div(.class("scenes"), .init(name: "role", value: "img"), .init(name: "aria-label", value: Self.shown)) {
+                    for scene in scenes { div(.class(scene.classes)) { HTMLRaw(scene.drawing) } }
+                }
+                ConceptScreens()
+                div(.class("world"), .init(name: "aria-hidden", value: "true")) {
+                    for scene in world { div(.class(scene.classes)) { HTMLRaw(scene.drawing) } }
+                }
+                div(.class("blur near")) {}
+                div(.class("blur far")) {}
+            }
+            div(.class("chapters")) {
+                for chapter in Chapter.allCases { ChapterSection(chapter: chapter) }
+            }
+        }
+    }
+
+    /// What it shows, for who can't see it.
+    private static let shown = """
+        Someone asks Turgai to wrap a weather service. The weather object it makes leaves the reply and becomes a card in \
+        Pages. It tells the workouts it’s foggy, and the run becomes a session at the gym. It opens as a page with the \
+        week’s weather, then closes, and a menu lists the spaces: Personal, Family and Studio. The window gets small in front of three servers, where the \
+        parts of the pattern behind it live. One stops, the workouts load for a moment, and are the same from another. Then \
+        the window goes, the weather and the workouts are by themselves, the one still telling the other, and at last \
+        they’re widgets on a concept’s phone, tablet and home device.
+        """
+}
+
+/// The story as `scripts/ConceptMotion` draws it for a screen and a theme; the page shows the one that fits.
+struct StoryScene {
+    /// The classes it's shown by.
+    let classes: String
+    let drawing: String
+
+    static func all(_ name: String, _ read: (String) throws -> String) rethrows -> [StoryScene] {
+        try ["wide", "phone"].flatMap { screen in
+            try ["light", "dark"].map { theme in
+                StoryScene(classes: "scene-\(screen) scene-\(theme)", drawing: try read("\(name)-\(screen)-\(theme)"))
+            }
+        }
+    }
+}
+
+/// What Turgai gives you in this chapter.
 struct ChapterSection: HTML {
     let chapter: Chapter
 
     var body: some HTML {
-        section(
-            .class("beat beat-\(chapter.rawValue)"), .id(Stop.chapter(chapter).id),
-            .init(name: "style", value: "view-timeline-name: \(chapter.timeline)")
-        ) {
-            div(.class("copy")) {
-                span(.class("chapter-tag"), GeometryAngles.tilt()) { chapter.tag }
-                h2 { chapter.heading }
-                chapter.claim
-            }
-            if let proof = chapter.proof {
-                div(.class("proof")) {
-                    p(.class("proof-label")) { proof.label }
-                    p(.class("proof-text")) { proof.text }
-                    proof.exhibit
+        section(.class(chapter.words == .left ? "chapter words-left" : "chapter"), .id(Stop.chapter(chapter).id)) {
+            div(.class("held")) {
+                div(.class("said")) {
+                    h2 { chapter.title }
+                    p(.class("sub")) { chapter.says }
+                    if chapter == Chapter.allCases.last, TechPage.isPublished {
+                        p { a(.class("more"), .href(TechPage.path)) { "How it works" } }
+                    }
                 }
             }
         }
@@ -233,204 +296,54 @@ struct ChapterSection: HTML {
 }
 
 extension Chapter {
+    /// What it's about, in a word.
+    var name: String {
+        switch self {
+        case .agents: "Agents"
+        case .objects: "Objects"
+        case .together: "Connections"
+        case .pages: "Pages"
+        case .spaces: "Spaces"
+        case .lasting: "Durability"
+        case .independent: "Objects on their own"
+        case .extended: "The runtime"
+        }
+    }
+
     var title: String {
         switch self {
-        case .inside: "Plug agents into what you already run."
-        case .grows: "Add one feature at a time."
-        case .trust: "Pick up where you left off."
-        case .yours: "The product is yours."
-        case .why: "Every part is an object."
+        case .agents: "Ask for what’s missing."
+        case .objects: "Keep what they make."
+        case .together: "Build on what’s there."
+        case .pages: "See it at a glance."
+        case .spaces: "Set the rules."
+        case .lasting: "Nothing gets lost."
+        case .independent: "They don’t need an agent."
+        case .extended: "Extend the runtime."
         }
     }
 
-    /// A sticker above the title naming the chapter's idea, as the tech page tags its parts.
-    var tag: String {
+    var says: String {
         switch self {
-        case .inside: "Pluggable"
-        case .grows: "Extensible"
-        case .trust: "Durable"
-        case .yours: "Independent"
-        case .why: "Objects"
+        case .agents:
+            "Turgai adds agents to your product. Tell them what it can’t do yet, in the app, through the API or on Telegram, and they build it."
+        case .objects:
+            "What an agent makes is a live object, not an answer. Its code is checked before it runs, and it remembers its state after the chat is over."
+        case .together:
+            "Objects call each other and follow what changes. Agents use them as tools, so nothing starts from zero."
+        case .pages:
+            "An object can have a page of its own, and a card that shows how it stands before you open it."
+        case .spaces:
+            "Each space has its own people, agents and objects. What no one has allowed yet waits for someone’s yes."
+        case .lasting:
+            "If a server stops, objects come back as they were and carry on."
+        case .independent:
+            "Objects are small parts that keep working by themselves. The agent makes them, and then it can leave."
+        case .extended:
+            "Objects that live on their own don’t have to stay in an app. A phone, a tablet or a home could be made of them. This concept imagines how."
         }
     }
 
-    /// The title as shown: the independence chapter flags its promise, the way the hero flags "your product."
-    @HTMLBuilder var heading: some HTML {
-        switch self {
-        case .yours:
-            "The product "
-            span(.class("flag")) { "is yours." }
-        case .inside, .grows, .trust, .why: title
-        }
-    }
-
-    /// The claim, true for any product.
-    @HTMLBuilder var claim: some HTML {
-        switch self {
-        case .inside:
-            p {
-                "Turgai runs alongside your service. Connect your app through the API and let customers reach your agents on Telegram."
-            }
-        case .grows:
-            p {
-                "A new rule or tool can work with the objects you already have. "
-                strong { "Keep the parts that work." }
-            }
-        case .trust:
-            p {
-                "After a restart, each object can recover its state from its journal. "
-                strong { "Turgai checks permissions when an agent requests an action." }
-            }
-        case .yours:
-            p {
-                "Run Turgai on your own machines or in a cloud you choose. Switch between supported models while your agent keeps its name, history and rules."
-            }
-            p { strong { "You can review what the agent did in its journal." } }
-        case .why:
-            p {
-                "An object remembers its own state and can ask another object to do something. That’s how a new tool fits into your product."
-            }
-            if TechPage.isPublished {
-                p { a(.class("more"), .href(TechPage.path)) { "How it works →" } }
-            }
-        }
-    }
-
-    /// What happened in Dopline, the imagined travel agency that proves the claim, and what it looks like there.
-    var proof: Proof? {
-        switch self {
-        case .inside:
-            Proof(
-                label: "For example",
-                text:
-                    "Imagine Dopline, a small travel agency run by Anna. Her developer plugs two agents into its app, and now travellers just write.",
-                exhibit: .chat(
-                    Chat(
-                        title: "Dopline · Telegram",
-                        ask: "10 days in Japan in April. Two kids, my mother can’t walk much, we love food.",
-                        reply:
-                            "Here’s a first plan: step-free hotels, short walks, a food tour in Osaka. It comes to €9,200. Shall I hold it for you?"
-                    ))
-            )
-        case .grows:
-            Proof(
-                label: "At Dopline",
-                text:
-                    "Anna said “Trips over €8,000 need my approval.” She checked the new rule and switched it on, and from then on it holds every time. Later she added group tours the same way.",
-                exhibit: .code(Code(label: "The trip desk, written by the planner", source: Code.yamlSample))
-            )
-        case .trust:
-            Proof(
-                label: "At Dopline",
-                text:
-                    "When a flight is cancelled, Dopline rebooks everyone on it, and no trip over €8,000 goes through without Anna.",
-                exhibit: .trip(Trip())
-            )
-        case .yours:
-            Proof(
-                label: "At Dopline",
-                text:
-                    "The concierge runs on a local model on Dopline’s own server, so travellers’ messages are read there, not by a cloud provider. The planner works from the trip plan and uses a bigger cloud model.",
-                exhibit: .agents([
-                    AgentCard(
-                        name: "concierge", model: "Local · Ollama",
-                        instructions: "Answer travellers. Pass trip plans to the planner."),
-                    AgentCard(
-                        name: "planner", model: "Cloud · OpenAI",
-                        instructions: "Plan trips. Send anything over €8,000 to Anna."),
-                ])
-            )
-        case .why:
-            nil
-        }
-    }
-}
-
-/// Dopline doing what a chapter claims: a label, a sentence, and the thing it shows.
-/// The first proof introduces Dopline, so its label says it's an example; the later ones just name it.
-struct Proof {
-    let label: String
-    let text: String
-    let exhibit: Exhibit
-}
-
-/// What a proof looks like in Dopline's product.
-enum Exhibit: HTML {
-    case chat(Chat)
-    case code(Code)
-    case trip(Trip)
-    case agents([AgentCard])
-
-    var body: some HTML {
-        switch self {
-        case .chat(let chat): chat
-        case .code(let code): code
-        case .trip(let trip): trip
-        case .agents(let agents): div(.class("agent-cards")) { for agent in agents { agent } }
-        }
-    }
-}
-
-/// One agent's settings, cut down to what tells two agents apart: its model and what it's told to do.
-struct AgentCard: HTML {
-    let name: String
-    let model: String
-    let instructions: String
-
-    var body: some HTML {
-        div(.class("panel agent-card")) {
-            p(.class("panel-title")) { name }
-            p(.class("agent-model")) { model }
-            p(.class("agent-instructions")) { instructions }
-        }
-    }
-}
-
-/// Dopline's trip page as a flight is cancelled and everyone is rebooked, replayed in a loop.
-struct Trip: HTML {
-    var body: some HTML {
-        div(.class("panel shop")) {
-            p(.class("panel-title")) {
-                "dopline.travel · trips"
-                span(.class("live")) {
-                    span(.class("live-dot"), .animated(HomeMotion.live)) {}
-                    "live"
-                }
-            }
-            div(.class("order")) {
-                div(.class("order-art"), .init(name: "aria-hidden", value: "true")) {}
-                div {
-                    p(.class("order-name")) { "Kyoto group · 12 travellers" }
-                    p(.class("order-meta")) { "Flight JL 46 · Tokyo → Osaka" }
-                }
-            }
-            p(.class("status")) {
-                span(.class("status-before"), .animated(HomeMotion.cancelled)) { "Flight cancelled" }
-                span(.class("status-after"), .animated(HomeMotion.rebooked)) { "Rebooked · 12 travellers told" }
-            }
-            p(.class("order-note"), .animated(HomeMotion.note)) { "New flight JL 48, same day, two hours later" }
-        }
-    }
-}
-
-/// A short chat: a message, the typing dots, and the reply, replayed in a loop.
-struct Chat: HTML {
-    let title: String
-    let ask: String
-    let reply: String
-
-    var body: some HTML {
-        div(.class("panel chat")) {
-            p(.class("panel-title")) { title }
-            p(.class("bubble from-customer"), .animated(HomeMotion.customer)) { ask }
-            p(.class("bubble typing"), .animated(HomeMotion.typing), .init(name: "aria-hidden", value: "true")) {
-                span {}
-                span {}
-                span {}
-            }
-            p(.class("bubble from-bot"), .animated(HomeMotion.reply)) { reply }
-        }
-    }
 }
 
 /// The intro's sky, one per theme.
@@ -506,14 +419,13 @@ struct Arrow: HTML {
         self.from = from
     }
 
-    static var all: [Arrow] { Departure.all.map(Arrow.init) }
+    static var all: [Arrow] { Departure.allCases.map(Arrow.init) }
 
     /// The timeline the arrow follows, and when it shows, as a share of that timeline's range in percent.
     private var timing: (timeline: String, range: String, shown: ClosedRange<Double>) {
         switch from {
-        case .sky: ("--intro", "contain 0% exit 40%", 0...18)
-        case .headline: ("--intro", "contain 0% exit 40%", 64...88)
-        case .chapter(let chapter): (chapter.timeline, "cover", 42...58)
+        case .sky: (Timeline.intro.name, "contain 0% exit 40%", 0...18)
+        case .headline: (Timeline.intro.name, "contain 0% exit 40%", 64...88)
         }
     }
 
@@ -612,9 +524,12 @@ struct TurgaiSite {
         let angles = GeometryAngles.random
         let page = LandingPage(
             // the shared brand stylesheet first, then what only the landing page needs
-            styles: try siteStyles(root: "") + "\n"
+            styles: try siteStyles(root: "") + "\n" + String(contentsOf: resource("story-focus", "css"), encoding: .utf8) + "\n"
                 + String(contentsOf: resource("website", "css"), encoding: .utf8),
             field: Field(birdPoints: skylark.points(atLeast: 130)),
+            scenes: try StoryScene.all("story") { try String(contentsOf: resource($0, "svg"), encoding: .utf8) },
+            world: try StoryScene.all("world") { try String(contentsOf: resource($0, "svg"), encoding: .utf8) },
+            servers: try StoryScene.all("servers") { try String(contentsOf: resource($0, "svg"), encoding: .utf8) },
             skylarkPath: skylark.pathData,
             angles: angles,
             structuredData: try Discovery.structuredData()
@@ -660,6 +575,11 @@ struct TurgaiSite {
                     at: resource(name, "mp4"), to: output.appending(path: "\(SitePath.video)\(name).mp4"))
             }
         }
+        for theme in ["light", "dark"] {
+            for name in ["parts-\(theme)", "parts-\(theme)-still"] {
+                try files.copyItem(at: resource(name, "svg"), to: output.appending(path: SitePath.assets + name + ".svg"))
+            }
+        }
         try files.copyItem(at: TurgaiBrandAssets.skylark, to: output.appending(path: SitePath.skylark))
         try files.copyItem(at: resource("nextcube", "jpg"), to: output.appending(path: SitePath.nextcube))
         try files.copyItem(at: resource("nextcube", "avif"), to: output.appending(path: SitePath.nextcubeAVIF))
@@ -673,6 +593,11 @@ struct TurgaiSite {
           Referrer-Policy: strict-origin-when-cross-origin
           Content-Security-Policy: default-src 'none'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
           X-Frame-Options: DENY
+
+        # the home page runs its one script, which plays the story on, allowed by its hash
+        /
+          ! Content-Security-Policy
+          Content-Security-Policy: default-src 'none'; script-src '\(StoryPlayer.scriptHash)'; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
 
         # the concept page runs its one script, the titles and illustrations, allowed by its hash: no other script, anywhere
         /\(ConceptPage.path)*
@@ -726,15 +651,15 @@ private struct SkyIntro: HTML {
                 for sky in Sky.allCases { SkyVideo(sky: sky) }
                 div(.class("veil"), .animated(HomeMotion.veil)) {}
                 div(.class("sky-copy"), .animated(HomeMotion.headline)) {
-                    p(.class("eyebrow")) {
+                    p(.class("sign")) {
                         "Turgai, an agent harness built on objects"
                         EarlyStage()
                     }
                     h1 {
                         "Turgai extends "
-                        span(.class("flag")) { "your product." }
+                        Highlight(text: "your product.", seed: 5)
                     }
-                    p(.class("answer")) {
+                    p(.class("sub")) {
                         "Start with an AI agent. Give it tools, set its limits and add features as you need them."
                     }
                 }
@@ -748,21 +673,21 @@ private struct Finale: HTML {
     var body: some HTML {
         section(
             .class("finale"), .id(Stop.closing.id),
-            .init(name: "style", value: "view-timeline-name: \(Layer.constellation.timeline)")
+            .init(name: "style", value: "view-timeline-name: \(Timeline.closing.name)")
         ) {
             div(.class("finale-main")) {
                 EarlyStage()
                 p(.class("big")) {
                     "Small bird."
                     br()
-                    span(.class("flag")) { "Big possibilities." }
+                    Highlight(text: "Big possibilities.", seed: 11)
                 }
                 div(.class("close")) {
                     p(.class("belief")) { "Being independent should never mean settling for less." }
                     p { "Turgai is in early alpha. Tell us what you’re building." }
                     div(.class("cta")) {
-                        a(.class("button button-accent"), .href(SiteLink.github)) { "See it on GitHub" }
-                        a(.class("button button-secondary"), .href("mailto:hello@turg.ai")) { "Write to us" }
+                        a(.class("action leads"), .href(SiteLink.github)) { "See it on GitHub" }
+                        a(.class("action"), .href("mailto:hello@turg.ai")) { "Write to us" }
                     }
                 }
             }
