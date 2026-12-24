@@ -506,13 +506,13 @@ private struct Pulses: HTML {
     var body: some HTML {
         let middle = height / 2
         let line =
-            "<line x1=\"0\" y1=\"\(middle.cssNumber)\" x2=\"\(width.cssNumber)\" y2=\"\(middle.cssNumber)\" stroke=\"\(Tokens.ink800)\" stroke-opacity=\".25\"/>"
+            "<line x1=\"0\" y1=\"\(middle.cssNumber)\" x2=\"\(width.cssNumber)\" y2=\"\(middle.cssNumber)\" stroke=\"currentColor\" stroke-opacity=\".25\"/>"
         let bars = pulses.map { pulse -> String in
             let x = pulse.start * width / 320
             let barWidth = max(pulse.length * width / 320, 3)
             let reach = pulse.strength * (middle - 4)
             return
-                "<rect x=\"\(x.cssNumber)\" y=\"\((middle - reach).cssNumber)\" width=\"\(barWidth.cssNumber)\" height=\"\((2 * reach).cssNumber)\" rx=\"\((min(barWidth, 2 * reach) / 2).cssNumber)\" fill=\"\(Tokens.ink800)\"/>"
+                "<rect x=\"\(x.cssNumber)\" y=\"\((middle - reach).cssNumber)\" width=\"\(barWidth.cssNumber)\" height=\"\((2 * reach).cssNumber)\" rx=\"\((min(barWidth, 2 * reach) / 2).cssNumber)\" fill=\"currentColor\"/>"
         }.joined()
         HTMLRaw("<svg width=\"\(width.cssNumber)\" height=\"\(height.cssNumber)\">\(line)\(bars)</svg>")
     }

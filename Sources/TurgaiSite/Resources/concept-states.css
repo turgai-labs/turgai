@@ -16,7 +16,7 @@
   .ev { display: grid; grid-template-columns: minmax(0, 34ch) auto; gap: 56px; align-items: start; }
   .ev .q { font: 400 17px/26px "Geist B"; margin: 0; }
   .ev .rule { font: 700 clamp(24px, 2.4cqw, 34px)/1.15 "Geist B"; letter-spacing: -.03em; margin: 0 0 20px; }
-  .tl { background: #FFFFFF; position: relative; box-sizing: border-box; }
+  .tl { color: #182C3B; background: #FFFFFF; position: relative; box-sizing: border-box; }
   .g22 { display: grid; grid-template-columns: 110px 110px; grid-auto-rows: 78px; gap: 12px; }
   .g22.rel { position: relative; }
   .tl .w { position: absolute; left: 12px; top: 26px; font: 700 20px/24px "Geist B"; letter-spacing: -.02em; }
@@ -33,8 +33,7 @@
   .wk .s1, .wk .s2 { position: absolute; inset: 0; }
   .wk .s1 { animation-direction: reverse; }
   .wk .face { width: 96px; height: 50px; position: absolute; left: 0; top: 0; }
-  .blank { position: absolute; inset: -6px; background: #F8F7F2; opacity: 0; pointer-events: none; }
-  .ground-sunken .blank { background: #EFEDE6; }
+  .blank { position: absolute; inset: -6px; background: var(--sheet); opacity: 0; pointer-events: none; }
   .pt { position: absolute; right: 3px; top: 3px; width: 10px; height: 10px; border-radius: 50%; background: #FFD340; opacity: 0; z-index: 2; }
 
   /* a thing at true size: its label on the left third, its face on the rest */
@@ -79,15 +78,28 @@
   table.tst :is(td, th) { padding: 9px 36px 9px 0; vertical-align: top; text-align: left; }
   table.tst th { font: 700 14px/20px "Geist B"; }
   table.tst td:first-child { font-weight: 700; }
-  table.tst tr + tr td { border-top: 1px solid rgba(24, 44, 59, .12); }
+  table.tst tr + tr td { border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
   table.tst td { max-width: 40ch; }
   table.tst td:nth-child(3) { font-weight: 700; white-space: nowrap; }
-  table.tst tr.gapr td:nth-child(3) span { background: #FFD340; padding: 2px 6px; }
+  table.tst tr.gapr td:nth-child(3) span { background: #FFD340; color: #182C3B; padding: 2px 6px; }
   table.gtab { margin-top: 5cqh; }
   table.gtab td:first-child { white-space: nowrap; }
 
   /* not processed */
-  .np img { width: 100%; display: block; margin-top: 3cqh; }
+  /* Let long comparison headings wrap above the text on small screens. */
+  section:has(> .np) { padding-top: 6cqh; }
+  section:has(> .np) > .no { position: static; margin-bottom: 3cqh; }
+  .np { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: min(2cqw, 24px); margin-top: 3cqh; }
+  /* Each 1950 × 1148 comparison has screens starting at x = 36, 640, 1245 and y = 36.
+     Inset four pixels to exclude the printed surround. Set captions separately in the page theme. */
+  .np picture { display: block; position: relative; overflow: hidden; aspect-ratio: 555 / 993; border-radius: 11% / 6.2%; }
+  .np img { position: absolute; width: calc(100% * 1950 / 555); max-width: none; height: auto; top: calc(-100% * 40 / 993); left: calc(-100% * var(--crop-x) / 555); }
+  .np figure:first-child { --crop-x: 40; }
+  .np figure:nth-child(2) { --crop-x: 644; }
+  .np figure:nth-child(3) { --crop-x: 1249; }
+  .np figcaption { margin-top: 8px; font: 400 clamp(12px, 1.3cqw, 15px)/1.4 "Geist B"; }
+  .np span { display: block; color: var(--sheet-quiet); }
+  .np .partial { color: light-dark(#B33123, #FF9586); }
 
   /* the key's looks */
   .keys { display: grid; grid-template-columns: 110px repeat(5, 118px); gap: 10px 12px; align-items: center; }

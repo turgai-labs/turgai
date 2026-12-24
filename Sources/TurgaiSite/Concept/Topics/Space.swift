@@ -253,8 +253,8 @@ private struct GroupingIsSpace: HTML {
     static let trainLine = "font:400 14px/20px 'Geist B'"
 
     var body: some HTML {
-        let ink = Array(repeating: Tokens.ink800, count: 4)
-        let mixed = [Tokens.ink800, Tokens.cobalt500, Tokens.ink800, Tokens.cobalt500]
+        let ink = Array(repeating: "currentColor", count: 4)
+        let mixed = ["currentColor", Tokens.cobalt500, "currentColor", Tokens.cobalt500]
         div(.class("gx")) {
             Figure(title: "Even", text: "Twelve marks, the same space between all. Nothing groups and nothing leads.") {
                 div(.class("gx-art")) { MarkRow(groups: [ink + ink + ink], inside: 8) }
@@ -269,7 +269,7 @@ private struct GroupingIsSpace: HTML {
                 div(.class("gx-art")) { MarkRow(groups: [mixed, mixed, mixed], inside: 4, between: 24) }
             }
             Figure(title: "Focus by space", text: "The same mark, the same colour, the same size. The one with room around it leads: the skylark.") {
-                div(.class("gx-art")) { MarkRow(groups: [ink + [Tokens.ink800, Tokens.ink800], [Tokens.ink800]], inside: 4, between: 64) }
+                div(.class("gx-art")) { MarkRow(groups: [ink + ["currentColor", "currentColor"], ["currentColor"]], inside: 4, between: 64) }
             }
         }
         Figures {

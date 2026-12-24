@@ -87,12 +87,12 @@ struct ConceptPage: HTMLDocument {
     /// The page's one script: the titles follow the pages as they move. Between two pages, the row stands as far
     /// between their two titles as the pages are between them, one translate a frame. A jump of more than one page,
     /// by the address, slides the row instead, 250 ms ease-out. A title or an arrow key scrolls the pages there, and the
-    /// titles follow. The nearest page's title is the current one, and the titles take that page's ground.
+    /// titles follow. The nearest page’s title is the current one.
     static let script = """
         (() => {
           const main = document.querySelector('.concept'), nav = document.querySelector('.concept-titles');
-          const strip = nav.querySelector('.concept-strip'), titles = [...strip.children], pages = [...main.querySelectorAll('.concept-page')];
-          const count = pages.length, still = matchMedia('(prefers-reduced-motion: reduce)');
+          const strip = nav.querySelector('.concept-strip'), titles = [...strip.children];
+          const count = titles.length, still = matchMedia('(prefers-reduced-motion: reduce)');
           let starts = [], margin = 0, shown = -1, last = 0;
           const measure = () => {
             margin = parseFloat(getComputedStyle(strip).paddingLeft);
@@ -106,8 +106,6 @@ struct ConceptPage: HTMLDocument {
             if (i === shown) return;
             titles.forEach((title) => title.removeAttribute('aria-current'));
             titles[i].setAttribute('aria-current', 'page');
-            nav.style.backgroundColor = pages[i].dataset.ground;
-            nav.style.color = pages[i].dataset.ink;
             shown = i;
           };
           const follow = () => {
@@ -272,16 +270,14 @@ private struct PivotTitles: HTML {
     }
 }
 
-/// One page: its sections, scrolling down. It carries the ground at its top, which the titles take while it shows.
+/// One chapter with its own vertical scroll position.
 private struct ConceptSheet: HTML {
     let page: ConceptSubject
 
     var body: some HTML {
         let sections = page.sections
-        let ground = sections.first?.ground ?? .paper
         article(
-            .class("concept-page"), .id(page.name.slug), .init(name: "aria-label", value: page.name),
-            .data("ground", value: ground.colour), .data("ink", value: ground.text)
+            .class("concept-page"), .id(page.name.slug), .init(name: "aria-label", value: page.name)
         ) {
             div(.class("concept-sheet")) {
                 for section in sections {

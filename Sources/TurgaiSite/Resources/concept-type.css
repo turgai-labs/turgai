@@ -5,9 +5,9 @@
   .roles .d { font: 400 14px/20px "Geist B"; opacity: .7; }
   .roles .d b { display: block; font-weight: 700; opacity: 1; margin-top: 4px; font-feature-settings: "tnum"; }
   .ta { display: grid; grid-template-columns: 1fr 1fr; gap: 36px 56px; max-width: 1100px; }
-  .ta > div { border-top: 2px solid #182C3B; padding-top: 12px; }
+  .ta > div { border-top: 2px solid currentColor; padding-top: 12px; }
   .ta small { display: block; font: 400 14px/20px "Geist B"; opacity: .6; margin-bottom: 8px; }
-  .col { width: 375px; height: 260px; background: #fff; position: relative; box-sizing: border-box; padding: 48px 16px 0; flex: none; }
+  .col { color: #182C3B; width: 375px; height: 260px; background: #fff; position: relative; box-sizing: border-box; padding: 48px 16px 0; flex: none; }
   .col .g { position: absolute; top: 0; bottom: 0; width: 16px; background: rgba(49, 85, 231, .12); }
   .col .g.l { left: 0; }
   .col .g.r { right: 0; }

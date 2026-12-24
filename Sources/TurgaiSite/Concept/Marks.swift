@@ -6,6 +6,7 @@ struct Marks: HTML {
     enum Mark { case done, now, waiting, open }
 
     let marks: [Mark]
+    var ink = Tokens.ink800
     var radius = 6.5
     /// How far apart the marks' centres are.
     var pitch = 19.0
@@ -33,7 +34,7 @@ struct Marks: HTML {
             let y = (radius + 1).cssNumber
             let circle = { (r: Double, rest: String) in "<circle cx=\"\(x)\" cy=\"\(y)\" r=\"\(r.cssNumber)\" \(rest)/>" }
             return switch mark {
-            case .done: circle(radius, "fill=\"\(Tokens.ink800)\"")
+            case .done: circle(radius, "fill=\"\(ink)\"")
             case .now: circle(radius, "fill=\"\(Tokens.yellow500)\"")
             case .waiting:
                 circle(radius - waitingStroke / 2, "fill=\"none\" stroke=\"\(Tokens.yellow500)\" stroke-width=\"\(waitingStroke.cssNumber)\"")
@@ -41,7 +42,7 @@ struct Marks: HTML {
             case .open:
                 circle(
                     radius - openStroke / 2,
-                    "fill=\"none\" stroke=\"\(Tokens.ink800)\" stroke-width=\"\(openStroke.cssNumber)\" opacity=\"\(openOpacity.cssNumber)\"")
+                    "fill=\"none\" stroke=\"\(ink)\" stroke-width=\"\(openStroke.cssNumber)\" opacity=\"\(openOpacity.cssNumber)\"")
             }
         }.joined()
     }

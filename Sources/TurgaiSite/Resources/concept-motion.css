@@ -15,7 +15,7 @@
 
   .tm { display: grid; grid-template-columns: 90px 70px 1fr; gap: 12px 20px; align-items: center; max-width: 760px; }
   .tm b { font: 700 22px/26px "Geist B"; }
-  .tm i { display: block; height: 14px; background: #3155E7; }
+  .tm i { display: block; height: 14px; background: var(--signal-blue); }
   .tm p { margin: 0; font: 400 15px/22px "Geist B"; }
 }
 

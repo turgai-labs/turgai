@@ -12,7 +12,7 @@
   .cp-b { font-family: "Geist L"; font-weight: 700; line-height: 1.1; letter-spacing: -.02em; text-box: trim-both cap alphabetic; }
   .cp-time { font-size: 17px; margin-top: 0; font-weight: 600; letter-spacing: 0; font-variant-numeric: tabular-nums; }
   /* the Board, sketched */
-  .bd { outline: 2px solid rgba(24, 44, 59, .15); outline-offset: -2px; border-radius: 39px; width: 375px; height: 667px; background: #F8F7F2; box-sizing: border-box; padding: 48px 16px 0; font-family: "Geist L"; color: #182C3B; }
+  .bd { color: #182C3B; outline: 2px solid rgba(24, 44, 59, .15); outline-offset: -2px; border-radius: 39px; width: 375px; height: 667px; background: #F8F7F2; box-sizing: border-box; padding: 48px 16px 0; font-family: "Geist L"; color: #182C3B; }
   .bd-nav { font: 700 34px/1 "Geist L"; letter-spacing: -.03em; margin-bottom: 24px; }
   .bd-nav span { opacity: .3; margin-left: 12px; }
   .bd-g { display: grid; grid-template-columns: repeat(4, 1fr); grid-auto-rows: 76.75px; gap: 12px; }

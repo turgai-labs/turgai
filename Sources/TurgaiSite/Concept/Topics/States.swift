@@ -592,6 +592,7 @@ private enum NotProcessed {
                 "Not processed · 1 · soften it, and let it process when it becomes yours",
                 lead: "The thing stays whole and is shown softened. The signal is not the softened look; it is the change you see happen when it becomes yours.",
                 file: "states-np-1-processing", width: 1100,
+                screens: [("Locked, not processed", 100), ("Recognised, processing for 400 ms", 100), ("Processed, yours", 100)],
                 foot: "Locked, recognised, processed: 400 ms (Motion’s long duration), a fade, so less motion keeps it. A change seen happening is noticed (this page: Rensink, O’Regan, Clark)."
             ),
             figureSection(
@@ -599,6 +600,7 @@ private enum NotProcessed {
                 lead:
                     "Readability depends only on light and dark. Lifting and flattening squeezes a photo’s light and dark into a narrow band, where one colour reads on everything.",
                 file: "states-np-2-busiest", width: 760,
+                screens: [("The busiest photo, untouched", 72), ("The same photo, not processed", 100)],
                 foot:
                     "The busiest owner photo: untouched, the best colour reads under 72 % of the letters; not processed, under all of them. Measured on the letters (Pictures). On all 14 photos tested, the lock screen’s words read when not processed."
             ),
@@ -607,6 +609,7 @@ private enum NotProcessed {
                 lead:
                     "Darkening, the obvious way, pulls the photo toward dark words. Greying costs nothing, but says nothing. Lifting and flattening, with some colour kept, works on both counts.",
                 file: "states-np-3-ways", width: 1100,
+                screens: [("Darkened", 92), ("Greyed", 100), ("Not processed (lifted, flattened, some colour)", 100)],
                 foot:
                     "One photo, each look with the colour picked for it. Across the 10 owner photos on the phone (measured with the earlier Geist clock): darkened 2 read, greyed 6, untouched 6, not processed 10. Windows Phone darkens its lock screen photo (Pictures)."
             ),
@@ -614,6 +617,7 @@ private enum NotProcessed {
                 "Not processed · 4 · a narrow band between not noticed and dead",
                 lead: "Too little and nobody sees the state; too far and the photo is dead. Both of these read; neither looks like your photo.",
                 file: "states-np-4-band", width: 1100,
+                screens: [("“Too dim”", 100), ("Chosen", 100), ("“Too harsh”", 100)],
                 foot:
                     "The user, on the two outer ones: “you dim too much”, “looks too harsh”. The chosen point (contrast 0.36, colour 0.6, brightness 1.27) is judged by eye, not derived."
             ),
@@ -622,12 +626,22 @@ private enum NotProcessed {
         ]
     }
 
-    static func figureSection(_ label: String, lead: String, file: String, width: Int, foot: String) -> Section {
+    static func figureSection(_ label: String, lead: String, file: String, width: Int, screens: [(String, Int)], foot: String) -> Section {
         Section(
             label: label,
             body: HTMLGroup {
                 p(.class("lead")) { lead }
-                div(.class("np"), .style("max-width:\(width)px")) { ConceptImage(file: file) }
+                div(.class("np"), .style("max-width:\(width)px")) {
+                    for (title, percent) in screens {
+                        figure {
+                            ConceptImage(file: file)
+                            figcaption {
+                                strong { title }
+                                span(.class(percent < 100 ? "partial" : "full")) { "\(percent)% of letters readable" }
+                            }
+                        }
+                    }
+                }
                 Foot(foot)
             })
     }

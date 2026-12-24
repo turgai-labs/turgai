@@ -6,11 +6,11 @@
   .set + .set { margin-top: 7cqh; }
   .spaced-list { width: 240px; }
   .spaced-list .head { font: 700 17px/24px "Geist B"; }
-  .spaced-list .line { font: 400 14px/20px "Geist B"; color: #5B6873; }
+  .spaced-list .line { font: 400 14px/20px "Geist B"; color: var(--sheet-quiet); }
   /* the space drawn in: blue, its size written in it */
   .m { position: absolute; background: #3155E7; opacity: .28; }
   .ml { position: absolute; font: 700 11px/1 "Geist B"; color: #3155E7; font-feature-settings: "tnum"; }
-  .spaced { height: 165.5px; box-sizing: border-box; padding: 16px; border-radius: 19px; display: flex; flex-direction: column; overflow: hidden; }
+  .spaced { color: #182C3B; height: 165.5px; box-sizing: border-box; padding: 16px; border-radius: 19px; display: flex; flex-direction: column; overflow: hidden; }
   .spaced .gap { flex: none; background: rgba(49, 85, 231, .28); margin: 0 -16px; position: relative; }
   .spaced .gap.room { flex: 1 0 0px; }
   .spaced .ml { right: 8px; top: 50%; transform: translateY(-50%); }
@@ -28,13 +28,13 @@
   .sheet .handle { position: absolute; left: 169.5px; top: 8px; width: 36px; height: 5px; border-radius: 3px; background: #D9D4CA; }
   /* how often each value is used, and the proposed scale */
   .use { display: grid; grid-template-columns: 60px 1fr 50px; gap: 6px 12px; align-items: center; max-width: 560px; font: 400 14px/20px "Geist B"; font-feature-settings: "tnum"; }
-  .use i { display: block; height: 14px; background: #182C3B; }
+  .use i { display: block; height: 14px; background: currentColor; }
   .use .off i { background: #B9C0C5; }
   .use .off { opacity: .6; }
   .cols .ql.plain { font-size: 18px; }
   .sc { display: grid; grid-template-columns: 70px 80px 1fr; gap: 14px 20px; align-items: center; max-width: 900px; }
   .sc b { font: 700 24px/28px "Geist B"; font-feature-settings: "tnum"; }
-  .sc i { display: block; height: 24px; background: #3155E7; opacity: .75; }
+  .sc i { display: block; height: 24px; background: var(--signal-blue); opacity: .75; }
   .sc p { margin: 0; font: 400 15px/22px "Geist B"; }
   /* on things: the Board, a widget, a screen with room */
   .board { width: 375px; height: 463.75px; position: relative; background: #F8F7F2; }

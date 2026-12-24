@@ -191,7 +191,7 @@ private struct TypeRoles: HTML {
                     role.says
                     b { role.filled }
                 }
-                div(.style("\(role.step.css);color:\(role.quiet ? Tokens.ink500 : Tokens.ink800)")) { role.sample }
+                div(.style("\(role.step.css);color:\(role.quiet ? "var(--sheet-quiet)" : "currentColor")")) { role.sample }
             }
         }
         Foot(

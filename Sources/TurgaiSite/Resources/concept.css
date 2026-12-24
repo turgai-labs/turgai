@@ -4,9 +4,19 @@
 @font-face { font-family: "Geist L"; src: url(../assets/concept/concept-geist.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
 @font-face { font-family: "Archivo L"; src: url(../assets/concept/concept-archivo.woff2) format("woff2"); font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; }
 
+/* Use the public site's canvas and ink. A second surface separates adjacent sections. */
+:root { color-scheme: light; }
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme]) { color-scheme: dark; }
+}
+html[data-theme="dark"] { color-scheme: dark; }
+html {
+  --sheet-alt: light-dark(#EFEDE6, #10161B);
+  --sheet-quiet: light-dark(#5B6873, #B9C0C5);
+}
 html, body { height: 100%; overflow: hidden; }
-body { margin: 0; display: flex; flex-direction: column; background: #F8F7F2; }
-.concept-bar { flex: none; position: relative; z-index: 2; background-color: var(--canvas); }
+body { margin: 0; display: flex; flex-direction: column; background: var(--canvas); }
+.concept-bar { border-bottom: 0; box-shadow: none; flex: none; position: relative; z-index: 2; background-color: var(--canvas); }
 .concept-bar .wordmark { gap: .4375rem; }
 .mark-bird { width: 1.5rem; height: 1.5rem; fill: currentColor; flex: none; }
 /* GitHub: one of the brand's tilted stickers, ink with a hard coral shadow, and the mark, as on the other pages */
@@ -33,14 +43,14 @@ body { margin: 0; display: flex; flex-direction: column; background: #F8F7F2; }
 .concept-page {
   grid-row: 2; min-width: 0; min-height: 0; display: flex; flex-direction: column;
   scroll-snap-align: start;
-  background: #F8F7F2; color: #182C3B; font-family: "Geist B", sans-serif; -webkit-font-smoothing: antialiased;
+  background: var(--canvas); color: var(--ink); font-family: "Geist B", sans-serif; -webkit-font-smoothing: antialiased;
 }
 
-/* the titles, between the bar and the pages; the script slides them and gives them the current page's ground */
+/* Chapter titles follow the system theme unless the chapter sets its own. */
 /* in the pages' scroller across all of them, held at the left edge: a swipe over the titles scrolls the pages */
 .concept-titles {
-  grid-row: 1; grid-column: 1 / -1; position: sticky; left: 0; width: 100vw; z-index: 1; height: 96px; box-sizing: border-box; overflow: clip; background: #F8F7F2; color: #182C3B;
-  border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent); transition: background-color .25s, color .25s;
+  grid-row: 1; grid-column: 1 / -1; position: sticky; left: 0; width: 100vw; z-index: 1; height: 96px; box-sizing: border-box; overflow: clip; background: var(--canvas); color: var(--ink);
+  transition: background-color .25s, color .25s;
   font: 700 52px/56px "Geist B", sans-serif; letter-spacing: -.04em;
 }
 .concept-strip {
@@ -66,10 +76,9 @@ body { margin: 0; display: flex; flex-direction: column; background: #F8F7F2; }
      the pages: WebKit re-snaps a page that snaps by proximity to the wrong section once a skipped page is drawn */
   content-visibility: auto; contain-intrinsic-size: auto 100cqh;
 }
-.concept-page .ground-paper { background: #F8F7F2; color: #182C3B; }
-.concept-page .ground-sunken { background: #EFEDE6; color: #182C3B; }
-.concept-page .ground-night { background: #10161B; color: #fff; }
-.concept-page .ground-ink { background: #0B1014; color: #fff; }
+.concept-page .ground-paper { --sheet: var(--canvas); }
+.concept-page .ground-sunken { --sheet: var(--sheet-alt); }
+.concept-page :is(.ground-paper, .ground-sunken) { background: var(--sheet); color: var(--ink); }
 .concept-page .ground-black { background: #000; color: #fff; }
 .concept-page a { color: inherit; }
 
@@ -107,11 +116,11 @@ body { margin: 0; display: flex; flex-direction: column; background: #F8F7F2; }
 .concept-page table.data { border-collapse: collapse; font: 400 15px/22px "Geist B"; }
 .concept-page table.data :is(td, th) { padding: 8px 32px 8px 0; text-align: left; }
 .concept-page table.data th { font: 700 12px/16px "Geist B"; letter-spacing: .06em; text-transform: uppercase; opacity: .6; }
-.concept-page table.data tr + tr td { border-top: 1px solid rgba(24, 44, 59, .12); }
+.concept-page table.data tr + tr td { border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
 
 /* things at true size: an opened thing on the phone's column, widgets on their stage, a role's tag */
 .concept-page .scr { width: 375px; background: #fff; color: #182C3B; padding: 24px 16px; box-sizing: border-box; flex: none; }
-.concept-page .stage { display: flex; flex-direction: column; gap: 12px; padding: 16px; background: #E2DFD6; flex: none; }
+.concept-page .stage { display: flex; flex-direction: column; gap: 12px; padding: 16px; background: light-dark(#E2DFD6, transparent); flex: none; }
 .concept-page .wd { box-sizing: border-box; border-radius: 19px; padding: 16px; display: flex; flex-direction: column; flex: none; color: #182C3B; }
 .concept-page .tag {
   display: inline-block; font: 400 11px/14px "Geist B"; background: #182C3B; color: #fff; padding: 1px 5px; margin-left: 6px;
@@ -162,7 +171,7 @@ body { margin: 0; display: flex; flex-direction: column; background: #F8F7F2; }
   font-stretch: 66%; font-variant-numeric: tabular-nums; letter-spacing: -.05em; margin: 5cqh 0 0;
 }
 .concept-page .chapter-signal { display: flex; gap: 1.2cqw; margin-top: 9cqh; }
-.chapter-signal span { width: min(9cqw, 13cqh); aspect-ratio: 1; background: #182C3B; }
+.chapter-signal span { width: min(9cqw, 13cqh); aspect-ratio: 1; background: currentColor; }
 .chapter-signal span:nth-child(5) { background: #FFD340; }
 .concept-page .st-l { margin: 0; padding: 0; list-style: none; max-width: 60ch; font-weight: 700; font-size: clamp(19px, 1.9cqw, 25px); line-height: 1.3; letter-spacing: -.02em; }
 .concept-page .st-l.st-regular { font-weight: 400; }
@@ -196,7 +205,7 @@ body { margin: 0; display: flex; flex-direction: column; background: #F8F7F2; }
   display: flex; align-items: center; gap: 3cqw; margin: 7cqh 0 0;
   font: 700 min(6cqw, 9cqh)/1.1 "Geist B", sans-serif; letter-spacing: -.035em;
 }
-.chapter-shapes span { width: min(19cqw, 25cqh); aspect-ratio: 1; background: #182C3B; }
+.chapter-shapes span { width: min(19cqw, 25cqh); aspect-ratio: 1; background: currentColor; }
 .chapter-shapes span:nth-child(2) { border-radius: 22%; }
 .chapter-shapes span:last-child { border-radius: 50%; }
 .concept-page .chapter-week { flex-direction: column; align-items: flex-start; gap: 3cqh; }
@@ -226,11 +235,11 @@ body { margin: 0; display: flex; flex-direction: column; background: #F8F7F2; }
 .chapter-scene.can-play img { visibility: hidden; }
 .chapter-scene button {
   position: absolute; bottom: 0; left: 0; height: 44px; padding: 0; background: none; border: 0;
-  color: #3155E7; font: 700 15px "Geist B", sans-serif; cursor: pointer;
+  color: var(--signal-blue); font: 700 15px "Geist B", sans-serif; cursor: pointer;
 }
 .chapter-scene button:hover { text-decoration: underline; text-underline-offset: .2em; }
-.chapter-controls > * { padding: .5em .9em; border-radius: .4em; background: #E2DFD6; }
+.chapter-controls > * { color: #182C3B; padding: .5em .9em; border-radius: .4em; background: #E2DFD6; }
 .chapter-controls strong { background: #FFD340; }
 .concept-page .chapter-places { font-size: min(6cqw, 10cqh); }
-.chapter-places span { color: #5B6873; }
+.chapter-places span { color: var(--sheet-quiet); }
 .chapter-places strong { border-bottom: .12em solid #FFD340; }
