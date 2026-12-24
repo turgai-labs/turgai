@@ -1759,16 +1759,6 @@ html[data-theme="dark"] {
   .page-header .app-nav-links { gap: .5rem; }
 }
 
-/* The header keeps the page colour under its links, feathering over scrolling content.
-   Tint this same surface at night to avoid a second edge. */
-.page-header { border: 0; box-shadow: none; background: var(--canvas); -webkit-backdrop-filter: none; backdrop-filter: none; }
-.page-header:is(.bar, .tech-bar) { background: transparent; isolation: isolate; }
-:is(.bar, .tech-bar)::before {
-  content: ""; position: absolute; inset: 0 0 -1rem; z-index: -1; pointer-events: none;
-  mask-image: linear-gradient(black 65%, transparent);
-  background: var(--canvas);
-}
-
 .broadcast { transform-box: fill-box; transform-origin: center; animation-fill-mode: none; opacity: 0; }
 
 /* Turgai landing page.
@@ -1837,13 +1827,22 @@ a:focus-visible { outline: 2px solid var(--signal-blue); outline-offset: 4px; bo
   --hx: calc(50vw - var(--logo-x) - 1.3 * var(--hero-size)); --hy: calc(42svh - var(--logo-y) - .5 * var(--hero-size));
 }
 .hero-in { display: block; }
-/* the web app's header, fixed over the whole page, in one look. Its background is on ::before, so the logo can land
-   first and the background and links arrive after it, each on the intro's timeline alone */
+/* the web app's header, fixed over the whole page, in one look. Its glass is on ::before, so the logo can land
+   first and the glass and links arrive after it, each on the intro's timeline alone */
 .bar {
   position: fixed; z-index: 4; top: 0; left: 0; right: 0;
   height: calc(env(safe-area-inset-top, 0px) + 4.5rem); padding-top: env(safe-area-inset-top, 0px);
-  justify-content: flex-end;
+  justify-content: flex-end; isolation: isolate;
+  background: none; -webkit-backdrop-filter: none; backdrop-filter: none;
+  border-bottom: 0; box-shadow: none;  /* the site's bar has no divider or shadow; the web app's keeps them */
 }
+.bar::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; background: var(--glass-surface);
+  -webkit-backdrop-filter: saturate(1.8) blur(1.25rem); backdrop-filter: saturate(1.8) blur(1.25rem);
+}
+/* the night over the glass, clear by day; the last page tints it in */
+.bar::after { content: ""; position: absolute; inset: 0; z-index: -1; background-color: transparent; pointer-events: none; }
+/* the words' colours, which the last page switches to the night's */
 .bar { --mark-ink: var(--ink); }
 
 /* ---------- intro: the sky ---------- */
@@ -2050,20 +2049,16 @@ rect.t-ink, rect.t-life, circle.t-ink, circle.t-life, circle.t-message { stroke-
 @supports (animation-timeline: view()) {
   /* intro: the big word moves and shrinks into the logo, which takes over as it lands */
   .hero-word { animation: hero linear both; animation-timeline: --intro; animation-range: contain 0% contain 100%; }
-  /* the intro hands over: the logo lands as the big word reaches it, then the background and links arrive. One timeline
+  /* the intro hands over: the logo lands as the big word reaches it, then the glass and links arrive. One timeline
      each; where the timeline can't run, nothing applies and the bar simply shows.
      None of these animate opacity or transform. Safari draws scroll-driven opacity and transform animations on a
      fast path that, after a reload, starts from the wrong scroll position and never catches up: the page then shows
      the sky's white word and no bar on any section, while its computed values are right. Colour, position, size and
      visibility are drawn from the page itself, so they always match where you are. */
   .bar .mark { animation: logo-in linear both; animation-timeline: --intro; animation-range: contain 0% contain 100%; }
-  .bar .app-nav-links { animation: bar-in linear both; animation-timeline: --intro; animation-range: contain 85% contain 100%; }
-  /* the last page: its night tints the bar in and turns the words white, each on the last page's timeline alone */
-  .bar::before {
-    animation: bar-in linear both, bar-dusk linear both;
-    animation-timeline: --intro, --closing;
-    animation-range: contain 85% contain 100%, entry 40% cover 50%;
-  }
+  .bar::before, .bar .app-nav-links { animation: bar-in linear both; animation-timeline: --intro; animation-range: contain 85% contain 100%; }
+  /* the last page: its night tints the glass in and turns the words white, each on the last page's timeline alone */
+  .bar::after { animation: bar-dusk linear both; animation-timeline: --closing; animation-range: entry 40% cover 50%; }
   .bar { animation: bar-night linear both; animation-timeline: --closing; animation-range: entry 40% cover 50%; }
 
   /* each scene shows while its section fills the screen */
@@ -2085,7 +2080,7 @@ rect.t-ink, rect.t-life, circle.t-ink, circle.t-life, circle.t-message { stroke-
   56%, to { left: var(--logo-x); top: var(--logo-y); font-size: calc(var(--hero-size) * var(--shrink)); color: transparent; text-shadow: none; }
 }
 @keyframes logo-in { from, 51% { color: transparent; } 56%, to { color: var(--mark-ink); } }
-@keyframes bar-dusk { to { background-color: var(--night); } }
+@keyframes bar-dusk { to { background-color: color-mix(in srgb, var(--night) 70%, transparent); } }
 /* custom properties change at one point, not by degrees, so a word is never half day, half night */
 @keyframes bar-night { to { --mark-ink: var(--night-ink); --link: var(--night-ink); --link-strong: #fff; --link-current: #fff; } }
 @keyframes bar-in { from { visibility: hidden; } to { visibility: visible; } }

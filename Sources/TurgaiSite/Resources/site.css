@@ -40,14 +40,4 @@ html[data-theme="dark"] {
   .page-header .app-nav-links { gap: .5rem; }
 }
 
-/* The header keeps the page colour under its links, feathering over scrolling content.
-   Tint this same surface at night to avoid a second edge. */
-.page-header { border: 0; box-shadow: none; background: var(--canvas); -webkit-backdrop-filter: none; backdrop-filter: none; }
-.page-header:is(.bar, .tech-bar) { background: transparent; isolation: isolate; }
-:is(.bar, .tech-bar)::before {
-  content: ""; position: absolute; inset: 0 0 -1rem; z-index: -1; pointer-events: none;
-  mask-image: linear-gradient(black 65%, transparent);
-  background: var(--canvas);
-}
-
 .broadcast { transform-box: fill-box; transform-origin: center; animation-fill-mode: none; opacity: 0; }
