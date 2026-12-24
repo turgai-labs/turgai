@@ -113,15 +113,15 @@ struct WeatherStory {
         static var wide: Plan {
             Plan(
                 size: Size(width: 1200, height: 720), type: 18, line: 26, inset: 16,
-                typing: Typing("Can you wrap open meteo api to check weather?"),
-                question: (Point(x: 956, y: 158), Size(width: 436, height: 52)),
+                typing: Typing("Can you add a weather forecast using Open-Meteo?"),
+                question: (Point(x: 938, y: 158), Size(width: 472, height: 52)),
                 field: (430, 696, 644, 52, 52),
                 stamps: (Point(x: 1102, y: 670), Point(x: 1154, y: 670), 44),
                 reply: (
                     Point(x: 430, y: 232), 400,
                     [
-                        "Done. I made a weather object that wraps", "the Open-Meteo API, and shared it with",
-                        "this chat. Open its page to see the week.",
+                        "Done. I’ve added a weather object to",
+                        "your pages. Open it to see the forecast.",
                     ]
                 ),
                 sidebar: (400, false), top: (64, 44), titles: (140, 384, 440, 26),
@@ -144,14 +144,15 @@ struct WeatherStory {
         static var phone: Plan {
             Plan(
                 size: Size(width: 390, height: 388), type: 17, line: 24, inset: 16,
-                typing: Typing("Can you wrap open meteo api\nto check weather?"),
+                typing: Typing("Can you add a weather\nforecast using Open-Meteo?"),
                 question: (Point(x: 243, y: 104), Size(width: 262, height: 72)),
                 field: (16, 368, 262, 48, 72), stamps: (Point(x: 306, y: 344), Point(x: 356, y: 344), 44),
                 reply: (
                     Point(x: 16, y: 152), 296,
                     [
-                        "Done. I made a weather object", "that wraps the Open-Meteo API,",
-                        "and shared it with this chat.", "Open its page to see the week.",
+                        "Done. I’ve added a weather",
+                        "object to your pages. Open it",
+                        "to see the forecast.",
                     ]
                 ),
                 sidebar: (390, true), top: (34, 40), titles: (82, 302, 348, 22),
@@ -471,7 +472,7 @@ private struct Conversation: Element {
                     RoundButton(look: look, icon: Icon.chevronLeft, side: plan.top.button)
                         .at(Point(x: left + plan.top.button.points / 2, y: plan.top.y))
                 }
-                Subject(look: look, string: "Open-Meteo Weather API…", size: plan.type, color: look.theme.ink)
+                Subject(look: look, string: "Weather forecast", size: plan.type, color: look.theme.ink)
                     .at(Point(x: title, y: plan.top.y - 10), anchor: .leading)
                 look.quiet("You, Turgai", time).at(Point(x: title, y: plan.top.y + 12), anchor: .leading)
                 if !all {
@@ -603,8 +604,12 @@ private struct Reply: Element {
 
     /// How much scrolling its words take, in thousandths of a screen.
     private static let length = 320
-    /// Which of its characters is the middle of the object's name.
-    static let object = 18
+    /// The weather card leaves from the word “weather” in either layout.
+    static func object(in plan: WeatherStory.Plan) -> Int {
+        let text = plan.reply.lines.joined()
+        guard let range = text.range(of: "weather") else { preconditionFailure("Missing weather card anchor") }
+        return text.distance(from: text.startIndex, to: range.lowerBound) + "weather".count / 2
+    }
 
     /// How tall the bubble is, moved as `value` makes of its height.
     private func grown<Value>(_ value: (Double) -> Value) -> Track<Value> {
@@ -668,7 +673,7 @@ private struct Sidebar: Element {
                     .at(Point(x: right - 14, y: titles.conversations))
                 RoundedRectangle(cornerRadius: 3).size(row).fill(look.theme.blue).rotation(.degrees(0.8))
                     .at(Point(x: (left + right) / 2, y: titles.row))
-                Subject(look: look, string: "Open-Meteo Weather API Wrap…", size: 17, color: .white)
+                Subject(look: look, string: "Weather forecast", size: 17, color: .white)
                     .at(Point(x: left + 10, y: titles.row), anchor: .leading)
             }
             .at(plan.middle)
@@ -805,7 +810,7 @@ private struct WeatherObject: Element {
         let (card, scale) = (plan.cards.first, plan.cards.scale)
         let flight = Length.milliseconds(Beat.lands.rawValue - Beat.leaves.rawValue)
         let aside = Point(x: card.x + 180 * scale, y: card.y - 20)
-        let place = Track<Placement>(.place(of: "reply", character: Reply.object)).hold(until: Beat.leaves.later())
+        let place = Track<Placement>(.place(of: "reply", character: Reply.object(in: plan))).hold(until: Beat.leaves.later())
             .move(to: Placement(card), through: Placement(aside), over: flight, .slowInOut)
             .hold(until: Beat.opens.later())
             .slowInOut(to: Placement(plan.page.middle), over: .milliseconds(Beat.opened.rawValue - Beat.opens.rawValue))
@@ -916,7 +921,7 @@ struct WeatherPage: Element {
         Ground(size: plan.size) {
             Group {
                 RoundButton(look: look, icon: Icon.cross, side: plan.top.button).at(page.close)
-                look.text("weather", plan.type, .bold).at(page.title)
+                look.text("Weather", plan.type, .bold).at(page.title)
                 RoundedRectangle(cornerRadius: 8)
                     .size(Size(width: page.city.width, height: Distance(clamping: plan.line * 1.8)))
                     .stroke(look.theme.hairline, width: 1).at(page.city.at)

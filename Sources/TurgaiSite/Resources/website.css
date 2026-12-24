@@ -294,6 +294,12 @@ footer {
   .said .sub { font-size: 1.125rem; }
 }
 
+/* Leave room for the devices above the last chapter’s link on short phones. */
+@media (max-width: 879px) and (max-height: 650px) {
+  .said h2 { font-size: 1.75rem; }
+  .said .sub { font-size: 1rem; }
+}
+
 @media (max-width: 879px) and (prefers-color-scheme: dark) {
   .scene-light.scene-phone, .scene-dark.scene-wide { display: none; }
   .scene-dark.scene-phone { display: block; }

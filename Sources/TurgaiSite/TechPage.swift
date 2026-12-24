@@ -63,7 +63,7 @@ struct TechPage: HTMLDocument {
 
             for topic in TechTopic.allCases { TechSection(topic: topic) }
         }
-        // the last part, at night like the idea page's last page: a block that covers the orbit as it scrolls in
+        // the last part, at night like the homepage finale: a block that covers the orbit as it scrolls in
         TechNight()
     }
 }
@@ -791,7 +791,7 @@ private struct TechNight: HTML {
     }
 }
 
-/// Built like the idea page's last page: the sticker, the big line, then what it means and the way in.
+/// Built like the homepage finale: the sticker, the big line, then what it means and the way in.
 private struct TechEnd: HTML {
     var body: some HTML {
         div(.class("tech-end")) {
@@ -808,7 +808,7 @@ private struct TechEnd: HTML {
                 p { "Turgai is in early alpha. If you’d like to know more or see it running, write to us." }
                 div(.class("cta")) {
                     a(.class("button button-accent"), .href("mailto:hello@turg.ai")) { "Write to us" }
-                    a(.class("button button-secondary"), .href("../")) { "Back to the idea" }
+                    a(.class("button button-secondary"), .href("../")) { "Back to home" }
                 }
             }
         }

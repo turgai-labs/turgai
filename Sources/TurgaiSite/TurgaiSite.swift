@@ -80,7 +80,7 @@ struct SiteBar: HTML {
                 )
                 span(.class("wordmark-text")) { "turgai" }
             }
-            SiteNav(current: .idea)
+            SiteNav(current: .home)
         }
     }
 }
@@ -88,7 +88,7 @@ struct SiteBar: HTML {
 /// The tag saying Turgai is at an early stage, on the headline and on the last page.
 struct EarlyStage: HTML {
     var body: some HTML {
-        span(.class("early-stage")) { "Early stage" }
+        span(.class("early-stage")) { "Early alpha" }
     }
 }
 
@@ -104,21 +104,21 @@ struct Highlight: HTML {
 
 /// The site's pages, as the top bar lists them.
 enum SitePage: CaseIterable {
-    case idea, tech, concept
+    case home, tech, concept
 
     var label: String {
         switch self {
-        case .idea: "The idea"
+        case .home: "What it does"
         case .tech: "How it works"
         case .concept: "How it feels"
         }
     }
 
-    /// How to reach this page from another one. The idea links to the story's start, past the sky.
+    /// How to reach this page from another one. Home links to the story's start, past the sky.
     func link(from page: SitePage) -> String {
-        let root = page == .idea ? "" : "../"
+        let root = page == .home ? "" : "../"
         return switch self {
-        case .idea: page == .idea ? "#\(Departure.headline.next.id)" : root + "#\(Departure.headline.next.id)"
+        case .home: root + "#\(Departure.headline.next.id)"
         case .tech: root + TechPage.path
         case .concept: root + ConceptPage.path
         }
@@ -252,7 +252,7 @@ struct Story: HTML {
 
     /// What it shows, for who can't see it.
     private static let shown = """
-        Someone asks Turgai to wrap a weather service. The weather object it makes leaves the reply and becomes a card in \
+        Someone asks Turgai to add a forecast using Open-Meteo. The weather object it makes leaves the reply and becomes a card in \
         Pages. It tells the workouts it’s foggy, and the run becomes a session at the gym. It opens as a page with the \
         week’s weather, then closes, and a menu lists the spaces: Personal, Family and Studio. The window gets small in front of three servers, where the \
         parts of the pattern behind it live. One stops, the workouts load for a moment, and are the same from another. Then \
@@ -286,8 +286,8 @@ struct ChapterSection: HTML {
                 div(.class("said")) {
                     h2 { chapter.title }
                     p(.class("sub")) { chapter.says }
-                    if chapter == Chapter.allCases.last, TechPage.isPublished {
-                        p { a(.class("more"), .href(TechPage.path)) { "How it works" } }
+                    if chapter == Chapter.allCases.last {
+                        p { a(.class("more"), .href(ConceptPage.path)) { SitePage.concept.label } }
                     }
                 }
             }
@@ -313,34 +313,34 @@ extension Chapter {
     var title: String {
         switch self {
         case .agents: "Ask for what’s missing."
-        case .objects: "Keep what they make."
+        case .objects: "Keep what it builds."
         case .together: "Build on what’s there."
         case .pages: "See it at a glance."
         case .spaces: "Set the rules."
-        case .lasting: "Nothing gets lost."
-        case .independent: "They don’t need an agent."
-        case .extended: "Extend the runtime."
+        case .lasting: "Keep going."
+        case .independent: "Objects work on their own."
+        case .extended: "Turgai as a runtime."
         }
     }
 
     var says: String {
         switch self {
         case .agents:
-            "Turgai adds agents to your product. Tell them what it can’t do yet, in the app, through the API or on Telegram, and they build it."
+            "Ask in the app, through the API or on Telegram. An agent can build what you need inside your product."
         case .objects:
-            "What an agent makes is a live object, not an answer. Its code is checked before it runs, and it remembers its state after the chat is over."
+            "The agent creates a live object. Its code is checked before it runs, and its state survives the conversation."
         case .together:
-            "Objects call each other and follow what changes. Agents use them as tools, so nothing starts from zero."
+            "Objects can call each other and react to changes. When the weather turns foggy, your morning run becomes a gym session."
         case .pages:
-            "An object can have a page of its own, and a card that shows how it stands before you open it."
+            "A card shows what matters now. Open it for the full picture. Each object can have a page of its own."
         case .spaces:
-            "Each space has its own people, agents and objects. What no one has allowed yet waits for someone’s yes."
+            "Each space has its own people, agents and objects. You decide what they can do and what needs your approval."
         case .lasting:
-            "If a server stops, objects come back as they were and carry on."
+            "If a server stops, objects can recover their saved state and continue where they left off."
         case .independent:
-            "Objects are small parts that keep working by themselves. The agent makes them, and then it can leave."
+            "Once built, objects can keep running, responding to changes and working together without an agent."
         case .extended:
-            "Objects that live on their own don’t have to stay in an app. A phone, a tablet or a home could be made of them. This concept imagines how."
+            "What if everything on your screen were a live object? Our design concept explores how Turgai could power a phone, a tablet or a home device."
         }
     }
 
@@ -652,7 +652,7 @@ private struct SkyIntro: HTML {
                 div(.class("veil"), .animated(HomeMotion.veil)) {}
                 div(.class("sky-copy"), .animated(HomeMotion.headline)) {
                     p(.class("sign")) {
-                        "Turgai, an agent harness built on objects"
+                        "An agent harness built on objects"
                         EarlyStage()
                     }
                     h1 {
@@ -660,7 +660,7 @@ private struct SkyIntro: HTML {
                         Highlight(text: "your product.", seed: 5)
                     }
                     p(.class("sub")) {
-                        "Start with an AI agent. Give it tools, set its limits and add features as you need them."
+                        "Give your product an AI agent. Let it build new features, connect them and keep them running."
                     }
                 }
             }
@@ -683,16 +683,16 @@ private struct Finale: HTML {
                     Highlight(text: "Big possibilities.", seed: 11)
                 }
                 div(.class("close")) {
-                    p(.class("belief")) { "Being independent should never mean settling for less." }
+                    p(.class("belief")) { "Build with the models you choose. Run Turgai where you choose." }
                     p { "Turgai is in early alpha. Tell us what you’re building." }
                     div(.class("cta")) {
-                        a(.class("action leads"), .href(SiteLink.github)) { "See it on GitHub" }
+                        a(.class("action leads"), .href(SiteLink.github)) { "View on GitHub" }
                         a(.class("action"), .href("mailto:hello@turg.ai")) { "Write to us" }
                     }
                 }
             }
             footer {
-                span { "Turgai · Apache 2.0 · early development" }
+                span { "Turgai · Apache 2.0 · early alpha" }
                 span { "Turgai means skylark. Video: Pexels." }
             }
         }
