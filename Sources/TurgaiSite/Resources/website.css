@@ -1,24 +1,15 @@
 /* Turgai landing page.
-   A dawn-to-night story: the sky intro hands its wordmark to the corner, then a fixed field
-   shows one scene per section. Scroll drives the story (CSS scroll-driven animations);
-   loops inside a scene are SVG animation. No script.
-   Everything scroll moves is opacity or transform, so it runs on the compositor and keeps up with fast scrolling. */
+   The sky first, its wordmark handed to the corner, then what Turgai gives you, a chapter at a time over the app, and
+   night at the end. Scrolling is what moves it all (CSS scroll-driven animations): forwards and
+   back. One small script scrolls the chapters on while nobody else does (StoryPlayer). */
 
 /* Only what the landing page adds. Colours, type, the header and buttons come from the shared turgai.css. */
 :root {
-  --life: var(--signal-coral);
-  --message: var(--signal-blue);
-  --code-bg: #20313d;
-  --code-fg: #eef4f3;
   --night: #142c4f;
   --night-ink: #f2f6fb;
   --star: #f7d66b;
   --gutter: var(--layout-gutter);
 }
-@media (prefers-color-scheme: dark) {
-  html:not([data-theme]) { --life: var(--signal-yellow); --message: var(--signal-coral); --code-bg: #112530; }
-}
-html[data-theme="dark"] { --life: var(--signal-yellow); --message: var(--signal-coral); --code-bg: #112530; }
 
 /* known: with mandatory snapping Safari forgets the position on reload after a hand scroll, and lands on the
    last #anchor or the top; fixing that needs script, and the page has none */
@@ -38,7 +29,8 @@ a:focus-visible { outline: 2px solid var(--signal-blue); outline-offset: 4px; bo
 .page { position: relative; z-index: 1; margin: 0; }
 
 /* ---------- pages: every section is a stop; the intro has two (sky, then headline) ---------- */
-.beat, .finale { scroll-snap-align: start; }
+/* the story is far taller than the window, so inside it scrolling is free */
+.story, .finale { scroll-snap-align: start; }
 .snap { position: absolute; left: 0; top: 0; width: 1px; height: 1px; scroll-snap-align: start; pointer-events: none; }
 .snap.end { top: calc(100% - 100svh); }
 
@@ -94,145 +86,176 @@ a:focus-visible { outline: 2px solid var(--signal-blue); outline-offset: 4px; bo
 }
 .sky { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .veil { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 0%, var(--canvas) 92%); opacity: 0; }
-.sky-copy { position: relative; display: grid; gap: 1.4rem; padding: 0 var(--gutter) clamp(40px, 9svh, 96px); max-width: 72rem; }
+.sky-copy { position: relative; display: grid; gap: 1.4rem; padding: 0 var(--gutter) clamp(72px, 12svh, 120px) var(--margin); }
 .sky-copy > * { margin: 0; }
-h1 { font: 700 clamp(2.8rem, 7vw, 6.4rem)/1 var(--font-ui); letter-spacing: -.04em; text-wrap: balance; color: var(--ink); }
-.eyebrow { font: 600 .8rem/1.2 var(--font-code); letter-spacing: .12em; text-transform: uppercase; color: color-mix(in srgb, var(--ink) 75%, transparent); }
-.answer { font: 600 clamp(1.25rem, 2.3vw, 1.9rem)/1.25 var(--font-ui); letter-spacing: -.02em; color: var(--ink); max-width: 36rem; }
+h1 { font: 700 clamp(2.5rem, 7vw, 7rem)/1.1 var(--font-ui); letter-spacing: -.04em; text-wrap: balance; color: var(--ink); }
 /* the arrow to the next page: one per page, stacked; scroll shows the current one */
 .go {
   position: fixed; z-index: 5; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 18px); translate: -50% 0;
-  /* coral, not ink: it never reads as part of the text it floats over, and it shows on dark code blocks */
-  display: grid; place-items: center; width: 48px; height: 48px; color: var(--signal-coral);
+  /* blue, as everything you can press: it never reads as part of the text it floats over */
+  display: grid; place-items: center; width: 48px; height: 48px; color: var(--signal-blue);
   opacity: 0; visibility: hidden; animation: linear both;
 }
 .go-sky { color: #fff; opacity: 1; visibility: visible; }
 .go .arrow { display: flex; }
 .go svg { width: 30px; height: 30px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .go:hover svg { stroke-width: 3; }
-.beat { position: relative; }
-.flag { position: relative; display: inline-block; z-index: 0; color: var(--on-yellow); }
-.flag::before {
-  content: ""; position: absolute; z-index: -1; inset: .14em -.08em .02em -.1em;
-  background: var(--signal-yellow); transform: rotate(clamp(-1 * var(--flag-lean), var(--ga1), var(--flag-lean)));
+/* ---------- the concept's words: big and bold for what leads, quiet for the rest, a label in capitals ---------- */
+/* a page's words start where the concept's do */
+:root { --margin: 9vw; --top: calc(env(safe-area-inset-top, 0px) + 4.5rem); }
+p { margin: 0; color: var(--ink); text-wrap: pretty; }
+h2 { margin: 0; font: 700 clamp(2.5rem, 4.6vw, 4.25rem)/1 var(--font-ui); letter-spacing: -.04em; text-wrap: balance; color: var(--ink); }
+.sign { font: 700 .875rem/1.25rem var(--font-ui); letter-spacing: .06em; text-transform: uppercase; }
+.sub { font: 400 clamp(1.125rem, 1.6vw, 1.5rem)/1.35 var(--font-ui); letter-spacing: -.01em; color: color-mix(in srgb, var(--ink) 75%, transparent); }
+/* a link among the words, underlined as the concept marks where you are */
+.more { color: var(--ink); font-weight: 700; text-decoration: none; border-bottom: .16em solid #FFD340; }
+.more:hover { border-bottom-color: currentColor; }
+/* a stroke of the highlighter behind words, which are dark on it in either theme */
+.hl { position: relative; isolation: isolate; white-space: nowrap; color: #182C3B; }
+.hl::before {
+  content: ""; position: absolute; inset: .22em -.16em .06em; z-index: -1; clip-path: var(--clip);
+  background: linear-gradient(90deg, #FFCE36 0, #FFD340 .6em, #FFD340 calc(100% - .6em), #FFCE36 100%);
 }
 
-/* ---------- the story ---------- */
-/* one screen at least; a chapter with a chat and code grows taller, clear of the top bar */
-/* a chapter, on the left: the claim, then the proof under it; the field keeps the whole right side */
-:root { --top: calc(env(safe-area-inset-top, 0px) + 4.5rem + 2svh); }
-.beat {
-  min-height: 100svh; display: grid; align-content: center; justify-items: start; row-gap: 1.6rem;
-  padding-block: var(--top) 4.5rem;
+/* ---------- the story: the app's window under the chapters, playing as they're scrolled ---------- */
+.story {
+  /* the window, as big as leaves some ground around it, and where its left edge is */
+  --window: min(95vw, (100svh - 6.25rem) * 1200 / 720, 120rem);
+  --edge: calc((100vw - var(--window)) / 2); --high: calc(50svh + 1.75rem - var(--window) * .3);
+  position: relative; margin-inline: calc(-1 * var(--gutter));
 }
-.copy, .proof { width: min(32rem, 44vw); }
-.copy { display: grid; gap: 1rem; }
-.copy > * { margin: 0; }
-.proof { display: grid; gap: .55rem; padding-top: 1.2rem; border-top: 1px solid var(--line); }
-.proof > * { margin: 0; }
-.proof-label { font: 600 .72rem/1 var(--font-code); letter-spacing: .1em; text-transform: uppercase; color: var(--life); }
-.proof-text { font-size: .95rem; line-height: 1.5; color: var(--muted); }
-/* the parts a chapter adds, as chips that match the new dots */
-h2 { font: 700 clamp(2rem, 4vw, 3.5rem)/1 var(--font-ui); letter-spacing: -.04em; text-wrap: balance; }
-h2::before {
-  content: ""; display: block; width: 2.6rem; height: .7rem; margin-bottom: 1.1rem;
-  background: var(--c, var(--signal-coral)); transform: rotate(var(--ga1));
+/* held while the chapters go by */
+.behind { position: sticky; top: 0; height: 100svh; overflow: clip; }
+/* small parts, each living on its own */
+.parts { position: absolute; inset: 0; background: url(assets/parts-light.svg) center / 30rem; }
+.scenes {
+  position: absolute; top: var(--high); left: var(--edge);
+  width: var(--window); overflow: clip; border-radius: .9rem;
+  box-shadow: 0 0 0 1px rgb(24 44 59 / .12), 0 1.5rem 4rem rgb(24 44 59 / .2);
 }
-/* the chapters take turns: yellow, blue, coral */
-.beat:nth-of-type(3n+1) { --c: var(--signal-yellow); --c-ink: var(--on-yellow); }
-.beat:nth-of-type(3n+2) { --c: var(--signal-blue); --c-ink: var(--on-blue); }
-.beat:nth-of-type(3n+3) h2::before { transform: rotate(var(--ga2)); }
-/* the way from the story into the tech page */
-.copy .more {
-  display: inline-block; padding-bottom: .15rem; border-bottom: 3px solid var(--signal-coral);
-  font-weight: 700; color: var(--ink); text-decoration: none;
+/* the app gets small for what's around it, which is drawn over the same ground */
+.scenes { scale: var(--small); translate: calc(var(--window) * var(--aside)) calc(var(--window) * var(--up)); opacity: var(--here); }
+.parts { opacity: var(--here); }
+.world { display: none; position: absolute; top: var(--high); left: var(--edge); width: var(--window); }
+.scenes svg, .world svg { display: block; width: 100%; height: auto; font-family: var(--font-ui); }
+/* the three buttons a window has on a Mac, over whatever's in it */
+.scenes::after {
+  content: ""; position: absolute; left: 1.1rem; top: 1rem; width: 3.25rem; height: .75rem;
+  background: radial-gradient(circle at .375rem, #ff5f57 .35rem, transparent .375rem), radial-gradient(circle at 1.625rem, #febc2e .35rem, transparent .375rem), radial-gradient(circle at 2.875rem, #28c840 .35rem, transparent .375rem);
 }
-.copy .more:hover { border-bottom-color: var(--ink); }
-/* each chapter's sticker, naming its idea, in place of the bar: in the bar's colour, with a tilt of its own */
-.chapter-tag {
-  justify-self: start; display: inline-block; padding: .3rem .55rem;
-  font: 700 .72rem/1 var(--font-code); letter-spacing: .14em; text-transform: uppercase;
-  color: var(--c-ink, var(--on-coral)); background: var(--c, var(--signal-coral)); transform: rotate(var(--tilt, 3deg));
+/* as through a lens: what the story's about is sharp, and all the page around it goes out of focus and into the page's
+   colour, a little at first and then all. Each layer is there where it's outside what's in focus, across or down, which
+   together make a soft edge all round; the edges come from the story itself (story-focus.css), in widths of the window */
+.blur {
+  --l: calc(var(--edge) + var(--window) * var(--left)); --r: calc(var(--edge) + var(--window) * var(--right));
+  --t: calc(var(--high) + var(--window) * var(--top)); --b: calc(var(--high) + var(--window) * var(--bottom));
+  position: absolute; z-index: 1; inset: 0;
+  --across: linear-gradient(to right, #000 calc(var(--l) - var(--soft)), rgb(0 0 0 / .85) calc(var(--l) - var(--soft) * .75), rgb(0 0 0 / .5) calc(var(--l) - var(--soft) * .5), rgb(0 0 0 / .15) calc(var(--l) - var(--soft) * .25), transparent var(--l), transparent var(--r), rgb(0 0 0 / .15) calc(var(--r) + var(--soft) * .25), rgb(0 0 0 / .5) calc(var(--r) + var(--soft) * .5), rgb(0 0 0 / .85) calc(var(--r) + var(--soft) * .75), #000 calc(var(--r) + var(--soft)));
+  --down: linear-gradient(to bottom, #000 calc(var(--t) - var(--soft)), rgb(0 0 0 / .85) calc(var(--t) - var(--soft) * .75), rgb(0 0 0 / .5) calc(var(--t) - var(--soft) * .5), rgb(0 0 0 / .15) calc(var(--t) - var(--soft) * .25), transparent var(--t), transparent var(--b), rgb(0 0 0 / .15) calc(var(--b) + var(--soft) * .25), rgb(0 0 0 / .5) calc(var(--b) + var(--soft) * .5), rgb(0 0 0 / .85) calc(var(--b) + var(--soft) * .75), #000 calc(var(--b) + var(--soft)));
+  -webkit-mask-image: var(--across), var(--down); mask-image: var(--across), var(--down);
 }
-.copy:has(.chapter-tag) h2::before { display: none; }
-p { color: var(--muted); text-wrap: pretty; }
-p strong { color: var(--ink); font-weight: 650; }
-.code {
-  margin: 0; padding: 1rem 1.1rem; overflow-x: auto; background: var(--code-bg); color: var(--code-fg);
-  font: 400 .82rem/1.55 var(--font-code); transform: rotate(calc(var(--ga3) * .25)); box-shadow: 6px 6px 0 var(--signal-yellow);
+.near { --soft: calc(var(--window) * .06); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+.far { --soft: calc(var(--window) * .14); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); background: color-mix(in srgb, var(--canvas) 74%, transparent); }
+/* the concept's screens, each as wide as --wide of the window, from its top left, and drawn in its own points */
+.screens { display: none; position: absolute; top: var(--high); left: var(--edge); font-family: var(--font-ui); --board: #F8F7F2; --on-board: #182C3B; --day: #5B6873; }
+.screen {
+  position: absolute; left: calc(var(--window) * var(--x)); top: calc(var(--window) * var(--y)); width: var(--drawn); transform-origin: 0 0;
+  scale: tan(atan2(calc(var(--window) * var(--wide)), var(--drawn))); opacity: var(--shown); translate: 0 calc((1 - var(--shown)) * 2.5rem);
 }
-.code b { color: var(--signal-yellow); font-weight: 600; }
+.screen-phone { --drawn: 375px; --wide: .19; --x: .795; --y: .18; height: 667px; }
+.screen-tablet { --drawn: 1180px; --wide: .47; --x: .375; --y: .035; height: 820px; overflow: hidden; border-radius: 29px; background: #9fb0bd image-set(url(assets/concept/lock-zugspitze-ridge.avif) type("image/avif"), url(assets/concept/lock-zugspitze-ridge.jpg) type("image/jpeg")) center / cover; }
+.screen-home { --drawn: 544px; --wide: .2; --x: .5; --y: .39; height: 544px; overflow: hidden; border-radius: 29px; }
+.screen-tablet, .screen-home { box-shadow: 0 0 0 2px rgb(24 44 59 / .14), 0 40px 90px rgb(24 44 59 / .28); }
+.screens-label { position: absolute; left: calc(var(--window) * .375); top: 0; font-size: clamp(.8125rem, var(--window) * .012, 1.125rem); color: var(--muted); opacity: var(--shown); }
+.phone-body { position: absolute; left: -16.26px; top: -12.65px; width: 407.5px; overflow: visible; filter: drop-shadow(0 40px 45px rgb(24 44 59 / .28)); }
+.phone-screen { position: absolute; inset: 0; overflow: hidden; border-radius: 39px; color: var(--on-board); }
+.phone-time { position: absolute; left: 26px; top: 16.6px; font: 700 17px/24px var(--font-ui); }
+.phone-status { position: absolute; inset: 0; width: 375px; height: 667px; }
+.tablet-bar { position: absolute; z-index: 1; inset: 0 0 auto; height: 48px; display: flex; align-items: center; gap: 20px; padding: 0 10px 0 16px; background: #0B1014; color: #fff; }
+.tablet-bar b { font: 700 24px/1 var(--font-ui); letter-spacing: -.02em; }
+.tablet-bar b + b { opacity: .45; }
+.tablet-bar span { position: absolute; left: 0; right: 0; text-align: center; font: 400 17px/1 var(--font-ui); opacity: .75; }
+.tablet-bar i { margin-left: auto; width: 80px; height: 36px; border-radius: 12px; box-shadow: inset 0 0 0 2px #fff; }
 
-/* ---------- what a chapter looks like in Dopline's product: a chat, a trip page; replayed in a loop ---------- */
-.panel {
-  display: grid; align-content: start; gap: .8rem; min-width: 0; padding: 1.1rem;
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
-  box-shadow: 0 1rem 2.5rem color-mix(in srgb, var(--shadow) 40%, transparent);
+/* the Board, in the phone's points: four across, 16 at the sides and 12 between, and widgets of 4 × 2 and 2 × 2 */
+.board { position: relative; width: 375px; height: 667px; background: var(--board); color: var(--on-board); }
+.board-words { position: absolute; left: 11px; top: 73px; display: flex; gap: 16px; white-space: nowrap; font: 700 68px/68px var(--font-ui); letter-spacing: -.04em; }
+.board-words span + span { opacity: .3; }
+.board-day { position: absolute; left: 16px; top: 141px; font: 400 17px/24px var(--font-ui); color: var(--day); }
+.widgets { position: absolute; left: 16px; top: 193px; width: 343px; display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 165.5px; gap: 12px; }
+.widget { position: relative; overflow: hidden; border-radius: 19px; color: #fff; }
+.widget > * { position: absolute; left: 16px; white-space: nowrap; }
+.widget small { top: 16px; font: 700 14px/20px var(--font-ui); letter-spacing: .06em; text-transform: uppercase; opacity: .85; }
+.widget b { top: 40px; font: 700 34px/40px var(--font-ui); letter-spacing: -.03em; }
+.widget span { bottom: 16px; font: 400 14px/20px var(--font-ui); opacity: .85; }
+.widget-weather, .widget-stays { grid-column: span 2; color: #182C3B; }
+.widget-weather { background: #FFD340; }
+.widget-weather b { top: 57px; left: 13px; font: 700 68px/68px var(--font-ui); letter-spacing: -.04em; }
+.widget-workouts { background: #3155E7; }
+.widget-shopping { background: #1d1a22 image-set(url(assets/concept/pictures-lemons.avif) type("image/avif"), url(assets/concept/pictures-lemons.jpg) type("image/jpeg")) -248px -147px / 660px auto; }
+.widget-stays { background: image-set(url(assets/concept/photo-garmisch.avif) type("image/avif"), url(assets/concept/photo-garmisch.jpg) type("image/jpeg")) 0 -40px / 343px; }
+.widget-stays b { top: 36px; }
+.widget-stays span { color: #fff; font-weight: 700; opacity: 1; }
+/* on the tablet it's an overlay from the left, under the bar; the home device has the phone's column, enlarged and scrolled */
+.screen-tablet .board { top: -4px; height: 824px; box-shadow: 0 0 40px rgb(11 16 20 / .35); }
+.screen-tablet .board-words span + span { display: none; }
+.screen-home .board { height: 847px; transform-origin: 0 0; scale: 1.4507; translate: 0 -251px; }
+@media (prefers-color-scheme: dark) { .screens { --board: #10161B; --on-board: #fff; --day: #B9C0C5; } .screen-tablet, .screen-home { box-shadow: 0 0 0 2px rgb(255 255 255 / .14); } }
+.scene-phone, .scene-dark { display: none; }
+@media (prefers-color-scheme: dark) {
+  .scene-light.scene-wide { display: none; }
+  .scene-dark.scene-wide { display: block; }
+  .parts { background-image: url(assets/parts-dark.svg); }
+  .scenes { box-shadow: 0 0 0 1px rgb(255 255 255 / .14), 0 1.5rem 4rem rgb(0 0 0 / .5); }
 }
-.panel p { margin: 0; }
-.panel-title { font: 600 .75rem/1.3 var(--font-code); letter-spacing: .04em; color: var(--muted); padding-bottom: .6rem; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: .6rem; }
-/* the shop page is running: a pulsing live marker */
-.live { margin-left: auto; display: inline-flex; align-items: center; gap: .35rem; color: #2f9a5b; text-transform: uppercase; letter-spacing: .08em; }
-.live-dot { width: .5rem; height: .5rem; border-radius: 50%; background: #2fb36a; }
-.bubble { max-width: 88%; padding: .6rem .8rem; border-radius: 1rem; font-size: .95rem; line-height: 1.4; }
-.from-customer { justify-self: end; background: var(--signal-blue); color: var(--on-blue); border-bottom-right-radius: .3rem; }
-.from-bot { justify-self: start; background: var(--canvas); color: var(--ink); border: 1px solid var(--line); border-bottom-left-radius: .3rem; }
-.typing { justify-self: start; display: flex; gap: .3rem; background: var(--canvas); border: 1px solid var(--line); }
-/* the typing dots and the answer share one spot: one replaces the other */
-.chat .typing, .chat .from-bot { grid-area: 3 / 1; align-self: start; }
-.typing span { width: .4rem; height: .4rem; border-radius: 50%; background: var(--muted); }
-.order { display: flex; gap: .8rem; align-items: center; }
-.order-art { width: 3.2rem; height: 3.2rem; flex: none; border-radius: var(--radius); background: linear-gradient(135deg, var(--signal-yellow), var(--signal-coral)); }
-.order-name { font-weight: 650; color: var(--ink); }
-/* the cards share rows, so titles, models and instructions line up across them */
-.agent-cards { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto auto 1fr; column-gap: .8rem; }
-.agent-card { grid-row: span 3; grid-template-rows: subgrid; gap: .5rem; padding: .9rem 1rem; }
-.agent-model { font: 600 .78rem/1.4 var(--font-code); color: var(--message); }
-.agent-instructions { font-size: .88rem; line-height: 1.45; color: var(--ink); }
-.order-meta, .order-note { font-size: .9rem; color: var(--muted); }
-.status { display: grid; }
-.status span { grid-area: 1 / 1; justify-self: start; padding: .35rem .6rem; border-radius: 999px; font: 600 .8rem/1 var(--font-ui); color: var(--ink); }
-.status-before { background: color-mix(in srgb, var(--signal-yellow) 32%, transparent); }
-.status-after { background: color-mix(in srgb, #3fb26b 26%, transparent); opacity: 0; }
-.config .code { transform: none; box-shadow: none; font-size: .78rem; }
-@media (prefers-reduced-motion: reduce) {
-  .chat .bubble, .status span, .order-note { animation: none; }
-  .typing, .status-before { display: none; }
-  .status-after { opacity: 1; }
+/* a chapter's words are held for a screen of scrolling, and take another to make way for the next */
+.chapters { position: relative; margin-top: -100svh; pointer-events: none; }
+.chapter { position: relative; height: 200svh; view-timeline-name: --chapter; }
+/* a little longer than that, so they're still while they come and go too */
+.held { position: absolute; inset: -12svh 0; }
+/* on the side of the window that's out of focus, where the app has least: under the messages, or under the conversations */
+.said {
+  --below: calc(50svh - 1.75rem - var(--window) * .3);
+  position: sticky; top: 0; height: 100svh; box-sizing: border-box; padding-bottom: calc(var(--below) + var(--window) * .075);
+  width: calc(var(--window) * .46); margin-left: calc(var(--edge) + var(--window) * .42);
+  display: grid; align-content: end; justify-items: start; gap: 1rem;
 }
+.words-left .said { width: calc(var(--window) * .275); margin-left: calc(var(--edge) + var(--window) * .035); padding-bottom: calc(var(--below) + var(--window) * .035); }
+.said h2 { font-size: clamp(1.75rem, var(--window) * .038, 4rem); }
+.said .sub { font-size: clamp(1rem, var(--window) * .0145, 1.625rem); line-height: 1.45; }
+.said a { pointer-events: auto; }
 
 /* ---------- the last page: exactly one screen, at night ---------- */
 .finale {
   height: 100svh; display: flex; flex-direction: column;
   --ink: #f2f6fb; --muted: #b6c6dc; --line: #2a4670; --accent: #c4473c;
-  /* night in either theme, so its coral is the same one */
-  --signal-coral: #FF5345; --on-coral: #fff; --flag-lean: 7deg;
 }
 @media (max-height: 560px) { .finale { height: auto; min-height: 100svh; } }
-.finale-main { flex: 1; min-height: 0; display: grid; align-content: center; gap: 1.8rem; padding-block: 10svh 4svh; }
+.finale-main { margin-left: calc(var(--margin) - var(--gutter)); flex: 1; min-height: 0; display: grid; align-content: center; gap: 1.8rem; padding-block: 10svh 4svh; }
 /* links to what isn't public yet: greyed out and not clickable */
 .off { cursor: default; pointer-events: none; opacity: .4; filter: grayscale(1); }
-/* a small coral sticker, tilted like the flags */
+/* a small tag, as the concept puts on what has a role */
 .early-stage {
-  display: inline-block; justify-self: start; margin-left: .7rem; padding: .32rem .6rem; vertical-align: .1em;
-  font: 700 .7rem/1 var(--font-code); letter-spacing: .1em; text-transform: uppercase;
-  color: var(--on-coral); background: var(--signal-coral); border-radius: 6px; transform: rotate(var(--ga3));
+  display: inline-block; justify-self: start; margin-left: .5rem; padding: .1rem .4rem; vertical-align: .05em;
+  font: 700 .75rem/1rem var(--font-ui); letter-spacing: 0; text-transform: none; color: var(--canvas); background: var(--ink);
 }
-.finale-main > .early-stage { margin-left: 0; font-size: .8rem; padding: .4rem .75rem; }
-.big { margin: 0; max-width: min(60rem, 100%); font: 700 clamp(2.8rem, 8vw, 7.4rem)/1 var(--font-ui); letter-spacing: -.04em; color: var(--ink); }
-.big .flag { color: var(--on-coral); }
-.big .flag::before { background: var(--signal-coral); transform: rotate(clamp(-1 * var(--flag-lean), var(--ga2), var(--flag-lean))); }
+.finale-main > .early-stage { margin-left: 0; color: var(--night); }
+.big { margin: 0; max-width: min(60rem, 100%); font: 700 clamp(2.5rem, 7vw, 7rem)/1.1 var(--font-ui); letter-spacing: -.04em; color: var(--ink); }
 .close { display: grid; gap: 1.2rem; max-width: 42rem; }
 .close p { margin: 0; }
 /* the brand's belief, said once on the page, under the finale's slab */
 .close .belief { font-size: clamp(1.2rem, 2vw, 1.5rem); font-weight: 700; line-height: 1.3; letter-spacing: -.01em; color: var(--ink); }
 .cta { display: flex; flex-wrap: wrap; gap: 12px; }
-/* the shared buttons, poster-sized */
-.cta .button { min-height: 3rem; padding: .9rem 1.4rem; font-size: 1rem; font-weight: 700; }
-.cta .button-accent { transform: rotate(calc(var(--ga3) * .5)); }
+/* the concept's two actions: the one that leads in yellow, the other quiet */
+.action {
+  display: inline-grid; place-items: center; min-height: 3rem; padding: 0 1.4rem; border-radius: .6rem;
+  font: 400 1.0625rem/1 var(--font-ui); color: #182C3B; background: #E2DFD6; text-decoration: none;
+}
+.action.leads { font-weight: 700; background: #FFD340; }
+.action:hover { filter: brightness(.95); }
 footer {
   display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; padding-block: 28px;
-  border-top: 1px solid var(--line); font: 400 .8rem/1.4 var(--font-code); color: var(--muted);
+  border-top: 1px solid var(--line); font: 400 .8rem/1.4 var(--font-ui); color: var(--muted);
 }
 .night { position: fixed; inset: 0; z-index: -1; background: var(--night); opacity: 0; pointer-events: none; }
 
@@ -244,56 +267,39 @@ footer {
 }
 .layer { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .reveal { opacity: 0; }
-.dust circle { fill: var(--line-strong); opacity: .7; }
-.t-ink { fill: var(--ink); stroke: var(--ink); }
-.t-life { fill: var(--life); stroke: var(--life); }
-.t-message { fill: var(--message); stroke: var(--message); }
-rect.t-ink, rect.t-life, circle.t-ink, circle.t-life, circle.t-message { stroke-width: 0; }
-.glow { opacity: .16; }
-.link { fill: none; stroke: var(--line-strong); stroke-width: 3; }
-/* Each drawing fills its chapter's layer. */
+/* Each drawing fills its layer. */
 .layer > .art { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.pulse { fill: var(--message); }
-.dust .motion { transform-box: view-box; transform-origin: center; }
-.model-label { animation-fill-mode: none; opacity: 0; }
 .sky-bird, .sky-bird svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .s-closing .blink-follows-closing { animation-range: entry 10% cover 50%; }
-.label { fill: var(--ink); font-size: 27px; font-weight: 600; }
-.note { fill: var(--muted); font-size: 22px; }
-.machine { fill: color-mix(in srgb, var(--message) 5%, transparent); stroke: color-mix(in srgb, var(--message) 40%, transparent); stroke-width: 2.5; stroke-dasharray: 10 10; }
-.machine-label { fill: var(--message); font-size: 22px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
-.hole { fill: var(--canvas); }
-.outline { fill: none; stroke-width: 3; stroke-dasharray: 6 8; }
-.ring { fill: none; stroke: var(--life); stroke-width: 4; }
 .constellation { fill: none; stroke: var(--star); stroke-width: 2; opacity: 0; }
-.still { display: none; }
 
 @media (max-width: 879px) {
   .field { right: auto; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 9svh); translate: -50% 0; width: min(84vw, 40svh); height: min(84vw, 40svh); }
   .s-closing { transform-origin: top center; scale: .54; }
   .finale { height: auto; min-height: 100svh; }
   .finale-main { padding-top: max(32svh, 13rem); gap: 1.25rem; }
-  .beat { align-items: flex-end; padding-bottom: calc(6svh + 56px); }
-  /* a chapter's words are one sheet that slides up over the field, solid from edge to edge */
-  .beat { row-gap: 0; justify-items: stretch; }
-  .copy, .proof { width: auto; max-width: none; margin-inline: calc(-1 * var(--gutter)); padding: 1.2rem var(--gutter); background: var(--canvas); }
-  .copy { position: relative; }
-  .copy::before, .copy:last-child::after { content: ""; position: absolute; inset: auto 0 100%; height: 3rem; background: linear-gradient(transparent, var(--canvas)); }
-  /* the last chapter's sheet leaves as night falls behind it */
-  .copy:last-child::after { inset: 100% 0 auto; height: 6rem; background: linear-gradient(var(--canvas), transparent); }
-  .proof { border-top: 0; }
-  /* it's longer than the screen, so the arrow would lie on its words */
-  .go:not(.go-sky, .go-start) { display: none; }
-  /* the field is a third of its size here: only the names, and those bigger */
-  .label { font-size: 38px; }
-  .machine-label { font-size: 32px; }
-  .note { display: none; }
-  .hide-narrow { display: none; }
-  /* chapters with a chat or page beside the text may need more than one screen on a phone */
-  .beat { height: auto; min-height: 100svh; padding-top: 52svh; }
+  /* the app's screen, and the words under it */
+  :root { --margin: var(--gutter); }
+  .story { --window: min(100vw - 2rem, (100svh - 20rem) * 390 / 388); --high: 5.25rem; }
+  .scenes::after { display: none; }
+  .screen-phone { --wide: .4; --x: .035; --y: .1; }
+  .screen-tablet { --wide: .51; --x: .48; --y: .1; }
+  .screen-home { --wide: .36; --x: .55; --y: .5; }
+  .screens-label { left: calc(var(--window) * .02); top: calc(var(--window) * .03); }
+  .scene-wide { display: none; }
+  .scene-light.scene-phone { display: block; }
+  .said, .words-left .said { width: auto; margin: 0; padding: 0 var(--gutter) 2rem; align-content: end; gap: .75rem; }
+  .said::before { content: ""; position: absolute; z-index: -1; inset: auto 0 0; height: 17rem; background: linear-gradient(to top, var(--canvas) 75%, transparent); }
+  .said h2 { font-size: 2.25rem; }
+  .said .sub { font-size: 1.125rem; }
 }
 
-/* ---------- scroll drives the story ---------- */
+@media (max-width: 879px) and (prefers-color-scheme: dark) {
+  .scene-light.scene-phone, .scene-dark.scene-wide { display: none; }
+  .scene-dark.scene-phone { display: block; }
+}
+
+/* ---------- scroll drives the intro and the last page ---------- */
 @supports (animation-timeline: view()) {
   /* intro: the big word moves and shrinks into the logo, which takes over as it lands */
   .hero-word { animation: hero linear both; animation-timeline: --intro; animation-range: contain 0% contain 100%; }
@@ -309,16 +315,26 @@ rect.t-ink, rect.t-life, circle.t-ink, circle.t-life, circle.t-message { stroke-
   .bar::after { animation: bar-dusk linear both; animation-timeline: --closing; animation-range: entry 40% cover 50%; }
   .bar { animation: bar-night linear both; animation-timeline: --closing; animation-range: entry 40% cover 50%; }
 
-  /* each scene shows while its section fills the screen */
+  /* a layer shows from when its section fills the screen */
   .reveal { animation-range: cover; }
-  .scene { animation: scene linear both; animation-range: cover; }
-  .s-closing { animation-name: scene-last; }
-  .dust { animation: scene-last linear both; animation-range: cover; }
+  .scene { animation: scene-last linear both; animation-range: cover; }
+  /* a chapter's words are gone before they'd pass over what's behind them. Through a property of its own, which is drawn
+     from the page itself, as an animated opacity isn't: see the bar */
+  .blur { animation: focus-wide linear both; animation-timeline: --story; animation-range: contain; }
+  @media (max-width: 879px) { .blur { animation-name: focus-phone; } }
+  .world, .screens { display: block; }
+  .screen, .screens-label { animation: screen-0 linear both; animation-timeline: --story; animation-range: contain; }
+  .screen-tablet, .screens-label { animation-name: screen-1; }
+  /* the phone's two widgets are there as the story's two objects land on them */
+  .screen-phone :is(.widget-weather, .widget-workouts) { opacity: var(--shown); animation: land linear both; animation-timeline: --story; animation-range: contain; }
+  .screen-home { animation-name: screen-2; }
+  .scenes { animation: window-wide linear both; animation-timeline: --story; animation-range: contain; }
+  @media (max-width: 879px) { .scenes { animation-name: window-phone; } }
+  .parts { animation: parts-leave linear both; animation-timeline: --story; animation-range: contain; }
+  .said { opacity: var(--said); animation: said linear both; animation-timeline: --chapter; animation-range: cover; }
 
   /* the last page: night falls and the stars gather into the skylark */
   .night { animation-range: entry 40% cover 50%; }
-  .joins { animation-range: cover 26% cover 44%; transform-box: fill-box; transform-origin: center; }
-  .joins-fade { animation-range: cover 26% cover 44%; }
   .constellation { animation-timeline: --closing; animation-range: cover 42% cover 50%; }
 }
 
@@ -333,10 +349,17 @@ rect.t-ink, rect.t-life, circle.t-ink, circle.t-life, circle.t-message { stroke-
 @keyframes bar-night { to { --mark-ink: var(--night-ink); --link: var(--night-ink); --link-strong: #fff; --link-current: #fff; } }
 @keyframes bar-in { from { visibility: hidden; } to { visibility: visible; } }
 /* off-screen layers leave rendering entirely (display: none), so their SVG loops cost nothing while hidden */
-@keyframes scene {
-  from, 29.9%, 70.1%, to { display: none; }
-  30%, 70% { display: block; }
-}
+@property --left { syntax: "<number>"; inherits: false; initial-value: 0; }
+@property --top { syntax: "<number>"; inherits: false; initial-value: 0; }
+@property --right { syntax: "<number>"; inherits: false; initial-value: 1; }
+@property --bottom { syntax: "<number>"; inherits: false; initial-value: 1; }
+@property --small { syntax: "<number>"; inherits: false; initial-value: 1; }
+@property --aside { syntax: "<number>"; inherits: false; initial-value: 0; }
+@property --up { syntax: "<number>"; inherits: false; initial-value: 0; }
+@property --here { syntax: "<number>"; inherits: false; initial-value: 1; }
+@property --shown { syntax: "<number>"; inherits: false; initial-value: 1; }
+@property --said { syntax: "<number>"; inherits: false; initial-value: 1; }
+@keyframes said { from, 30% { --said: 0; } 33%, 67% { --said: 1; } 70%, to { --said: 0; } }
 @keyframes scene-last {
   from, 29.9% { display: none; }
   30%, to { display: block; }
@@ -355,9 +378,8 @@ rect.t-ink, rect.t-life, circle.t-ink, circle.t-life, circle.t-message { stroke-
   html { scroll-behavior: auto; }
   .sky { display: none; }
   .hero-in { animation: none; }
-  .go .arrow, .live-dot { animation: none; }
-  .motion { display: none; }
-  .still { display: inline; }
+  .go .arrow { animation: none; }
+  .parts { background-image: url(assets/parts-light-still.svg); }
 }
 
 /* the shared app stylesheet turns nav links into icon-sized buttons on narrow screens; the site's links are words */
@@ -381,4 +403,5 @@ rect.t-ink, rect.t-life, circle.t-ink, circle.t-life, circle.t-message { stroke-
 
 /* tilted stickers: WebKit doesn't smooth the edges of a rotated box drawn in place; drawing it as its own
    layer (backface-visibility) and padding its edge with a transparent outline makes them anti-aliased */
-.github, .early-stage, .chapter-tag, .cta .button-accent { -webkit-backface-visibility: hidden; backface-visibility: hidden; outline: 1px solid transparent; }
+.github { -webkit-backface-visibility: hidden; backface-visibility: hidden; outline: 1px solid transparent; }
+@media (prefers-reduced-motion: reduce) and (prefers-color-scheme: dark) { .parts { background-image: url(assets/parts-dark-still.svg); } }

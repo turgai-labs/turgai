@@ -340,6 +340,11 @@ struct Diagram: HTML {
     /// and a new instance replays the journal and carries on with the same name and state.
 }
 
+/// The palette role of a mark; CSS maps each to a brand token.
+enum Tone: String {
+    case ink, life, message
+}
+
 /// The tech page's picture: a small core, with everything else orbiting it as objects, like planets round a sun.
 /// It builds itself as the story is read. Each part of the story adds what it explains: the first objects, their
 /// orbits and messages, their names, the agents, the behaviors, the permission ring, the product's boundary.
@@ -663,7 +668,7 @@ private struct BehaviorsText: HTML {
             "An agent writes them as behaviors, an idea borrowed from Erlang. A behavior is a short YAML document with an object’s fields and what it does with each message, built from a fixed set of conditions and steps with no code. That makes it safe for a model to write and lets the runtime check it before it runs, and redefining a behavior upgrades every object running it."
         }
         p {
-            "The trip desk from the main page is one such behavior. It confirms trips under €8,000 and sends the rest to the owner."
+            "The trip desk of an imagined travel agency is one such behavior. It confirms trips under €8,000 and sends the rest to the owner."
         }
     }
 }
