@@ -111,10 +111,10 @@ h1 { font: 700 clamp(2.8rem, 7vw, 6.4rem)/1 var(--font-ui); letter-spacing: -.04
 .go svg { width: 30px; height: 30px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .go:hover svg { stroke-width: 3; }
 .beat { position: relative; }
-.flag { position: relative; display: inline-block; z-index: 0; }
+.flag { position: relative; display: inline-block; z-index: 0; color: var(--on-yellow); }
 .flag::before {
   content: ""; position: absolute; z-index: -1; inset: .14em -.08em .02em -.1em;
-  background: var(--signal-yellow); transform: rotate(var(--ga1));
+  background: var(--signal-yellow); transform: rotate(clamp(-1 * var(--flag-lean), var(--ga1), var(--flag-lean)));
 }
 
 /* ---------- the story ---------- */
@@ -139,8 +139,8 @@ h2::before {
   background: var(--c, var(--signal-coral)); transform: rotate(var(--ga1));
 }
 /* the chapters take turns: yellow, blue, coral */
-.beat:nth-of-type(3n+1) { --c: var(--signal-yellow); --c-ink: var(--ink); }
-.beat:nth-of-type(3n+2) { --c: var(--signal-blue); }
+.beat:nth-of-type(3n+1) { --c: var(--signal-yellow); --c-ink: var(--on-yellow); }
+.beat:nth-of-type(3n+2) { --c: var(--signal-blue); --c-ink: var(--on-blue); }
 .beat:nth-of-type(3n+3) h2::before { transform: rotate(var(--ga2)); }
 /* the way from the story into the tech page */
 .copy .more {
@@ -152,7 +152,7 @@ h2::before {
 .chapter-tag {
   justify-self: start; display: inline-block; padding: .3rem .55rem;
   font: 700 .72rem/1 var(--font-code); letter-spacing: .14em; text-transform: uppercase;
-  color: var(--c-ink, #fff); background: var(--c, var(--signal-coral)); transform: rotate(var(--tilt, 3deg));
+  color: var(--c-ink, var(--on-coral)); background: var(--c, var(--signal-coral)); transform: rotate(var(--tilt, 3deg));
 }
 .copy:has(.chapter-tag) h2::before { display: none; }
 p { color: var(--muted); text-wrap: pretty; }
@@ -175,7 +175,7 @@ p strong { color: var(--ink); font-weight: 650; }
 .live { margin-left: auto; display: inline-flex; align-items: center; gap: .35rem; color: #2f9a5b; text-transform: uppercase; letter-spacing: .08em; }
 .live-dot { width: .5rem; height: .5rem; border-radius: 50%; background: #2fb36a; }
 .bubble { max-width: 88%; padding: .6rem .8rem; border-radius: 1rem; font-size: .95rem; line-height: 1.4; }
-.from-customer { justify-self: end; background: var(--signal-blue); color: #fff; border-bottom-right-radius: .3rem; }
+.from-customer { justify-self: end; background: var(--signal-blue); color: var(--on-blue); border-bottom-right-radius: .3rem; }
 .from-bot { justify-self: start; background: var(--canvas); color: var(--ink); border: 1px solid var(--line); border-bottom-left-radius: .3rem; }
 .typing { justify-self: start; display: flex; gap: .3rem; background: var(--canvas); border: 1px solid var(--line); }
 /* the typing dots and the answer share one spot: one replaces the other */
@@ -205,6 +205,8 @@ p strong { color: var(--ink); font-weight: 650; }
 .finale {
   height: 100svh; display: flex; flex-direction: column;
   --ink: #f2f6fb; --muted: #b6c6dc; --line: #2a4670; --accent: #c4473c;
+  /* night in either theme, so its coral is the same one */
+  --signal-coral: #FF5345; --on-coral: #fff; --flag-lean: 7deg;
 }
 @media (max-height: 560px) { .finale { height: auto; min-height: 100svh; } }
 .finale-main { flex: 1; min-height: 0; display: grid; align-content: center; gap: 1.8rem; padding-block: 10svh 4svh; }
@@ -214,11 +216,12 @@ p strong { color: var(--ink); font-weight: 650; }
 .early-stage {
   display: inline-block; justify-self: start; margin-left: .7rem; padding: .32rem .6rem; vertical-align: .1em;
   font: 700 .7rem/1 var(--font-code); letter-spacing: .1em; text-transform: uppercase;
-  color: #fff; background: var(--signal-coral); border-radius: 6px; transform: rotate(var(--ga3));
+  color: var(--on-coral); background: var(--signal-coral); border-radius: 6px; transform: rotate(var(--ga3));
 }
 .finale-main > .early-stage { margin-left: 0; font-size: .8rem; padding: .4rem .75rem; }
 .big { margin: 0; max-width: min(60rem, 100%); font: 700 clamp(2.8rem, 8vw, 7.4rem)/1 var(--font-ui); letter-spacing: -.04em; color: var(--ink); }
-.big .flag::before { background: var(--signal-coral); transform: rotate(var(--ga2)); }
+.big .flag { color: var(--on-coral); }
+.big .flag::before { background: var(--signal-coral); transform: rotate(clamp(-1 * var(--flag-lean), var(--ga2), var(--flag-lean))); }
 .close { display: grid; gap: 1.2rem; max-width: 42rem; }
 .close p { margin: 0; }
 /* the brand's belief, said once on the page, under the finale's slab */
@@ -271,12 +274,20 @@ rect.t-ink, rect.t-life, circle.t-ink, circle.t-life, circle.t-message { stroke-
   .finale { height: auto; min-height: 100svh; }
   .finale-main { padding-top: max(32svh, 13rem); gap: 1.25rem; }
   .beat { align-items: flex-end; padding-bottom: calc(6svh + 56px); }
-  .beat { row-gap: 1rem; justify-items: stretch; }
-  .copy, .proof { width: auto; }
-  .proof { border-top: 0; padding: 1.2rem; margin-inline: -1.2rem;
-    background: var(--glass-surface); -webkit-backdrop-filter: saturate(1.8) blur(1.25rem); backdrop-filter: saturate(1.8) blur(1.25rem); }
-  .copy { max-width: 100%; padding: 1.2rem; margin-inline: -1.2rem;
-    background: var(--glass-surface); -webkit-backdrop-filter: saturate(1.8) blur(1.25rem); backdrop-filter: saturate(1.8) blur(1.25rem); }
+  /* a chapter's words are one sheet that slides up over the field, solid from edge to edge */
+  .beat { row-gap: 0; justify-items: stretch; }
+  .copy, .proof { width: auto; max-width: none; margin-inline: calc(-1 * var(--gutter)); padding: 1.2rem var(--gutter); background: var(--canvas); }
+  .copy { position: relative; }
+  .copy::before, .copy:last-child::after { content: ""; position: absolute; inset: auto 0 100%; height: 3rem; background: linear-gradient(transparent, var(--canvas)); }
+  /* the last chapter's sheet leaves as night falls behind it */
+  .copy:last-child::after { inset: 100% 0 auto; height: 6rem; background: linear-gradient(var(--canvas), transparent); }
+  .proof { border-top: 0; }
+  /* it's longer than the screen, so the arrow would lie on its words */
+  .go:not(.go-sky, .go-start) { display: none; }
+  /* the field is a third of its size here: only the names, and those bigger */
+  .label { font-size: 38px; }
+  .machine-label { font-size: 32px; }
+  .note { display: none; }
   .hide-narrow { display: none; }
   /* chapters with a chat or page beside the text may need more than one screen on a phone */
   .beat { height: auto; min-height: 100svh; padding-top: 52svh; }
