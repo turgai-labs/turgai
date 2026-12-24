@@ -6,15 +6,7 @@
 
 html, body { height: 100%; overflow: hidden; }
 body { margin: 0; display: flex; flex-direction: column; background: #F8F7F2; }
-/* The site links and the chapter titles share one surface, including when
-   the active chapter has a different palette from the system. */
-.concept-bar {
-  flex: none; position: relative; z-index: 2;
-  --canvas: var(--chapter-ground, #F8F7F2); --ink: var(--chapter-ink, #182C3B);
-  color-scheme: var(--chapter-scheme, light);
-  --link: light-dark(#3155E7, #9DB0FF); --link-strong: var(--ink);
-  background: var(--canvas); transition: background-color .25s;
-}
+.concept-bar { flex: none; position: relative; z-index: 2; background-color: var(--canvas); }
 .concept-bar .wordmark { gap: .4375rem; }
 .mark-bird { width: 1.5rem; height: 1.5rem; fill: currentColor; flex: none; }
 /* GitHub: one of the brand's tilted stickers, ink with a hard coral shadow, and the mark, as on the other pages */
@@ -47,8 +39,7 @@ body { margin: 0; display: flex; flex-direction: column; background: #F8F7F2; }
 /* the titles, between the bar and the pages; the script slides them and gives them the current page's ground */
 /* in the pages' scroller across all of them, held at the left edge: a swipe over the titles scrolls the pages */
 .concept-titles {
-  grid-row: 1; grid-column: 1 / -1; position: sticky; left: 0; width: 100vw; z-index: 1; height: 96px; box-sizing: border-box; overflow: clip;
-  background: var(--chapter-ground, #F8F7F2); color: var(--chapter-ink, #182C3B);
+  grid-row: 1; grid-column: 1 / -1; position: sticky; left: 0; width: 100vw; z-index: 1; height: 96px; box-sizing: border-box; overflow: clip; background: #F8F7F2; color: #182C3B;
   border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent); transition: background-color .25s, color .25s;
   font: 700 52px/56px "Geist B", sans-serif; letter-spacing: -.04em;
 }
@@ -198,7 +189,7 @@ body { margin: 0; display: flex; flex-direction: column; background: #F8F7F2; }
 .concept-page .st-cap { font-size: 14px; line-height: 20px; opacity: .62; max-width: 92ch; margin-top: 10px; }
 @media (max-width: 720px) { .concept-page :is(.st-cols, .st-n3, .st-n4) { grid-template-columns: 1fr; gap: 8cqh; } }
 
-@media (prefers-reduced-motion: reduce) { .concept-bar, .concept-titles, .concept-strip a { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .concept-titles, .concept-strip a { transition: none; } }
 
 /* Each chapter opens with one example. */
 .concept-page .chapter-row {

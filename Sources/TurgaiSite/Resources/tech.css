@@ -32,18 +32,24 @@ body {
 }
 a:focus-visible { outline: 2px solid var(--signal-blue); outline-offset: 4px; border-radius: 2px; }
 
-.tech-bar { position: fixed; z-index: 4; top: 0; left: 0; right: 0; }
+/* the shared header, fixed, glass, no divider */
+/* the article's text scrolls right under the bar, so the bar's glass is more solid here than on the main page */
+.tech-bar {
+  position: fixed; z-index: 4; top: 0; left: 0; right: 0; border-bottom: 0; box-shadow: none;
+  background: var(--tech-glass); -webkit-backdrop-filter: var(--tech-glass-filter); backdrop-filter: var(--tech-glass-filter);
+}
 .tech-bar .wordmark { gap: .4375rem; }
 /* at night the bar is tinted and its words turn white, as the last part reaches it. The tint is a colour, the words
    flip at one point, and each follows the night's timeline alone (opacity and transform would hit Safari's stale
    drawing after a reload) */
 .tech-bar { --mark-ink: var(--ink); }
 .tech-bar .wordmark, .tech-bar .nav-link-active { color: var(--mark-ink); }
+.tech-bar::after { content: ""; position: absolute; inset: 0; z-index: -1; background-color: transparent; pointer-events: none; }
 @supports (animation-timeline: view()) {
-  .tech-bar::before { animation: tech-dusk linear both; animation-timeline: --t-night; animation-range: entry 80% entry 100%; }
-  .tech-bar { animation: tech-night linear both; animation-timeline: --t-night; animation-range: entry 80% entry 100%; }
+  .tech-bar::after { animation: tech-dusk linear both; animation-timeline: --t-night; animation-range: cover 40% cover 50%; }
+  .tech-bar { animation: tech-night linear both; animation-timeline: --t-night; animation-range: cover 40% cover 50%; }
 }
-@keyframes tech-dusk { to { background-color: var(--night); } }
+@keyframes tech-dusk { to { background-color: color-mix(in srgb, var(--night) 85%, transparent); } }
 @keyframes tech-night { to { --mark-ink: var(--night-ink); --link: var(--night-ink); --link-strong: #fff; } }
 .mark-bird { width: 1.5rem; height: 1.5rem; fill: currentColor; flex: none; }
 .app-nav-links .nav-link { white-space: nowrap; }

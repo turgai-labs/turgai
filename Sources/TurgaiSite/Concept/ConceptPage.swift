@@ -106,10 +106,8 @@ struct ConceptPage: HTMLDocument {
             if (i === shown) return;
             titles.forEach((title) => title.removeAttribute('aria-current'));
             titles[i].setAttribute('aria-current', 'page');
-            const { ground, ink, scheme } = pages[i].dataset;
-            document.body.style.setProperty('--chapter-ground', ground);
-            document.body.style.setProperty('--chapter-ink', ink);
-            document.body.style.setProperty('--chapter-scheme', scheme);
+            nav.style.backgroundColor = pages[i].dataset.ground;
+            nav.style.color = pages[i].dataset.ink;
             shown = i;
           };
           const follow = () => {
@@ -283,8 +281,7 @@ private struct ConceptSheet: HTML {
         let ground = sections.first?.ground ?? .paper
         article(
             .class("concept-page"), .id(page.name.slug), .init(name: "aria-label", value: page.name),
-            .data("ground", value: ground.colour), .data("ink", value: ground.text),
-            .data("scheme", value: ground.text == Tokens.white ? "dark" : "light")
+            .data("ground", value: ground.colour), .data("ink", value: ground.text)
         ) {
             div(.class("concept-sheet")) {
                 for section in sections {

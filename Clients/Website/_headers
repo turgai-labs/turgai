@@ -7,4 +7,4 @@
 # the concept page runs its one script, the titles and illustrations, allowed by its hash: no other script, anywhere
 /concept/*
   ! Content-Security-Policy
-  Content-Security-Policy: default-src 'none'; script-src 'sha256-8BBKIGiCjBocUS7kVcQnEWmWE3WVdty9Zg3t7hMnAbw='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'sha256-kkbyEtewr04Ggi93pl88q6Zjnktfls/OsswFKwxH83Q='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
