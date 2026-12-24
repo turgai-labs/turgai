@@ -1,0 +1,23 @@
+{
+  "originHash" : "706774a6f2b9c0a65ca6dc1072526379a194b1393e37ce2b2b84bc46327b21c1",
+  "pins" : [
+    {
+      "identity" : "blink",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/turgai-labs/blink.git",
+      "state" : {
+        "revision" : "c9aef9899de20d24deeb92b7eacf444b983fbb93"
+      }
+    },
+    {
+      "identity" : "elementary",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/elementary-swift/elementary.git",
+      "state" : {
+        "revision" : "71521f6f710b523d572293b90646ea12befa5b9f",
+        "version" : "0.9.0"
+      }
+    }
+  ],
+  "version" : 3
+}

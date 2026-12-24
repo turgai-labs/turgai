@@ -1,0 +1,53 @@
+/* Shared by the three public pages. The app and its design book keep their own theme. */
+@font-face {
+  font-family: Geist;
+  src: url("@assets/concept/concept-geist.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+:root {
+  --font-ui: Geist, -apple-system, BlinkMacSystemFont, sans-serif;
+  --canvas: #F8F7F2;
+  --ink: #182C3B;
+  --signal-yellow: #FFD340;
+  --signal-blue: #3155E7;
+  --signal-coral: #FF5345;
+  --link: var(--signal-blue);
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme]) {
+    --canvas: #0B1014; --ink: #fff;
+    --signal-blue: #9DB0FF; --signal-yellow: #FFE58A; --signal-coral: #F28A72;
+  }
+}
+html[data-theme="dark"] {
+  --canvas: #0B1014; --ink: #fff;
+  --signal-blue: #9DB0FF; --signal-yellow: #FFE58A; --signal-coral: #F28A72;
+}
+.page-header .app-nav-links { white-space: nowrap; }
+@media (max-width: 780px) { .page-header .app-nav-links { gap: 1rem; } }
+@media (max-width: 560px) {
+  .page-header .app-nav-links { gap: clamp(.55rem, 3vw, 1rem); }
+  .page-header .app-nav-links .nav-link { font-size: .8125rem; }
+  .page-header .github-label { display: none; }
+}
+@media (max-width: 460px) {
+  .page-header .wordmark-text { display: none; }
+  .page-header .app-nav-links .github { padding: .3rem; }
+}
+@media (max-width: 360px) {
+  .page-header .app-nav-links .nav-link { font-size: .75rem; }
+  .page-header .app-nav-links { gap: .5rem; }
+}
+
+/* The header keeps the page colour under its links, feathering over scrolling content.
+   Tint this same surface at night to avoid a second edge. */
+.page-header { border: 0; box-shadow: none; background: var(--canvas); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.page-header:is(.bar, .tech-bar) { background: transparent; isolation: isolate; }
+:is(.bar, .tech-bar)::before {
+  content: ""; position: absolute; inset: 0 0 -1rem; z-index: -1; pointer-events: none;
+  mask-image: linear-gradient(black 65%, transparent);
+  background: var(--canvas);
+}
+
+.broadcast { transform-box: fill-box; transform-origin: center; animation-fill-mode: none; opacity: 0; }

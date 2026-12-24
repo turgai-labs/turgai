@@ -3,3 +3,8 @@
   Referrer-Policy: strict-origin-when-cross-origin
   Content-Security-Policy: default-src 'none'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   X-Frame-Options: DENY
+
+# the concept page runs its one script, the titles and illustrations, allowed by its hash: no other script, anywhere
+/concept/*
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; script-src 'sha256-8BBKIGiCjBocUS7kVcQnEWmWE3WVdty9Zg3t7hMnAbw='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'

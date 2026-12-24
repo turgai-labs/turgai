@@ -1,0 +1,31 @@
+/* Layers: three shadow heights, the seven layers as plates, windows, a tablet. */
+#layers {
+  .wall { background: #F8F7F2; padding: 28px 16px 34px; width: 375px; box-sizing: border-box; }
+  .wall .wd { width: 343px; height: 165.5px; background: #fff; }
+  .wd .lb { font: 700 14px/20px "Geist B"; letter-spacing: .06em; opacity: .75; }
+  .wd b { font: 700 34px/40px "Geist B"; letter-spacing: -.03em; margin-top: 4px; }
+  .wd small { font: 400 14px/20px "Geist B"; margin-top: auto; opacity: .8; }
+
+  .stack { align-items: center; }
+  .stack svg { display: block; }
+  .stack .aff { grid-template-columns: 240px 40ch; }
+
+  .desk { position: relative; width: 520px; height: 330px; overflow: hidden; border-radius: 10px; background: linear-gradient(160deg, #9db0d8, #e9d6c3); }
+  .desk .bar, .tab .bar { position: absolute; left: 0; top: 0; right: 0; background: #10161B; color: #fff; font: 700 11px/26px "Geist B"; padding: 0 10px; white-space: pre; z-index: 9; }
+  .desk .bar { height: 26px; }
+  .win { position: absolute; background: #fff; border-radius: 12px; overflow: hidden; }
+  .win .title { height: 22px; background: #F1F2F3; font: 700 10px/22px "Geist B"; padding: 0 8px; opacity: .55; }
+  .win.on .title { background: #E3E5E8; opacity: 1; }
+  .win .line, .tab .line { margin: 12px; height: 8px; width: 55%; background: #B9C0C5; opacity: .5; }
+  .win.on .line { opacity: 1; }
+  .win .line.thin, .tab .line.thin { margin: 0 12px; height: 5px; width: 75%; background: #E3E5E8; opacity: 1; }
+
+  .tab { position: relative; width: 400px; height: 280px; overflow: hidden; border-radius: 10px; background: #E2DFD6; }
+  .tab .bar { height: 28px; line-height: 28px; }
+  .tab .app { position: absolute; left: 0; top: 28px; right: 0; bottom: 0; background: #fff; }
+  .tab .app .line { margin: 20px; height: 10px; width: 50%; opacity: 1; }
+  .tab .app .line.thin { margin: 0 20px; height: 6px; width: 70%; }
+  .tab .overlay { position: absolute; left: 0; top: 28px; width: 150px; bottom: 0; box-sizing: border-box; background: rgba(13, 20, 24, .72); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); color: #fff; font: 700 15px/1 "Geist B"; padding: 14px; }
+  .tab .decision { position: absolute; left: 60px; right: 60px; top: 120px; height: 90px; box-sizing: border-box; background: #fff; border-radius: 16px; padding: 14px; font: 700 15px/20px "Geist B"; }
+  .tab .pay { margin-top: 12px; display: inline-block; background: #FFD340; border-radius: 14px; padding: 6px 14px; }
+}

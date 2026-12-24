@@ -1,0 +1,48 @@
+/* Space: marks grouped by space, widgets and screens with their space drawn in blue, and the scale. */
+#space {
+  .gx { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 40px; max-width: 1300px; margin-bottom: 7cqh; }
+  .gx figcaption { font: 400 14px/20px "Geist B"; margin-top: 12px; max-width: 280px; }
+  .gx-art { height: 90px; display: flex; align-items: center; }
+  .set + .set { margin-top: 7cqh; }
+  .spaced-list { width: 240px; }
+  .spaced-list .head { font: 700 17px/24px "Geist B"; }
+  .spaced-list .line { font: 400 14px/20px "Geist B"; color: #5B6873; }
+  /* the space drawn in: blue, its size written in it */
+  .m { position: absolute; background: #3155E7; opacity: .28; }
+  .ml { position: absolute; font: 700 11px/1 "Geist B"; color: #3155E7; font-feature-settings: "tnum"; }
+  .spaced { height: 165.5px; box-sizing: border-box; padding: 16px; border-radius: 19px; display: flex; flex-direction: column; overflow: hidden; }
+  .spaced .gap { flex: none; background: rgba(49, 85, 231, .28); margin: 0 -16px; position: relative; }
+  .spaced .gap.room { flex: 1 0 0px; }
+  .spaced .ml { right: 8px; top: 50%; transform: translateY(-50%); }
+  /* the sheet, grouped by space */
+  .sheet-now { width: 375px; display: block; border-radius: 29px; }
+  .sheet { width: 375px; box-sizing: border-box; background: #fff; border-radius: 29px; padding: 24px; position: relative; color: #182C3B; }
+  .sheet .made { display: flex; align-items: center; gap: 8px; font: 400 14px/20px "Geist B"; color: #5B6873; }
+  .sheet .gap { background: rgba(49, 85, 231, .28); margin: 0 -24px; position: relative; }
+  .sheet .gap .ml { right: 10px; top: calc(50% - 5px); }
+  .sheet .buttons { display: flex; gap: 12px; }
+  .sheet .buttons span { flex: 1; height: 48px; border-radius: 24px; background: #EFEDE6; display: grid; place-items: center; font: 700 17px "Geist B"; }
+  .sheet .buttons .primary { background: #FFD340; }
+  .sheet .m.top { left: 0; top: 0; width: 375px; height: 24px; }
+  .sheet .ml.top { left: 340px; top: 7px; }
+  .sheet .handle { position: absolute; left: 169.5px; top: 8px; width: 36px; height: 5px; border-radius: 3px; background: #D9D4CA; }
+  /* how often each value is used, and the proposed scale */
+  .use { display: grid; grid-template-columns: 60px 1fr 50px; gap: 6px 12px; align-items: center; max-width: 560px; font: 400 14px/20px "Geist B"; font-feature-settings: "tnum"; }
+  .use i { display: block; height: 14px; background: #182C3B; }
+  .use .off i { background: #B9C0C5; }
+  .use .off { opacity: .6; }
+  .cols .ql.plain { font-size: 18px; }
+  .sc { display: grid; grid-template-columns: 70px 80px 1fr; gap: 14px 20px; align-items: center; max-width: 900px; }
+  .sc b { font: 700 24px/28px "Geist B"; font-feature-settings: "tnum"; }
+  .sc i { display: block; height: 24px; background: #3155E7; opacity: .75; }
+  .sc p { margin: 0; font: 400 15px/22px "Geist B"; }
+  /* on things: the Board, a widget, a screen with room */
+  .board { width: 375px; height: 463.75px; position: relative; background: #F8F7F2; }
+  .board .w { position: absolute; border-radius: 19px; background: #fff; box-shadow: inset 0 0 0 1px rgba(24, 44, 59, .12); }
+  .wd.measured { display: block; position: relative; background: #fff; width: 343px; height: 165.5px; }
+  .wd.measured .lb { font: 700 14px/20px "Geist B"; letter-spacing: .06em; opacity: .7; display: block; }
+  .wd.measured b { font: 700 34px/40px "Geist B"; letter-spacing: -.03em; display: block; margin-top: 4px; }
+  .wd.measured small { position: absolute; left: 16px; bottom: 16px; font: 400 14px/20px "Geist B"; color: #5B6873; }
+  .room-screen { width: 375px; height: 420px; box-sizing: border-box; padding: 16px; position: relative; background: #F8F7F2; color: #182C3B; }
+  @media (max-width: 720px) { .gx { grid-template-columns: 1fr 1fr; } }
+}

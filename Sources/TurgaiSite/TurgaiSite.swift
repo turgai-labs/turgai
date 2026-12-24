@@ -1,3 +1,4 @@
+import BlinkWeb
 import Elementary
 import Foundation
 import TurgaiBrand
@@ -27,7 +28,12 @@ struct LandingPage: HTMLDocument {
             .href("apple-touch-icon.png"), .init(name: "rel", value: "apple-touch-icon"),
             .init(name: "sizes", value: "180x180"))
         HTMLRaw("<script type=\"application/ld+json\">\(structuredData)</script>")
-        HTMLRaw("<style>\n\(styles)\n\(angles.css)\n\(Self.timelines)\n\(Arrow.css)\n\(field.css)\n</style>")
+        style {
+            for animation in HomeMotion.all { animation }
+            for animation in FieldMotion.all { animation }
+            for animation in field.animations { animation }
+        }
+        HTMLRaw("<style>\n\(styles)\n\(angles.css)\n\(Self.timelines)\n\(Arrow.css)\n</style>")
     }
 
     /// Each chapter's section and the closing page name a view timeline; the field's layers follow them.
@@ -35,17 +41,17 @@ struct LandingPage: HTMLDocument {
         let names = (["--intro"] + Layer.all.map(\.timeline)).joined(separator: ", ")
         return "body { timeline-scope: \(names); }\n"
             + Layer.all.map {
-                ".s-\($0.name) { animation-timeline: \($0.timeline); }\n.s-\($0.name) .joins, .s-\($0.name) .joins-fade { animation-timeline: \($0.timeline); }"
+                ".s-\($0.name), .s-\($0.name) .reveal { animation-timeline: \($0.timeline); }\n.s-\($0.name) .joins, .s-\($0.name) .joins-fade { animation-timeline: \($0.timeline); }"
             }.joined(separator: "\n")
-            + "\n.dust { animation-timeline: \(Chapter.allCases.first?.timeline ?? Layer.constellation.timeline); }"
+            + "\n.dust, .dust .reveal { animation-timeline: \(Chapter.allCases.first?.timeline ?? Layer.constellation.timeline); }"
     }
 
     var body: some HTML {
-        div(.class("night"), .init(name: "aria-hidden", value: "true")) {}
+        div(.class("night"), .animated(HomeMotion.night), .init(name: "aria-hidden", value: "true")) {}
         HTMLRaw(field.html)
 
         // the big word in the sky only moves and shrinks into the logo, so it stays on the compositor
-        span(.class("hero-word"), .init(name: "aria-hidden", value: "true")) { span(.class("hero-in")) { "turgai" } }
+        span(.class("hero-word"), .init(name: "aria-hidden", value: "true")) { span(.class("hero-in"), .animated(HomeMotion.word)) { "turgai" } }
         for arrow in Arrow.all { arrow }
         SiteBar(skylarkPath: skylarkPath)
 
@@ -85,21 +91,23 @@ struct EarlyStage: HTML {
 
 /// The site's pages, as the top bar lists them.
 enum SitePage: CaseIterable {
-    case idea, tech
+    case idea, tech, concept
 
     var label: String {
         switch self {
         case .idea: "The idea"
         case .tech: "How it works"
+        case .concept: "How it feels"
         }
     }
 
     /// How to reach this page from another one. The idea links to the story's start, past the sky.
     func link(from page: SitePage) -> String {
-        let root = page == .tech ? "../" : ""
+        let root = page == .idea ? "" : "../"
         return switch self {
         case .idea: page == .idea ? "#\(Departure.headline.next.id)" : root + "#\(Departure.headline.next.id)"
         case .tech: root + TechPage.path
+        case .concept: root + ConceptPage.path
         }
     }
 }
@@ -228,8 +236,8 @@ extension Chapter {
     var title: String {
         switch self {
         case .inside: "Plug agents into what you already run."
-        case .grows: "Every new idea becomes a new part."
-        case .trust: "Your product holds, whatever fails."
+        case .grows: "Add one feature at a time."
+        case .trust: "Pick up where you left off."
         case .yours: "The product is yours."
         case .why: "Every part is an object."
         }
@@ -261,26 +269,26 @@ extension Chapter {
         switch self {
         case .inside:
             p {
-                "You or your developer connect it once. Turgai runs next to your service: your app talks to it through its API, your customers write to it in Telegram, and it reaches your systems, whatever they’re built in."
+                "Turgai runs alongside your service. Connect your app through the API and let customers reach your agents on Telegram."
             }
         case .grows:
             p {
-                "From then on, it grows with you: new rules, new tools, new features. "
-                strong { "What already works keeps working." }
+                "A new rule or tool can work with the objects you already have. "
+                strong { "Keep the parts that work." }
             }
         case .trust:
             p {
-                "A supplier that stops answering, a model that’s down or wrong: no part loses what it knew, and none breaks your rules. "
-                strong { "Your rules are kept by Turgai, not left to the model." }
+                "After a restart, each object can recover its state from its journal. "
+                strong { "Turgai checks permissions when an agent requests an action." }
             }
         case .yours:
             p {
-                "Turgai runs on your machines or a cloud you choose and keeps everything in your own storage. Each agent can move to any model, local or cloud, and keeps its name, its history and its rules; try a new model before you rely on it."
+                "Run Turgai on your own machines or in a cloud you choose. Switch between supported models while your agent keeps its name, history and rules."
             }
-            p { strong { "You set the rules, they hold below the model, and the journal shows everything it did." } }
+            p { strong { "You can review what the agent did in its journal." } }
         case .why:
             p {
-                "Turgai is built so that adding something new never means rebuilding what works, and a part that fails comes back with what it knew."
+                "An object remembers its own state and can ask another object to do something. That’s how a new tool fits into your product."
             }
             if TechPage.isPublished {
                 p { a(.class("more"), .href(TechPage.path)) { "How it works →" } }
@@ -384,7 +392,10 @@ struct Trip: HTML {
         div(.class("panel shop")) {
             p(.class("panel-title")) {
                 "dopline.travel · trips"
-                span(.class("live")) { "live" }
+                span(.class("live")) {
+                    span(.class("live-dot"), .animated(HomeMotion.live)) {}
+                    "live"
+                }
             }
             div(.class("order")) {
                 div(.class("order-art"), .init(name: "aria-hidden", value: "true")) {}
@@ -394,10 +405,10 @@ struct Trip: HTML {
                 }
             }
             p(.class("status")) {
-                span(.class("status-before")) { "Flight cancelled" }
-                span(.class("status-after")) { "Rebooked · 12 travellers told" }
+                span(.class("status-before"), .animated(HomeMotion.cancelled)) { "Flight cancelled" }
+                span(.class("status-after"), .animated(HomeMotion.rebooked)) { "Rebooked · 12 travellers told" }
             }
-            p(.class("order-note")) { "New flight JL 48, same day, two hours later" }
+            p(.class("order-note"), .animated(HomeMotion.note)) { "New flight JL 48, same day, two hours later" }
         }
     }
 }
@@ -411,13 +422,13 @@ struct Chat: HTML {
     var body: some HTML {
         div(.class("panel chat")) {
             p(.class("panel-title")) { title }
-            p(.class("bubble from-customer")) { ask }
-            p(.class("bubble typing"), .init(name: "aria-hidden", value: "true")) {
+            p(.class("bubble from-customer"), .animated(HomeMotion.customer)) { ask }
+            p(.class("bubble typing"), .animated(HomeMotion.typing), .init(name: "aria-hidden", value: "true")) {
                 span {}
                 span {}
                 span {}
             }
-            p(.class("bubble from-bot")) { reply }
+            p(.class("bubble from-bot"), .animated(HomeMotion.reply)) { reply }
         }
     }
 }
@@ -475,7 +486,7 @@ struct SkyVideo: HTML {
 
     var body: some HTML {
         video(
-            .class("sky sky-\(sky.rawValue)"), .init(name: "autoplay", value: nil), .init(name: "muted", value: nil),
+            .class("sky sky-\(sky.rawValue)"), .animated(HomeMotion.sky), .init(name: "autoplay", value: nil), .init(name: "muted", value: nil),
             .init(name: "loop", value: nil), .init(name: "playsinline", value: nil),
             .init(name: "preload", value: "auto"), .init(name: "aria-label", value: sky.label)
         ) {
@@ -524,7 +535,9 @@ struct Arrow: HTML {
 
     var body: some HTML {
         a(.class("go \(name)"), .href("#\(from.next.id)"), .init(name: "aria-label", value: "Next")) {
-            HTMLRaw("<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M5 9l7 7 7-7\"/></svg>")
+            span(.class("arrow"), .animated(HomeMotion.bob)) {
+                HTMLRaw("<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M5 9l7 7 7-7\"/></svg>")
+            }
         }
     }
 }
@@ -599,7 +612,7 @@ struct TurgaiSite {
         let angles = GeometryAngles.random
         let page = LandingPage(
             // the shared brand stylesheet first, then what only the landing page needs
-            styles: try String(contentsOf: TurgaiBrandAssets.stylesheet, encoding: .utf8) + "\n"
+            styles: try siteStyles(root: "") + "\n"
                 + String(contentsOf: resource("website", "css"), encoding: .utf8),
             field: Field(birdPoints: skylark.points(atLeast: 130)),
             skylarkPath: skylark.pathData,
@@ -610,7 +623,7 @@ struct TurgaiSite {
 
         // the tech page: the same brand stylesheet, then the article's own
         let tech = TechPage(
-            styles: try String(contentsOf: TurgaiBrandAssets.stylesheet, encoding: .utf8) + "\n"
+            styles: try siteStyles(root: "../") + "\n"
                 + String(contentsOf: resource("tech", "css"), encoding: .utf8),
             skylarkPath: skylark.pathData,
             angles: angles
@@ -620,6 +633,17 @@ struct TurgaiSite {
             try files.createDirectory(at: techFolder, withIntermediateDirectories: true)
             try tech.render().write(to: techFolder.appending(path: "index.html"), atomically: true, encoding: .utf8)
         }
+
+        // the concept: the same brand stylesheet, then the concept's own and each of its pages'
+        try ConceptPage.write(
+            to: output,
+            styles: try siteStyles(root: "../") + "\n"
+                + String(contentsOf: resource("concept", "css"), encoding: .utf8) + "\n"
+                + ConceptPage.pages.map { try String(contentsOf: resource("concept-\($0.name.slug)", "css"), encoding: .utf8) }
+                .joined(separator: "\n"),
+            skylarkPath: skylark.pathData,
+            angles: angles,
+            resource: resource)
 
         // the design book: written, but not linked or listed, until it's ready to be found
         let book = output.appending(path: DesignBook.path, directoryHint: .isDirectory)
@@ -650,6 +674,11 @@ struct TurgaiSite {
           Content-Security-Policy: default-src 'none'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
           X-Frame-Options: DENY
 
+        # the concept page runs its one script, the titles and illustrations, allowed by its hash: no other script, anywhere
+        /\(ConceptPage.path)*
+          ! Content-Security-Policy
+          Content-Security-Policy: default-src 'none'; script-src '\(ConceptPage.scriptHash)'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+
         """
         .write(to: output.appending(path: "_headers"), atomically: true, encoding: .utf8)
         // How Cloudflare serves the folder, deployed from it; neither file is served itself, nor the wrangler
@@ -670,6 +699,13 @@ struct TurgaiSite {
         print("Generated \(output.path)")
     }
 
+    /// The public site follows the concept palette without changing the app’s shared stylesheet.
+    private static func siteStyles(root: String) throws -> String {
+        let brand = try String(contentsOf: TurgaiBrandAssets.stylesheet, encoding: .utf8)
+        let site = try String(contentsOf: resource("site", "css"), encoding: .utf8)
+        return brand + "\n" + site.replacingOccurrences(of: "@assets/", with: root + SitePath.assets)
+    }
+
     private static func resource(_ name: String, _ ext: String) throws -> URL {
         guard let url = Bundle.module.url(forResource: name, withExtension: ext) else {
             throw CocoaError(.fileNoSuchFile)
@@ -688,8 +724,8 @@ private struct SkyIntro: HTML {
             div(.class("stage")) {
                 // one video per theme; CSS shows the one that matches, so switching theme needs no reload
                 for sky in Sky.allCases { SkyVideo(sky: sky) }
-                div(.class("veil")) {}
-                div(.class("sky-copy")) {
+                div(.class("veil"), .animated(HomeMotion.veil)) {}
+                div(.class("sky-copy"), .animated(HomeMotion.headline)) {
                     p(.class("eyebrow")) {
                         "Turgai, an agent harness built on objects"
                         EarlyStage()
@@ -699,7 +735,7 @@ private struct SkyIntro: HTML {
                         span(.class("flag")) { "your product." }
                     }
                     p(.class("answer")) {
-                        "Plug AI agents into your product today. Add tools, rules and whole features as you need them."
+                        "Start with an AI agent. Give it tools, set its limits and add features as you need them."
                     }
                 }
             }

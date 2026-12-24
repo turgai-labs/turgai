@@ -10,7 +10,7 @@
   --measure: 40rem;   /* about 65 characters of body text */
   --rail: 9rem;
   --gap: clamp(2rem, 5vw, 5rem);
-  /* one glass for the bar and, on phones, the text over the orbit */
+  /* On phones the article scrolls over the orbit. */
   --tech-glass: color-mix(in srgb, var(--canvas) 80%, transparent);
   --tech-glass-filter: saturate(1.8) blur(1.25rem);
   /* the idea page's night, for the last part */
@@ -32,24 +32,18 @@ body {
 }
 a:focus-visible { outline: 2px solid var(--signal-blue); outline-offset: 4px; border-radius: 2px; }
 
-/* the shared header, fixed, glass, no divider */
-/* the article's text scrolls right under the bar, so the bar's glass is more solid here than on the main page */
-.tech-bar {
-  position: fixed; z-index: 4; top: 0; left: 0; right: 0; border-bottom: 0; box-shadow: none;
-  background: var(--tech-glass); -webkit-backdrop-filter: var(--tech-glass-filter); backdrop-filter: var(--tech-glass-filter);
-}
+.tech-bar { position: fixed; z-index: 4; top: 0; left: 0; right: 0; }
 .tech-bar .wordmark { gap: .4375rem; }
 /* at night the bar is tinted and its words turn white, as the last part reaches it. The tint is a colour, the words
    flip at one point, and each follows the night's timeline alone (opacity and transform would hit Safari's stale
    drawing after a reload) */
 .tech-bar { --mark-ink: var(--ink); }
 .tech-bar .wordmark, .tech-bar .nav-link-active { color: var(--mark-ink); }
-.tech-bar::after { content: ""; position: absolute; inset: 0; z-index: -1; background-color: transparent; pointer-events: none; }
 @supports (animation-timeline: view()) {
-  .tech-bar::after { animation: tech-dusk linear both; animation-timeline: --t-night; animation-range: cover 40% cover 50%; }
-  .tech-bar { animation: tech-night linear both; animation-timeline: --t-night; animation-range: cover 40% cover 50%; }
+  .tech-bar::before { animation: tech-dusk linear both; animation-timeline: --t-night; animation-range: entry 80% entry 100%; }
+  .tech-bar { animation: tech-night linear both; animation-timeline: --t-night; animation-range: entry 80% entry 100%; }
 }
-@keyframes tech-dusk { to { background-color: color-mix(in srgb, var(--night) 85%, transparent); } }
+@keyframes tech-dusk { to { background-color: var(--night); } }
 @keyframes tech-night { to { --mark-ink: var(--night-ink); --link: var(--night-ink); --link-strong: #fff; } }
 .mark-bird { width: 1.5rem; height: 1.5rem; fill: currentColor; flex: none; }
 .app-nav-links .nav-link { white-space: nowrap; }
@@ -67,7 +61,7 @@ a:focus-visible { outline: 2px solid var(--signal-blue); outline-offset: 4px; bo
 }
 .tech h1 {
   margin: 0; max-width: 16ch;
-  font: 900 clamp(3rem, 5.6vw, 6rem)/.9 var(--font-ui); letter-spacing: -.06em; color: var(--ink);
+  font: 700 clamp(3rem, 5.6vw, 6rem)/1 var(--font-ui); letter-spacing: -.04em; color: var(--ink);
   text-wrap: balance;
 }
 .flag { position: relative; z-index: 0; display: inline-block; }
@@ -94,6 +88,8 @@ a:focus-visible { outline: 2px solid var(--signal-blue); outline-offset: 4px; bo
 .orbit text { font-family: var(--font-code); text-anchor: middle; }
 .orbit .path { fill: none; stroke: var(--o-line-strong); stroke-width: 1.5; stroke-dasharray: 2 9; stroke-linecap: round; }
 .orbit .spoke { stroke: var(--o-line); stroke-width: 1.5; }
+/* Turn around the local origin of the ship drawing. */
+.orbit .rocket { transform-origin: 0 0; }
 .orbit .pulse { fill: var(--message); }
 .orbit .halo { fill: color-mix(in srgb, var(--signal-yellow) 45%, transparent); }
 .orbit .flare { fill: none; stroke: var(--signal-yellow); stroke-width: 4; }
@@ -112,7 +108,6 @@ a:focus-visible { outline: 2px solid var(--signal-blue); outline-offset: 4px; bo
 .orbit { container-type: inline-size; }
 .orbit-drawing { position: absolute; inset: 0; }
 .orbit .ring { position: absolute; inset: 0; transform-origin: 50% 50%; will-change: transform; }
-.orbit .ring, .orbit .upright { animation-name: orbit-turn; animation-timing-function: linear; animation-iteration-count: infinite; }
 /* a planet: a dot placed by percentage, its names below, turned back so they stay upright */
 .orbit .planet { position: absolute; width: 0; height: 0; }
 .orbit .dot { position: absolute; width: 2.78cqw; height: 2.78cqw; translate: -50% -50%; border-radius: 50%; background: var(--o-ink); }
@@ -125,12 +120,11 @@ a:focus-visible { outline: 2px solid var(--signal-blue); outline-offset: 4px; bo
 }
 .orbit .names b { font-size: 2.41cqw; font-weight: 700; color: var(--o-ink); }
 .orbit .names i { font-size: 1.85cqw; font-style: normal; color: var(--o-muted); }
-@keyframes orbit-turn { to { transform: rotate(360deg); } }
 /* each piece appears once, as its part of the story comes in, and stays */
 @supports (animation-timeline: view()) {
-  .orbit .appear { animation: orbit-appear linear both; animation-range: entry 20% entry 80%; transform-box: fill-box; transform-origin: center; }
+  .orbit .appear { animation-range: entry 20% entry 80%; transform-box: fill-box; transform-origin: center; }
 }
-@keyframes orbit-appear { from { opacity: 0; scale: .6; } to { opacity: 1; scale: 1; } }
+@supports not (animation-timeline: view()) { .orbit .appear { animation: none; } }
 /* the night: as the last part's night rises past the orbit's middle, the orbit's ink, labels and lines turn light.
    The colours switch at one point (custom properties don't fade), on the night's timeline alone; colours are drawn
    from the page, so Safari's stale drawing after a reload can't hold an old one. The core stays dark, so its yellow
@@ -165,7 +159,7 @@ a:focus-visible { outline: 2px solid var(--signal-blue); outline-offset: 4px; bo
 .topic-body > :is(h2, p, ul, .status) { max-width: var(--measure); }
 .tech-topic h2 {
   margin: 0 0 1.6rem; max-width: 18ch;
-  font: 900 clamp(2.2rem, 4.6vw, 3.6rem)/.98 var(--font-ui); letter-spacing: -.05em; color: var(--ink);
+  font: 700 clamp(2.2rem, 4.6vw, 3.6rem)/1 var(--font-ui); letter-spacing: -.04em; color: var(--ink);
   text-wrap: balance;
 }
 /* a small note under a title, with an icon, for a name a reader may not know */
@@ -290,8 +284,7 @@ a:focus-visible { outline: 2px solid var(--signal-blue); outline-offset: 4px; bo
    that fills back into the dot as its journal is replayed. Coral stays for the crash, blue for the journal */
 .rc-obj { background: var(--signal-yellow); }
 .rc-recovering { opacity: 0; }
-.rc-recovering span { position: absolute; inset: 0; border-radius: 50%; border: 3px dashed var(--signal-yellow); box-sizing: border-box; animation: rc-spin 1.6s linear infinite; }
-@keyframes rc-spin { to { rotate: 1turn; } }
+.rc-recovering span { position: absolute; inset: 0; border-radius: 50%; border: 3px dashed var(--signal-yellow); box-sizing: border-box; }
 .rc-halo { background: var(--signal-yellow); opacity: 0; }
 .rc-broken {
   display: grid; place-items: center; border: 2px dashed var(--muted); box-sizing: border-box; opacity: 0;
@@ -314,28 +307,10 @@ a:focus-visible { outline: 2px solid var(--signal-blue); outline-offset: 4px; bo
   .rc-state { font-size: .8rem; } .rc-key { font-size: .7rem; } .rc-name { font-size: .9rem; }
 }
 
-/* writes 2-36%, crashes 40%, restarts 55%, drags the journal back 57-67%, replays fast 67-70%, runs on, resets 96-100% */
-.recovery :is(.rc-row, .rc-select, .rc-ghost, .rc-obj, .rc-recovering, .rc-halo, .rc-broken, .rc-state, .rc-pulse, .rc-status span) {
+/* These two paths depend on the journal's live container width and the reader's font size. */
+.recovery :is(.rc-ghost, .rc-pulse) {
   animation-duration: 13s; animation-iteration-count: infinite; animation-timing-function: ease-in-out;
 }
-.rc-obj { animation-name: rc-obj; } .rc-recovering { animation-name: rc-recovering; }
-@keyframes rc-recovering { 0%, 55% { opacity: 0; scale: .2; } 56%, 70.6% { opacity: 1; scale: 1; } 71.5%, 100% { opacity: 0; scale: 1; } }
- .rc-broken { animation-name: rc-broken; } .rc-halo { animation-name: rc-halo; }
-@keyframes rc-obj { 0%, 39% { opacity: 1; scale: 1; } 40% { opacity: 1; scale: 1.25; } 41.5%, 66.9% { opacity: 0; scale: .2; } 67% { opacity: 1; scale: .4; } 70.6%, 100% { opacity: 1; scale: 1; } }
-@keyframes rc-broken {
-  0%, 40.5% { opacity: 0; translate: 0 0; } 41.5% { opacity: 1; translate: -3px 0; } 42% { translate: 3px 0; } 42.5% { translate: -3px 0; }
-  43% { translate: 2px 0; } 43.5%, 54% { opacity: 1; translate: 0 0; } 55%, 100% { opacity: 0; translate: 0 0; }
-}
-@keyframes rc-halo { 0%, 66.5% { opacity: 0; scale: 1; } 67.5% { opacity: .45; scale: 1; } 74%, 100% { opacity: 0; scale: 2.8; } }
-.rc-s1 { animation-name: rc-s1; } .rc-s2 { animation-name: rc-s2; } .rc-s3 { animation-name: rc-s3; }
-@keyframes rc-s1 { 0%, 2% { opacity: 0; } 3.5%, 14% { opacity: 1; } 15.5%, 66.9% { opacity: 0; } 67%, 68.7% { opacity: 1; } 68.8%, 100% { opacity: 0; } }
-@keyframes rc-s2 { 0%, 14% { opacity: 0; } 15.5%, 26% { opacity: 1; } 27.5%, 68.7% { opacity: 0; } 68.8%, 70.5% { opacity: 1; } 70.6%, 100% { opacity: 0; } }
-@keyframes rc-s3 { 0%, 26% { opacity: 0; } 27.5%, 40% { opacity: 1; } 41.5%, 70.5% { opacity: 0; } 70.6%, 96% { opacity: 1; } 98%, 100% { opacity: 0; } }
-/* a journal line appears as its pulse lands, and stays through the crash */
-.rc-j1 { animation-name: rc-j1; } .rc-j2 { animation-name: rc-j2; } .rc-j3 { animation-name: rc-j3; }
-@keyframes rc-j1 { 0%, 9.9% { opacity: 0; } 10%, 96% { opacity: 1; } 98%, 100% { opacity: 0; } }
-@keyframes rc-j2 { 0%, 21.9% { opacity: 0; } 22%, 96% { opacity: 1; } 98%, 100% { opacity: 0; } }
-@keyframes rc-j3 { 0%, 33.9% { opacity: 0; } 34%, 96% { opacity: 1; } 98%, 100% { opacity: 0; } }
 /* each change travels from the dot to its journal line */
 .rc-p1 { --to: calc(54cqw - 1.1rem) -1.4rem; animation-name: rc-p1; }
 .rc-p2 { --to: calc(54cqw - 1.1rem) 1.4rem; animation-name: rc-p2; }
@@ -344,21 +319,11 @@ a:focus-visible { outline: 2px solid var(--signal-blue); outline-offset: 4px; bo
 @keyframes rc-p2 { 0%, 16.9% { opacity: 0; translate: 0 0; } 17% { opacity: 1; translate: 0 0; } 22% { opacity: 1; translate: var(--to); } 22.1%, 100% { opacity: 0; translate: var(--to); } }
 @keyframes rc-p3 { 0%, 28.9% { opacity: 0; translate: 0 0; } 29% { opacity: 1; translate: 0 0; } 34% { opacity: 1; translate: var(--to); } 34.1%, 100% { opacity: 0; translate: var(--to); } }
 /* after the restart: select all, lift a ghost, drag it left and drop it into the dot */
-.rc-select { animation-name: rc-select; } .rc-ghost { animation-name: rc-ghost; }
-@keyframes rc-select { 0%, 56.5% { opacity: 0; } 57.5%, 67% { opacity: 1; } 68%, 100% { opacity: 0; } }
+.rc-ghost { animation-name: rc-ghost; }
 @keyframes rc-ghost {
   0%, 59.9% { opacity: 0; translate: 0 0; scale: 1; } 60% { opacity: .95; translate: 0 0; scale: 1; } 61% { opacity: .95; translate: -.4rem -.4rem; scale: 1.03; }
   66% { opacity: .95; translate: calc(1.1rem - 54cqw) -1.4rem; scale: .12; } 67%, 100% { opacity: 0; translate: calc(1.1rem - 54cqw) -1.4rem; scale: .05; }
 }
-.rc-st1 { animation-name: rc-st1; } .rc-st2 { animation-name: rc-st2; } .rc-st3 { animation-name: rc-st3; } .rc-st4 { animation-name: rc-st4; }
-.rc-st5 { animation-name: rc-st5; } .rc-st6 { animation-name: rc-st6; } .rc-st7 { animation-name: rc-st7; }
-@keyframes rc-st1 { 0%, 39.9% { opacity: 1; } 40%, 100% { opacity: 0; } }
-@keyframes rc-st2 { 0%, 39.9% { opacity: 0; } 40%, 55.9% { opacity: 1; } 56%, 100% { opacity: 0; } }
-@keyframes rc-st3 { 0%, 55.9% { opacity: 0; } 56%, 66.9% { opacity: 1; } 67%, 100% { opacity: 0; } }
-@keyframes rc-st4 { 0%, 66.9% { opacity: 0; } 67%, 68.7% { opacity: 1; } 68.8%, 100% { opacity: 0; } }
-@keyframes rc-st5 { 0%, 68.7% { opacity: 0; } 68.8%, 70.5% { opacity: 1; } 70.6%, 100% { opacity: 0; } }
-@keyframes rc-st6 { 0%, 70.5% { opacity: 0; } 70.6%, 73.9% { opacity: 1; } 74%, 100% { opacity: 0; } }
-@keyframes rc-st7 { 0%, 73.9% { opacity: 0; } 74%, 97.9% { opacity: 1; } 98%, 100% { opacity: 0; } }
 /* without motion: after the replay, the trip desk's value beside the journal they came from */
 @media (prefers-reduced-motion: reduce) {
   .recovery * { animation: none !important; }
@@ -401,7 +366,7 @@ a:focus-visible { outline: 2px solid var(--signal-blue); outline-offset: 4px; bo
   align-self: flex-start; padding: .4rem .75rem; border-radius: 6px; transform: rotate(var(--ga3));
   font: 700 .8rem/1 var(--font-code); letter-spacing: .1em; text-transform: uppercase; color: #fff; background: var(--signal-coral);
 }
-.tech-end .big { margin: 0; max-width: min(60rem, 100%); font: 900 clamp(2.8rem, 8vw, 7.4rem)/.92 var(--font-ui); letter-spacing: -.055em; color: var(--ink); }
+.tech-end .big { margin: 0; max-width: min(60rem, 100%); font: 700 clamp(2.8rem, 8vw, 7.4rem)/1 var(--font-ui); letter-spacing: -.04em; color: var(--ink); }
 .tech-end .big .flag::before { background: var(--signal-coral); transform: rotate(var(--ga2)); }
 .tech-end .close { display: grid; gap: 1.2rem; max-width: 42rem; }
 .tech-end .close p { margin: 0; color: var(--ink); font-size: 1.2rem; line-height: 1.5; }
@@ -421,14 +386,15 @@ a:focus-visible { outline: 2px solid var(--signal-blue); outline-offset: 4px; bo
   .orbit { top: 4.5rem; right: 50%; translate: 50% 0; width: min(84vw, 38svh); }
   .tech { padding-top: calc(4.5rem + min(84vw, 38svh)); margin-left: 0; }
   .tech-footer { margin-left: 0; }
-  /* the text scrolls over the orbit on the same glass as the top bar */
+  /* Keep the article readable as it passes over the diagram. */
   .tech-topic {
     background: var(--tech-glass); -webkit-backdrop-filter: var(--tech-glass-filter); backdrop-filter: var(--tech-glass-filter);
   }
   /* a small clear window before each part, where the orbit shows what the part adds */
   .window { display: block; height: 28svh; }
   .tech-night { margin-top: 28svh; }
-  .tech-end { margin-left: 0; }
+  .tech-end, .tech-night .tech-footer { background: var(--night); }
+  .tech-end { margin: calc(4.5rem + min(84vw, 38svh)) 0 0; padding-top: 1.5rem; }
   /* gentle snapping: it settles on a window or on a part's start only when you stop near one */
   html { scroll-snap-type: y proximity; }
   .window { scroll-snap-align: start; scroll-margin-top: 4.5rem; }

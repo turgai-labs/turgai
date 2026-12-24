@@ -1,3 +1,4 @@
+import BlinkWeb
 import Elementary
 import Foundation
 
@@ -35,6 +36,13 @@ struct TechPage: HTMLDocument {
         link(
             .href("../apple-touch-icon.png"), .init(name: "rel", value: "apple-touch-icon"),
             .init(name: "sizes", value: "180x180"))
+        style {
+            for animation in RecoveryMotion.all { animation }
+            Orbit.arrival
+            Orbit.flare
+            for animation in Orbit.signals { animation }
+            for animation in Orbit.turns { animation }
+        }
         HTMLRaw("<style>\n\(styles)\n\(angles.css)\n\(Orbit.css)\n</style>")
     }
 
@@ -396,6 +404,12 @@ struct Orbit: HTML {
             rockets: [Rocket(from: 0, to: 1, seconds: 20, appears: .behaviors)]),
     ]
 
+    static let arrival = PageAnimation(over: .seconds(1), playing: .scrolling(ScrollSection("t-objects"))) {
+        $0.opacity(Track<Opacity>(0).linear(to: 1, over: .seconds(1)))
+            .scale(Track<Scale>(0.6).linear(to: 1, over: .seconds(1)))
+    }
+    static let turns = rings.map { RecoveryMotion.turn(over: .seconds($0.seconds)) }
+
     /// Layers, bottom to top: the paths and the product boundary; one layer per ring, which the GPU turns whole
     /// (its spokes, pulses and rockets drawn in it, its planets and their names as HTML on it); then the
     /// permission ring and the core. Turning a ring this way redraws nothing: inside a single SVG it would
@@ -418,7 +432,6 @@ struct Orbit: HTML {
     }
 
     /// Each part of the story names a scroll timeline; everything the orbit adds for it follows that timeline.
-    /// The selectors outrank `.orbit .appear`, whose `animation` shorthand would otherwise reset the timeline.
     static var css: String {
         // the parts' timelines, and the night's, which the top bar follows
         let names = (TechTopic.allCases.map { "--t-\($0.rawValue)" } + ["--t-night"]).joined(separator: ", ")
@@ -428,12 +441,24 @@ struct Orbit: HTML {
     }
 
     private static func appear(_ step: TechTopic, _ content: String) -> String {
-        "<g class=\"appear a-\(step.rawValue)\">\(content)</g>"
+        MotionGroup.wrap(content, in: arrival, classes: "appear a-\(step.rawValue)")
     }
 
-    /// A tiny rocket that leaves one planet, flies an arc inside the ring to another, fades out and starts again.
-    /// It lives in the ring's group, so it turns with the ring and always flies between the same two planets.
-    private static func rocket(on ring: Ring, _ rocket: Rocket) -> String {
+    static let flare = broadcast(radius: 52, growth: 68, opacity: 0.7, end: 1920, period: 3200)
+    static let signals = rings.flatMap { ring in
+        ring.planets.map { pulse(to: position(of: $0, on: ring)) } + ring.rockets.map { flight(on: ring, $0) }
+    }
+
+    private static func pulse(to target: Point) -> PageAnimation {
+        let duration = Length.milliseconds(2600)
+        let from = Blink.Point(x: centre.x, y: centre.y)
+        let to = Blink.Point(x: target.x, y: target.y)
+        return PageAnimation(over: duration) { $0.offset(Track(from).linear(to: to, over: duration)) }
+    }
+
+    /// The rocket follows a quadratic arc and faces along its tangent. Use a
+    /// small fixed set of stops instead of sampling every frame of a 20s loop.
+    private static func flight(on ring: Ring, _ rocket: Rocket) -> PageAnimation {
         let c = centre
         func point(_ degrees: Double, _ radius: Double) -> Point {
             Point(x: c.x + radius * cos(degrees * .pi / 180), y: c.y + radius * sin(degrees * .pi / 180))
@@ -445,20 +470,45 @@ struct Orbit: HTML {
         let start = point(a, ring.radius)
         let end = point(b, ring.radius)
         let bend = point(middle, ring.radius * rocket.bend)
-        let f = { (v: Double) in String(format: "%.1f", v) }
-        let path = "M\(f(start.x)) \(f(start.y))Q\(f(bend.x)) \(f(bend.y)) \(f(end.x)) \(f(end.y))"
-        let timing = "dur=\"\(rocket.seconds)s\" repeatCount=\"indefinite\""
+        let ms = Int(rocket.seconds * 1000)
+        var path = Track(Blink.Point(x: start.x, y: start.y))
+        var heading = atan2(bend.y - start.y, bend.x - start.x)
+        var turn = Track(Angle.degrees(heading * 180 / .pi))
+        let steps = 24
+        let arc = path.move(to: Blink.Point(x: end.x, y: end.y), through: Blink.Point(x: bend.x, y: bend.y), over: .seconds(1))
+        var previous = path.start
+        var distance = 0.0
+        let stops = (1...steps).map { step in
+            let t = Double(step) / Double(steps)
+            let point = arc.value(at: .seconds(t))
+            distance += hypot(point.x - previous.x, point.y - previous.y)
+            previous = point
+            let dx = (1 - t) * (bend.x - start.x) + t * (end.x - bend.x)
+            let dy = (1 - t) * (bend.y - start.y) + t * (end.y - bend.y)
+            let change = atan2(dy, dx) - heading
+            heading += atan2(sin(change), cos(change))
+            return (point, Angle.degrees(heading * 180 / .pi), distance)
+        }
+        // Keep speed constant even where the arc bends most sharply.
+        var elapsed = 0
+        for (point, angle, travelled) in stops {
+            let time = Int((Double(ms * 750) * travelled / distance).rounded())
+            let interval = Length.microseconds(time - elapsed)
+            path = path.linear(to: point, over: interval)
+            turn = turn.linear(to: angle, over: interval)
+            elapsed = time
+        }
+        let fade = track(Opacity.unseen, [(ms * 6 / 100, 1), (ms * 68 / 100, 1), (ms * 3 / 4, 0)], curve: .linear)
+        return PageAnimation(over: .milliseconds(ms)) { $0.offset(path).rotation(turn).opacity(fade) }
+    }
+
+    private static func rocket(on ring: Ring, _ rocket: Rocket) -> String {
         let ship =
             "<path class=\"rocket-flame\" d=\"M-15 -4L-28 0L-15 4Z\"/>"
             + "<path class=\"rocket-fin\" d=\"M-9 -6L-18 -14L-15 -5ZM-9 6L-18 14L-15 5Z\"/>"
             + "<path class=\"rocket-body\" d=\"M18 0C10 -9 -8 -9 -15 -6L-15 6C-8 9 10 9 18 0Z\"/>"
             + "<circle class=\"rocket-window\" cx=\"5\" cy=\"0\" r=\"3.4\"/>"
-        return appear(
-            rocket.appears,
-            "<g class=\"motion\"><g opacity=\"0\">\(ship)"
-                + "<animateMotion \(timing) path=\"\(path)\" rotate=\"auto\" keyPoints=\"0;1;1\" keyTimes=\"0;0.75;1\" calcMode=\"linear\"/>"
-                + "<animate attributeName=\"opacity\" values=\"0;1;1;0;0\" keyTimes=\"0;0.06;0.68;0.75;1\" \(timing)/></g></g>"
-        )
+        return appear(rocket.appears, MotionGroup.wrap(ship, in: flight(on: ring, rocket), classes: "motion rocket"))
     }
 
     private static func position(of planet: Planet, on ring: Ring) -> Point {
@@ -477,23 +527,28 @@ struct Orbit: HTML {
                 let at = position(of: planet, on: ring)
                 let x = String(format: "%.1f", at.x)
                 let y = String(format: "%.1f", at.y)
-                let lead = String(format: "%.1f", Double(index) * 0.7 + Double(offset) * 0.9)
+                let lead = Double(index) * 0.7 + Double(offset) * 0.9
                 return appear(
                     ring.pathAppears,
                     "<line class=\"spoke\" x1=\"\(c.x)\" y1=\"\(c.y)\" x2=\"\(x)\" y2=\"\(y)\"/>"
-                        + "<g class=\"motion\"><circle class=\"pulse\" r=\"6\"><animateMotion dur=\"2.6s\" begin=\"-\(lead)s\" repeatCount=\"indefinite\" path=\"M\(c.x) \(c.y)L\(x) \(y)\"/></circle></g>"
+                        + MotionGroup.wrap("<circle class=\"pulse\" r=\"6\"/>", in: pulse(to: at), delay: -lead, classes: "motion")
                 )
             }.joined() + ring.rockets.map { rocket(on: ring, $0) }.joined()
         let planets = ring.planets.map { planet in
             let (left, top) = percent(position(of: planet, on: ring))
-            return "<div class=\"planet appear a-\(ring.planetsAppear.rawValue)\" style=\"left:\(left);top:\(top)\">"
-                + "<span class=\"dot t-\(planet.tone.rawValue)\"></span>"
-                + "<div class=\"upright\" style=\"animation-duration:\(ring.seconds)s;animation-direction:\(back)\">"
-                + "<div class=\"names appear a-\(ring.namesAppear.rawValue)\"><b>\(planet.name.escapedForMarkup)</b><i>\(planet.note.escapedForMarkup)</i></div>"
-                + "</div></div>"
+            return div(.class("planet appear a-\(ring.planetsAppear.rawValue)"), .animated(arrival), .style("left:\(left);top:\(top)")) {
+                span(.class("dot t-\(planet.tone.rawValue)")) {}
+                div(.class("upright"), .animated(turns[index]), .style("animation-direction:\(back)")) {
+                    div(.class("names appear a-\(ring.namesAppear.rawValue)"), .animated(arrival)) {
+                        b { planet.name }
+                        i { planet.note }
+                    }
+                }
+            }.render()
         }.joined()
-        return "<div class=\"ring\" style=\"animation-duration:\(ring.seconds)s;animation-direction:\(direction)\">"
-            + svg(lines) + planets + "</div>"
+        return div(.class("ring"), .animated(turns[index]), .style("animation-direction:\(direction)")) {
+            HTMLRaw(svg(lines) + planets)
+        }.render()
     }
 
     /// Under the rings: each ring's path, and the product's boundary round everything.
@@ -518,9 +573,7 @@ struct Orbit: HTML {
                 + "<text class=\"gate-label\" x=\"\(c.x)\" y=\"\(c.y - 116)\">permissions</text>")
         let core =
             "<circle class=\"halo\" cx=\"\(c.x)\" cy=\"\(c.y)\" r=\"78\"/>"
-            + "<g class=\"motion\"><circle class=\"flare\" cx=\"\(c.x)\" cy=\"\(c.y)\" r=\"52\">"
-            + "<animate attributeName=\"r\" values=\"52;120;120\" keyTimes=\"0;0.6;1\" dur=\"3.2s\" repeatCount=\"indefinite\"/>"
-            + "<animate attributeName=\"opacity\" values=\"0.7;0;0\" keyTimes=\"0;0.6;1\" dur=\"3.2s\" repeatCount=\"indefinite\"/></circle></g>"
+            + MotionGroup.wrap("<circle class=\"flare\" cx=\"\(c.x)\" cy=\"\(c.y)\" r=\"52\"/>", in: flare, classes: "motion broadcast")
             + "<circle class=\"core\" cx=\"\(c.x)\" cy=\"\(c.y)\" r=\"52\"/>"
             + "<text class=\"core-label\" x=\"\(c.x)\" y=\"\(c.y + 8)\">core</text>"
         return permissions + core
@@ -710,12 +763,11 @@ private struct TechIntro: HTML {
                 "Everything in Turgai "
                 span(.class("nowrap")) {
                     span(.class("flag")) { "is an object" }
-                    ","
+                    "."
                 }
-                " run by a small core."
             }
             p(.class("lede")) {
-                "Agents, the tools they use, the rules a business sets and the parts of a product all run in Turgai as objects, each owning its state and working with the others by exchanging messages. You run the core where you choose, and you decide which models it uses and what every part may do."
+                "An agent, a tool and an approval rule each keep their own state. They work together by exchanging messages. You choose where the core runs, which models it uses and what each object can do."
             }
         }
     }
@@ -769,12 +821,12 @@ private struct RecoveryJournal: HTML {
         }
         for slot in 0..<3 { span(.class("rc-slot rc-right rc-y\(slot)")) {} }
         for (index, entry) in entries.enumerated() {
-            span(.class("rc-row rc-entry rc-right rc-y\(index) rc-j\(index + 1)")) {
+            span(.class("rc-row rc-entry rc-right rc-y\(index) rc-j\(index + 1)"), .animated(RecoveryMotion.entries[index])) {
                 span(.class("rc-n")) { "\(index + 1)" }
                 entry
             }
         }
-        span(.class("rc-select")) {}
+        span(.class("rc-select"), .animated(RecoveryMotion.selection)) {}
         div(.class("rc-ghost")) {
             for (index, entry) in entries.enumerated() {
                 span {
@@ -792,13 +844,13 @@ private struct RecoveryObject: HTML {
     let statuses: [String]
 
     var body: some HTML {
-        span(.class("rc-halo")) {}
-        span(.class("rc-obj")) {}
-        span(.class("rc-recovering")) { span {} }
-        span(.class("rc-broken")) { "✕" }
+        span(.class("rc-halo"), .animated(RecoveryMotion.halo)) {}
+        span(.class("rc-obj"), .animated(RecoveryMotion.object)) {}
+        span(.class("rc-recovering"), .animated(RecoveryMotion.recovering)) { span(.animated(RecoveryMotion.spin)) {} }
+        span(.class("rc-broken"), .animated(RecoveryMotion.broken)) { "✕" }
         span(.class("rc-name")) { "trip desk" }
         for (index, change) in changes.enumerated() {
-            span(.class("rc-state rc-s\(index + 1)")) {
+            span(.class("rc-state rc-s\(index + 1)"), .animated(RecoveryMotion.states[index])) {
                 span(.class("rc-key")) { change.trip }
                 " "
                 b { change.state }
@@ -806,7 +858,7 @@ private struct RecoveryObject: HTML {
         }
         for index in changes.indices { span(.class("rc-pulse rc-p\(index + 1)")) {} }
         p(.class("rc-status")) {
-            for (index, status) in statuses.enumerated() { span(.class("rc-st\(index + 1)")) { status } }
+            for (index, status) in statuses.enumerated() { span(.class("rc-st\(index + 1)"), .animated(RecoveryMotion.statuses[index])) { status } }
         }
     }
 }
