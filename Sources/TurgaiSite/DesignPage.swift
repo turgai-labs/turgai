@@ -1,5 +1,6 @@
 import Elementary
 import Foundation
+import ImageIO
 import TurgaiDesign
 
 /// The design book, at /design/: the apps' design system, its values read from TurgaiDesign, and
@@ -19,6 +20,34 @@ enum DesignBook {
     }
 }
 
+/// Read just the PNG metadata while building the book. The browser can lay out
+/// each figure before it requests the screenshot, including in hidden size panels.
+struct RecordedPicture {
+    let path: String
+    let width: Int
+    let height: Int
+
+    init(_ file: String, in shown: URL) throws {
+        path = "\(Recorded.path)/\(file)"
+        let url = shown.appending(path: file)
+        guard FileManager.default.fileExists(atPath: url.path) else { throw NotRecorded(path: path) }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int
+        else { throw CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: url.path]) }
+        self.width = width
+        self.height = height
+    }
+
+    func image(alt: String) -> img {
+        img(
+            .src(path), .alt(alt),
+            .init(name: "width", value: String(width)), .init(name: "height", value: String(height)),
+            .init(name: "loading", value: "lazy"), .init(name: "decoding", value: "async"))
+    }
+}
+
 /// The pictures the screen tests record on an iPhone, as the book shows them.
 enum Recorded {
     /// Where the tests keep them: beside this package's sources.
@@ -31,7 +60,7 @@ enum Recorded {
 
     /// Each picture the book shows, by name: its path from the page, in `shown`. One that isn't
     /// recorded stops the book being written.
-    static func pictures(in shown: URL) throws -> [String: String] {
+    static func pictures(in shown: URL) throws -> [String: RecordedPicture] {
         var named: [String: (suite: String, file: String)] = [:]
         for role in TypeRole.all {
             named["type-\(role.id)"] = ("DesignSystemPictures", "types.\(role.id)-\(mainDevice)")
@@ -53,10 +82,7 @@ enum Recorded {
             named["\(screen)-measured"] = ("SpaceScreenTests", "\(screen).narrow-measured")
         }
         return try named.mapValues { picture in
-            let path = "\(Recorded.path)/\(picture.suite)/\(picture.file).png"
-            guard FileManager.default.fileExists(atPath: shown.deletingLastPathComponent().appending(path: path).path)
-            else { throw NotRecorded(path: path) }
-            return path
+            try RecordedPicture("\(picture.suite)/\(picture.file).png", in: shown)
         }
     }
 }
@@ -76,7 +102,7 @@ struct DeviceLooks {
 /// A screen as it's looked at: how, and its picture's path from the page.
 struct ScreenLook {
     let name: String
-    let path: String
+    let picture: RecordedPicture
 }
 
 extension Recorded {
@@ -93,8 +119,11 @@ extension Recorded {
     /// in the book without the book being told of it. The spaces first.
     static func screens(in shown: URL) throws -> [RecordedScreen] {
         let suite = "SpaceScreenTests"
-        let files = Set(try FileManager.default.contentsOfDirectory(atPath: shown.appending(path: suite).path))
-        let tests = Set(files.compactMap { file in file.split(separator: ".").first.map(String.init) })
+        let names = try FileManager.default.contentsOfDirectory(atPath: shown.appending(path: suite).path)
+        let files = try Dictionary(uniqueKeysWithValues: names.filter { $0.hasSuffix(".png") }.map { name in
+            (name, try RecordedPicture("\(suite)/\(name)", in: shown))
+        })
+        let tests = Set(files.keys.compactMap { file in file.split(separator: ".").first.map(String.init) })
         return tests.sorted { first, second in first == "theSpaces" || (second != "theSpaces" && first < second) }
             .compactMap { test in
                 let sizes = windows.flatMap { window, name in drawn(test, at: window, named: name, in: files) }
@@ -104,13 +133,13 @@ extension Recorded {
 
     /// `test`'s pictures at `window`: as it is, then each thing it's drawn showing on top, as
     /// `narrow-conversation` names it.
-    private static func drawn(_ test: String, at window: String, named name: String, in files: Set<String>)
+    private static func drawn(_ test: String, at window: String, named name: String, in files: [String: RecordedPicture])
         -> [DeviceLooks]
     {
         let prefix = "\(test).\(window)-"
         let looked = Recorded.looks.dropFirst().map { $0.0 }
         let showing = Set(
-            files.compactMap { file -> String? in
+            files.keys.compactMap { file -> String? in
                 guard file.hasPrefix(prefix), file.hasSuffix(".png") else { return nil }
                 var rest = "-" + file.dropFirst(prefix.count).dropLast(".png".count)
                 if let look = looked.first(where: { rest.hasSuffix($0) }) { rest.removeLast(look.count) }
@@ -119,15 +148,12 @@ extension Recorded {
         return ([window] + showing.sorted().map { "\(window)-\($0)" }).compactMap { key in
             let looks = Recorded.looks.compactMap { suffix, look -> ScreenLook? in
                 let file = "\(test).\(key)\(suffix).png"
-                return files.contains(file) ? ScreenLook(name: look, path: "\(path)/\(suite(of: file))") : nil
+                return files[file].map { ScreenLook(name: look, picture: $0) }
             }
             let label = key == window ? name : "\(name), \(key.dropFirst(window.count + 1)) on top"
             return looks.isEmpty ? nil : DeviceLooks(device: label, looks: looks)
         }
     }
-
-    /// Where a screen's picture `file` is kept, from the pictures' folder.
-    private static func suite(of file: String) -> String { "SpaceScreenTests/\(file)" }
 
     /// A test's name as words: `aTasksPage`, "A tasks page".
     private static func title(of test: String) -> String {
@@ -149,7 +175,7 @@ struct NotRecorded: Error, CustomStringConvertible {
 /// apps' screens, as the tests record them.
 struct BookPage: HTMLDocument {
     let styles: String
-    let pictures: [String: String]
+    let pictures: [String: RecordedPicture]
     let screens: [RecordedScreen]
 
     var title: String { "Turgai — Design" }
@@ -235,7 +261,7 @@ struct SizeShots: HTML {
         div(.class("flow")) {
             for look in size.looks {
                 figure(.class("shot")) {
-                    img(.src(look.path), .alt("\(size.device), \(look.name.lowercased())"))
+                    look.picture.image(alt: "\(size.device), \(look.name.lowercased())")
                     figcaption {
                         b { look.name }
                         span { size.device }
@@ -316,7 +342,7 @@ struct SwatchCard: HTML {
 /// A part text plays: its name and how it's set, a sample as the apps set it, its job.
 struct TypeRow: HTML {
     let role: TypeRole
-    let picture: String
+    let picture: RecordedPicture?
 
     var body: some HTML {
         div(.class("type-row")) {
@@ -324,7 +350,7 @@ struct TypeRow: HTML {
                 b { role.name }
                 span { "\(role.styleName) · \(role.weightName)\(role.capitals ? " · Capitals" : "")" }
             }
-            div(.class("type-sample")) { img(.src(picture), .alt(role.name)) }
+            div(.class("type-sample")) { picture?.image(alt: role.name) }
             p { role.use }
         }
     }
@@ -332,7 +358,7 @@ struct TypeRow: HTML {
 
 /// Every part text plays, set as the apps set it.
 struct TypeSection: HTML {
-    let pictures: [String: String]
+    let pictures: [String: RecordedPicture]
 
     var body: some HTML {
         section(.class("sec")) {
@@ -341,7 +367,7 @@ struct TypeSection: HTML {
                 "The parts text plays, each set once on a platform text style, so it grows with the person's text size. A view says which part its text plays, never a size."
             }
             div(.class("type")) {
-                for role in TypeRole.all { TypeRow(role: role, picture: pictures["type-\(role.id)"] ?? "") }
+                for role in TypeRole.all { TypeRow(role: role, picture: pictures["type-\(role.id)"]) }
             }
         }
     }
@@ -377,7 +403,7 @@ struct SpaceStepRow: HTML {
 
 /// The grid: a grid's columns and cells, with its numbers worked out from the design system.
 struct GridSection: HTML {
-    let pictures: [String: String]
+    let pictures: [String: RecordedPicture]
 
     var body: some HTML {
         section(.class("sec")) {
@@ -385,11 +411,11 @@ struct GridSection: HTML {
             p(.class("sec-lede")) { GridNumbers.lede }
             div(.class("samples")) {
                 figure {
-                    img(.src(pictures["theSpaces"] ?? ""), .alt("The spaces"))
+                    pictures["theSpaces"]?.image(alt: "The spaces")
                     figcaption { "The spaces, as the app shows them in a window 402 points wide." }
                 }
                 figure {
-                    img(.src(pictures["theSpaces-measured"] ?? ""), .alt("The spaces, measured"))
+                    pictures["theSpaces-measured"]?.image(alt: "The spaces, measured")
                     figcaption { "Its measures: the margins, each block's padding, a line every 4 points." }
                 }
             }
@@ -418,7 +444,7 @@ enum GridNumbers {
 
 /// The widget: its four sizes, each with the parts it shows.
 struct WidgetsSection: HTML {
-    let pictures: [String: String]
+    let pictures: [String: RecordedPicture]
 
     var body: some HTML {
         section(.class("sec")) {
@@ -436,15 +462,15 @@ struct WidgetsSection: HTML {
 /// A widget of one size: as it is, and its padding shaded.
 struct WidgetFigures: HTML {
     let size: WidgetSize
-    let pictures: [String: String]
+    let pictures: [String: RecordedPicture]
 
     var body: some HTML {
         figure {
-            img(.src(pictures["widget-\(size.rawValue)"] ?? ""), .alt(size.rawValue))
+            pictures["widget-\(size.rawValue)"]?.image(alt: size.rawValue)
             figcaption { size.rawValue.capitalized }
         }
         figure {
-            img(.src(pictures["widget-\(size.rawValue)-measured"] ?? ""), .alt("\(size.rawValue), measured"))
+            pictures["widget-\(size.rawValue)-measured"]?.image(alt: "\(size.rawValue), measured")
             figcaption { "\(size.rawValue.capitalized), its padding shaded" }
         }
     }
@@ -452,7 +478,7 @@ struct WidgetFigures: HTML {
 
 /// How a screen is arranged: the grid every screen hangs on, and its parts, as the apps draw them.
 struct LayoutSection: HTML {
-    let pictures: [String: String]
+    let pictures: [String: RecordedPicture]
 
     var body: some HTML {
         section(.class("sec")) {
@@ -463,11 +489,11 @@ struct LayoutSection: HTML {
             LayoutRules()
             div(.class("samples")) {
                 figure {
-                    img(.src(pictures["aTask"] ?? ""), .alt("A task's page"))
+                    pictures["aTask"]?.image(alt: "A task's page")
                     figcaption { "A task's page: its title, a line under it, its facts as a list, what can be done." }
                 }
                 figure {
-                    img(.src(pictures["aTask-measured"] ?? ""), .alt("A task's page, measured"))
+                    pictures["aTask-measured"]?.image(alt: "A task's page, measured")
                     figcaption { "Its measures." }
                 }
             }
@@ -505,7 +531,7 @@ struct LayoutRules: HTML {
 
 /// The elements, as the apps draw them.
 struct ElementsSection: HTML {
-    let pictures: [String: String]
+    let pictures: [String: RecordedPicture]
 
     var body: some HTML {
         section(.class("sec")) {
@@ -514,22 +540,22 @@ struct ElementsSection: HTML {
             p(.class("sec-lede")) { "Behind every screen, in the shown space's colour." }
             div(.class("fields")) {
                 for hue in SpaceHue.allCases {
-                    img(.src(pictures["field-\(hue)"] ?? ""), .alt("The field, \(hue)"))
+                    pictures["field-\(hue)"]?.image(alt: "The field, \(hue)")
                 }
             }
             h3 { "Stamps" }
             p(.class("sec-lede")) { "A space's initial on its colour, filled while it's shown; a person's on yellow." }
-            img(.src(pictures["stamps"] ?? ""), .alt("Stamps"))
+            pictures["stamps"]?.image(alt: "Stamps")
             h3 { "The primary pill" }
-            img(.src(pictures["pill"] ?? ""), .alt("The primary pill"))
+            pictures["pill"]?.image(alt: "The primary pill")
             h3 { "Nothing to show" }
             p(.class("sec-lede")) {
                 "Where something would be shown: waiting for it, nothing there yet, or what can't be shown and why, in the server's words."
             }
             div(.class("fields")) {
-                img(.src(pictures["loading"] ?? ""), .alt("Waiting for it"))
-                img(.src(pictures["empty"] ?? ""), .alt("Nothing there yet"))
-                img(.src(pictures["error"] ?? ""), .alt("What can't be shown, and why"))
+                pictures["loading"]?.image(alt: "Waiting for it")
+                pictures["empty"]?.image(alt: "Nothing there yet")
+                pictures["error"]?.image(alt: "What can't be shown, and why")
             }
         }
     }

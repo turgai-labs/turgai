@@ -1,0 +1,59 @@
+/* Texture: textures drawn live, the highlighter's stroke, glass over the app, touch cues as pulses. */
+#texture {
+  .set figcaption em { display: block; font-style: normal; font-weight: 700; margin-top: 6px; }
+  .wd { width: 343px; height: 165.5px; }
+  .wd .lb { font: 700 14px/20px "Geist B"; letter-spacing: .06em; opacity: .7; }
+  .wd b { font: 700 34px/40px "Geist B"; letter-spacing: -.03em; margin-top: 4px; }
+  .wd small { font: 400 14px/20px "Geist B"; opacity: .75; }
+  .wd .pt { margin-top: auto; display: flex; gap: 8px; }
+  .dot { width: 18px; height: 18px; border-radius: 50%; box-sizing: border-box; display: block; }
+  .dot.f { background: #182C3B; }
+  .dot.o { border: 2px solid #182C3B; opacity: .45; }
+  .dot.ring { border: 2px solid #FFD340; display: grid; place-items: center; }
+  .dot.ring i { width: 8px; height: 8px; border-radius: 50%; background: #FFD340; display: block; }
+  .ground { padding: 16px; background: #E2DFD6; }
+
+  /* the swatches: each texture drawn with its own technique */
+  .sw { width: 200px; height: 150px; position: relative; overflow: hidden; display: flex; align-items: flex-end; padding: 14px; box-sizing: border-box; font: 700 17px/22px "Geist B"; }
+  .sw.flat, .sw.grain { background: #FFD340; }
+  .sw.glass { background-position: center; background-size: cover; }
+  .sw.glass span { position: absolute; inset: 30px 20px 20px 20px; background: rgba(255, 255, 255, .18); backdrop-filter: blur(28px) saturate(1.4); -webkit-backdrop-filter: blur(28px) saturate(1.4); border-radius: 16px; display: flex; align-items: flex-end; padding: 12px; color: #fff; }
+  .sw.soft { background: #EFEDE6; }
+  .sw.soft span { position: absolute; inset: 34px 40px; border-radius: 20px; background: #EFEDE6; box-shadow: 8px 8px 16px rgba(0, 0, 0, .12), -8px -8px 16px rgba(255, 255, 255, .9); display: flex; align-items: center; justify-content: center; font-weight: 400; opacity: .9; }
+  .sw.grain::before { content: ""; position: absolute; inset: 0; background: url(../assets/concept/texture-noise.svg); opacity: .35; mix-blend-mode: multiply; }
+  .sw.over { background: #fff; }
+  .sw.over i { position: absolute; width: 100px; height: 100px; border-radius: 50%; mix-blend-mode: multiply; }
+  .sw.over span, .sw.grain span { position: relative; }
+
+  /* the highlighter: a real stroke, ours made regular, and on words */
+  .strokes { margin-top: 5cqh; align-items: flex-end; }
+  img.stroke-photo { height: 110px; width: auto; display: block; }
+  .bands { width: 550px; padding: 18px 0; background: #10161B; display: grid; place-items: center; }
+  .bands > div { display: flex; flex-direction: column; gap: 10px; }
+  .bands > div > div { height: 1em; font-size: 22px; background: #FFD340; }
+  .hp { width: 343px; background: #fff; padding: 20px; box-sizing: border-box; font: 400 17px/28px "Geist B"; isolation: isolate; }
+  .hl { position: relative; isolation: isolate; white-space: nowrap; }
+  .hl::before {
+    content: ""; position: absolute; inset: .14em -.24em .02em -.24em; z-index: -1; mix-blend-mode: multiply; clip-path: var(--clip);
+    background: linear-gradient(90deg, color-mix(in srgb, #FFD340 100%, #E0A800 12%) 0, #FFD340 .6em, #FFD340 calc(100% - .6em), color-mix(in srgb, #FFD340 100%, #E0A800 12%) 100%);
+  }
+
+  /* glass over the app */
+  .glass { gap: 20px; flex-wrap: nowrap; }
+  .glass-scr { width: 375px; height: 420px; position: relative; overflow: hidden; flex: none; }
+  .glass-scr .app { position: absolute; inset: 0; background-position: center; background-size: cover; }
+  .pan { position: absolute; left: 8px; right: 8px; top: 8px; bottom: 120px; border-radius: 31px; padding: 20px; box-sizing: border-box; color: #fff; backdrop-filter: blur(28px) saturate(1.4); -webkit-backdrop-filter: blur(28px) saturate(1.4); }
+  .pan h4 { font: 700 34px/40px "Geist B"; letter-spacing: -.03em; margin: 0 0 8px; }
+  .pan p { font: 400 17px/24px "Geist B"; margin: 0 0 6px; }
+  .pan small { font: 400 14px/20px "Geist B"; opacity: .8; }
+
+  /* touch: pulses, and where a finger meets a thing */
+  .wv { background: #fff; padding: 16px; }
+  .wv svg { display: block; }
+  .wv.sm { padding: 8px 0 0; background: none; }
+  .mo { position: relative; padding: 16px; background: #E2DFD6; }
+  .tp { position: absolute; width: 44px; height: 44px; border-radius: 50%; border: 2px solid #182C3B; background: rgba(24, 44, 59, .12); transform: translate(-50%, -50%); opacity: .5; }
+  .picker { justify-content: center; gap: 2px; }
+  .picker div { font: 400 17px/24px "Geist B"; opacity: .45; font-feature-settings: "tnum"; }
+  .picker div.now { font: 700 34px/40px "Geist B"; opacity: 1; }
+}

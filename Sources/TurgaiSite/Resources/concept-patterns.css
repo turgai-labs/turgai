@@ -1,0 +1,16 @@
+/* Patterns: each state as its principle and rule, the pattern alone, and the pattern on a thing. */
+#patterns {
+  .st { display: grid; grid-template-columns: minmax(0, 34ch) 343px 375px; gap: 40px; align-items: start; }
+  figcaption { font: 400 14px/20px "Geist B"; margin-top: 10px; opacity: .8; max-width: 320px; }
+  .q { font: 400 17px/26px "Geist B"; margin: 6px 0 28px; }
+  .rule { font: 700 24px/30px "Geist B"; letter-spacing: -.02em; margin: 6px 0 0; }
+  .pbox { width: 343px; height: 165.5px; background: #fff; display: flex; align-items: center; justify-content: center; }
+  .ebox { width: 343px; padding: 16px; flex: none; background: #E2DFD6; }
+  .wd { position: relative; }
+  .wd .lb { font: 700 14px/20px "Geist B"; letter-spacing: .04em; text-transform: uppercase; opacity: .7; }
+  .wd b { font: 700 24px/28px "Geist B"; letter-spacing: -.02em; margin-top: 4px; }
+  .wd small { font: 400 14px/20px "Geist B"; opacity: .75; }
+  .wd .pt { margin-top: auto; }
+  .mk { position: absolute; right: -4px; top: -4px; width: 16px; height: 16px; border-radius: 50%; background: #FFD340; }
+  @media (max-width: 1100px) { .st { grid-template-columns: 1fr; } }
+}

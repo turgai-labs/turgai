@@ -1,0 +1,12 @@
+/* Controls: each old control as it was drawn, beside what the check says about it. */
+#controls {
+  .old { display: grid; grid-template-columns: minmax(0, 560px) minmax(0, 52ch); gap: 48px; align-items: start; }
+  .old img { max-width: 560px; max-height: 300px; width: auto; display: block; border-radius: 8px; }
+  .old figcaption { font: 400 14px/20px "Geist B"; margin-top: 12px; opacity: .7; }
+  .verdict { display: grid; grid-template-columns: 90px 1fr; gap: 10px; margin-bottom: 8px; font: 400 15px/22px "Geist B"; }
+  .verdict b, .all b { border-left: 4px solid; padding-left: 8px; }
+  .verdict b { font: 700 12px/22px "Geist B"; letter-spacing: .06em; text-transform: uppercase; }
+  .all { display: grid; grid-template-columns: 240px minmax(0, 40ch); gap: 18px 32px; }
+  .all h3 { font: 700 20px/26px "Geist B"; letter-spacing: -.02em; margin: 0; }
+  .all p { font: 400 17px/26px "Geist B"; margin: 0; }
+}

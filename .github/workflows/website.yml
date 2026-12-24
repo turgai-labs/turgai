@@ -17,6 +17,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+      # Only the copies that are uploaded: about half the size, every pixel the same.
+      - name: Shrink the PNGs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y optipng
+          find Clients/Website -name '*.png' -print0 | xargs -0 -P 4 -n 4 optipng -quiet -o2
       - uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}

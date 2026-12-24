@@ -1,0 +1,23 @@
+/* Adapting: lock screens composed for their photos, and the Board giving room to what matters. */
+#adapting {
+  .row { display: flex; gap: 32px; align-items: flex-start; flex-wrap: wrap; }
+  .row figcaption { margin-top: 14px; font: 400 15px/21px "Geist B"; }
+  .row figcaption b { font-size: 16px; margin-bottom: 4px; }
+  .sc { overflow: hidden; }
+  /* a composition: the photo, and groups of words placed on it */
+  .cp { position: relative; width: 375px; height: 667px; border-radius: 39px; overflow: hidden; background: #000; }
+  .cp-ph { position: absolute; inset: 0; background-size: cover; background-position: center; }
+  .cp-g { position: absolute; }
+  .cp-fig { font-family: "Archivo L"; font-weight: 800; font-stretch: 66%; letter-spacing: -.05em; line-height: 1; white-space: nowrap; width: max-content; word-spacing: .08em; text-box: trim-both cap alphabetic; font-variant-numeric: tabular-nums; }
+  .cp-b { font-family: "Geist L"; font-weight: 700; line-height: 1.1; letter-spacing: -.02em; text-box: trim-both cap alphabetic; }
+  .cp-time { font-size: 17px; margin-top: 0; font-weight: 600; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+  /* the Board, sketched */
+  .bd { outline: 2px solid rgba(24, 44, 59, .15); outline-offset: -2px; border-radius: 39px; width: 375px; height: 667px; background: #F8F7F2; box-sizing: border-box; padding: 48px 16px 0; font-family: "Geist L"; color: #182C3B; }
+  .bd-nav { font: 700 34px/1 "Geist L"; letter-spacing: -.03em; margin-bottom: 24px; }
+  .bd-nav span { opacity: .3; margin-left: 12px; }
+  .bd-g { display: grid; grid-template-columns: repeat(4, 1fr); grid-auto-rows: 76.75px; gap: 12px; }
+  .bd-c { background: #fff; border-radius: 13px; padding: 14px 16px; box-sizing: border-box; font: 700 17px/1.2 "Geist L"; overflow: hidden; }
+  .bd-c small { display: block; font: 400 15px/1.3 "Geist L"; opacity: .6; }
+  .bd-c.lead { background: #182C3B; color: #FFD340; font: 700 17px/1.2 "Geist L"; letter-spacing: 0; max-width: none; margin: 0; }
+  .bd-c .n { font: 800 100px/1 "Archivo L"; font-stretch: 66%; letter-spacing: -.05em; margin: 14px 0 12px; white-space: nowrap; }
+}

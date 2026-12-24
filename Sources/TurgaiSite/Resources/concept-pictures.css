@@ -1,0 +1,58 @@
+/* Pictures: the 40 posters, five joinings of picture and words, the research with its addresses. */
+#pictures {
+  /* the posters, small, each with its number */
+  .posters { display: flex; flex-wrap: wrap; gap: 12px; }
+  .posters img { height: 190px; width: auto; display: block; }
+  .posters figcaption { font: 400 11px/14px "Geist B"; max-width: 132px; margin-top: 4px; contain: inline-size; }
+  .posters figcaption a { color: inherit; }
+
+  /* research, each finding with where it is from */
+  .aff a.ref { display: block; font-size: 12px; line-height: 16px; opacity: .6; margin-top: 4px; color: inherit; overflow-wrap: anywhere; }
+
+  /* who picks: three columns */
+  .pick { display: grid; grid-template-columns: 300px 300px minmax(0, 30ch); gap: 18px 32px; }
+  .pick h3 { font: 700 13px/18px "Geist B"; opacity: .55; margin: 0; }
+  .pick p { font: 400 17px/26px "Geist B"; margin: 0; }
+
+  /* the five joinings: L things at true size */
+  .joinings { gap: 28px; }
+  .j { position: relative; width: 343px; height: 343px; border-radius: 19px; overflow: hidden; box-sizing: border-box; display: flex; flex-direction: column; background: #fff; color: #182C3B; }
+  .j .lb { font: 700 14px/20px "Geist B"; letter-spacing: .06em; opacity: .75; position: relative; }
+  .j b { font: 700 34px/40px "Geist B"; letter-spacing: -.03em; position: relative; }
+  .j small { font: 400 14px/20px "Geist B"; opacity: .8; position: relative; }
+  .j .photo { background-position: center; background-size: cover; }
+  .j .top { display: flex; justify-content: space-between; align-items: center; }
+  .j .rows { margin-top: 12px; }
+  .row { display: flex; justify-content: space-between; font: 400 14px/20px "Geist B"; padding: 5px 0; border-top: 1px solid rgba(24, 44, 59, .12); }
+  .row b { font: 700 14px/20px "Geist B"; letter-spacing: 0; font-feature-settings: "tnum"; }
+  .row.light { color: #fff; border-top-color: rgba(255, 255, 255, .25); }
+  .row .rating { opacity: .7; }
+
+  .j1 .photo { height: 192px; flex: none; }
+  .j1 .fields { padding: 12px 16px; display: flex; flex-direction: column; gap: 6px; }
+  .j1 b { font-size: 24px; line-height: 28px; }
+  .j1 .line { display: flex; justify-content: space-between; align-items: center; }
+
+  .j2 { background: #FFD340; padding: 16px; }
+  .j2 .word { font: 700 112px/.86 "Geist B"; letter-spacing: -.06em; margin-top: auto; }
+
+  .j3 { background: #10161B; color: #fff; }
+  .j3 .photo { position: absolute; inset: 0; background-position: -741px -548px; background-size: 1728px auto; }
+  .j3 .list { position: relative; padding: 16px; width: 150px; height: 100%; box-sizing: border-box; display: flex; flex-direction: column; }
+  .j3 b { font-size: 24px; line-height: 28px; margin-top: 4px; }
+  .j3 .items { margin-top: auto; display: flex; flex-direction: column; gap: 2px; }
+  .j3 .item { display: flex; align-items: center; gap: 8px; font: 400 14px/22px "Geist B"; }
+  .j3 .item.open { opacity: .8; }
+
+  .j4 { padding: 16px; }
+  .j4 .word { font: 900 84px/.95 "Geist B"; letter-spacing: -.05em; margin-top: auto; background-position: 70% 50%; background-size: cover; -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+  .j5 .photo { position: absolute; inset: 0; }
+  .j5 .lb { position: absolute; top: 16px; color: #182C3B; }
+  .j5 .lb.left { left: 16px; }
+  .j5 .lb.right { right: 16px; }
+  .j5 .name { position: absolute; left: 14px; top: 46px; font: 700 68px/68px "Geist B"; letter-spacing: -.04em; color: #182C3B; }
+  .j5 .stays { position: absolute; left: 16px; right: 16px; bottom: 12px; }
+  .j5 .stays small { display: block; color: #fff; opacity: 1; margin-bottom: 4px; }
+  .j5 .stays small b { font-size: 14px; line-height: 20px; color: #fff; }
+}

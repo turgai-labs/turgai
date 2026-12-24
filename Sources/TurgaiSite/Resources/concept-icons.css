@@ -1,0 +1,14 @@
+/* Icons: the project's signs, the grid they are drawn on, the signs on things. */
+#icons {
+  .signs { display: grid; grid-template-columns: repeat(8, 110px); gap: 18px 10px; }
+  .sign { display: flex; flex-direction: column; align-items: center; gap: 6px; font: 400 12px/16px "Geist B"; }
+  .sign span { opacity: .7; }
+  .sign.known span { font-weight: 700; opacity: 1; }
+  .grid-rules { align-items: center; }
+  .paper { position: relative; width: 288px; height: 288px; background: #fff; }
+  .paper svg { position: absolute; inset: 0; }
+  .signed { background: #fff; width: 343px; border-radius: 19px; padding: 6px 16px; box-sizing: border-box; }
+  .signed-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid rgba(24, 44, 59, .1); font: 400 17px/24px "Geist B"; }
+  .alone { background: #fff; width: 343px; border-radius: 19px; padding: 14px 16px; box-sizing: border-box; display: flex; gap: 18px; align-items: center; }
+  .alone span { font: 400 14px/20px "Geist B"; opacity: .7; }
+}

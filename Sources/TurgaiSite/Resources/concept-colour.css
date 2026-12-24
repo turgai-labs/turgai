@@ -1,0 +1,19 @@
+/* Colour: the roles and the palette as swatches, and the same widgets in three arrangements. */
+#colour {
+  .grp { display: grid; grid-template-columns: 230px 1fr; gap: 14px 32px; align-items: center; max-width: 1180px; }
+  .grp h3 { font: 700 22px/26px "Geist B"; letter-spacing: -.02em; margin: 0; }
+  .grp p { font: 400 13px/18px "Geist B"; margin: 3px 0 0; opacity: .7; }
+  .sws { display: flex; gap: 6px; flex-wrap: wrap; }
+  .s { width: 104px; height: 60px; padding: 7px 8px; box-sizing: border-box; font: 700 11px/14px "Geist B"; display: flex; flex-direction: column; justify-content: space-between; }
+  .s small { font: 400 11px/14px "Geist B"; font-feature-settings: "tnum"; }
+  .bd { width: 343px; display: flex; flex-wrap: wrap; gap: 12px; padding: 16px; }
+  .wd { border-radius: 23px; box-sizing: border-box; padding: 16px; display: flex; flex-direction: column; justify-content: space-between; }
+  .wd b { font: 700 24px/28px "Geist B"; letter-spacing: -.02em; }
+  .wd small { font: 400 14px/20px "Geist B"; opacity: .8; }
+  figcaption { font: 400 14px/20px "Geist B"; margin-top: 10px; max-width: 343px; opacity: .8; }
+  figcaption b { display: block; opacity: 1; }
+  .roles { display: grid; grid-template-columns: minmax(0, 46ch) 1fr; gap: 22px 40px; align-items: center; }
+  .roles h3 { font: 700 22px/26px "Geist B"; letter-spacing: -.02em; margin: 0; }
+  .roles p { font: 400 15px/22px "Geist B"; margin: 4px 0 0; opacity: .8; }
+  @media (max-width: 720px) { .grp, .roles { grid-template-columns: 1fr; } }
+}

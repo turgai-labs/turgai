@@ -1,3 +1,5 @@
+import BlinkWeb
+import Elementary
 import Foundation
 
 /// A position in the field's 1000 × 1000 drawing.
@@ -44,8 +46,7 @@ struct Node {
     }
 }
 
-/// A message travelling along a link, drawn as its own HTML dot so the GPU moves it: the dot follows the
-/// link's curve through CSS keyframes written in percentages of the picture, so it scales with it.
+/// A message travels along the same curve as its link.
 struct Pulse {
     let from: Point
     let to: Point
@@ -59,27 +60,17 @@ struct Pulse {
         return Point(x: (from.x + to.x) / 2 - dy * 0.18, y: (from.y + to.y) / 2 + dx * 0.18)
     }
 
-    /// One keyframes name per distinct link, shared by every scene that draws it.
-    var name: String { "p\(Int(from.x))-\(Int(from.y))-\(Int(to.x))-\(Int(to.y))" }
-
-    /// A dozen points along the curve as keyframes; at this size the steps between them don't show.
-    var keyframes: String {
-        let steps = 12
-        let stops = (0...steps).map { step -> String in
-            let t = Double(step) / Double(steps)
-            let u = 1 - t
-            let c = control
-            let x = u * u * from.x + 2 * u * t * c.x + t * t * to.x
-            let y = u * u * from.y + 2 * u * t * c.y + t * t * to.y
-            return String(format: "%.1f%% { translate: %.2f%% %.2f%%; }", t * 100, (x + 60) / 11.2, (y + 60) / 11.2)
-        }
-        return "@keyframes \(name) { \(stops.joined(separator: " ")) }\n.\(name) { animation-name: \(name); }"
+    var animation: PageAnimation {
+        let duration = Length.milliseconds(1700)
+        let path = Track(Blink.Point(x: from.x, y: from.y))
+            .move(to: Blink.Point(x: to.x, y: to.y), through: Blink.Point(x: control.x, y: control.y), over: duration)
+        return PageAnimation(over: duration) { $0.offset(path) }
     }
 
     var html: String {
         let lead = (from.x + to.y).truncatingRemainder(dividingBy: 1.7)
-        return
-            "<div class=\"pulse-way motion\(joining ? " joins-fade" : "")\"><div class=\"pulse \(name)\" style=\"animation-delay:-\(lead.rounded1)s\"></div></div>"
+        let dot = MotionGroup.wrap("<circle class=\"pulse\" r=\"7\"/>", in: animation, delay: -lead)
+        return joining ? MotionGroup.wrap(dot, in: FieldMotion.fade, classes: "motion joins-fade") : "<g class=\"motion\">\(dot)</g>"
     }
 }
 
@@ -94,9 +85,7 @@ private struct Drawing {
 }
 
 /// The animated picture behind the story, drawn at build time.
-/// Each scene is its own layer, so fading it with scroll is a compositor-only opacity change that keeps up
-/// with fast scrolling. What loops for good is on the GPU too: the pulses are HTML dots moved by CSS, and the
-/// dust is a few star layers, each faded, slid or turned whole. The page needs no script.
+/// Each chapter follows its own timeline. The same paths drive the links and moving messages.
 struct Field {
     let birdPoints: [Point]
 
@@ -105,24 +94,31 @@ struct Field {
     var html: String {
         let layers = Layer.all.map { layer in
             let drawing = content(layer)
-            return "<div class=\"layer scene s-\(layer.name)\"><svg class=\"art\" \(Self.box)>\(drawing.art)</svg>"
-                + drawing.pulses.map(\.html).joined() + "</div>"
+            let art = drawing.art + drawing.pulses.map(\.html).joined()
+            let bird = layer.name == "closing" ? "<div class=\"sky-bird\">\(birdDrawing)</div>" : ""
+            let motion = layer.name == "closing" ? FieldMotion.last : FieldMotion.scene
+            return div(.class("layer scene s-\(layer.name)")) {
+                div(.class("layer reveal"), .animated(motion)) {
+                    HTMLRaw("<svg class=\"art\" \(Self.box)>\(art)</svg>\(bird)")
+                }
+            }.render()
         }.joined()
-        return "<div class=\"field\" aria-hidden=\"true\"><div class=\"layer dust\">\(dust)</div>\(layers)</div>"
+        return div(.class("field"), .init(name: "aria-hidden", value: "true")) {
+            div(.class("layer dust")) {
+                div(.class("layer reveal"), .animated(FieldMotion.last)) { HTMLRaw(dust) }
+            }
+            HTMLRaw(layers)
+        }.render()
     }
 
-    /// The keyframes for every distinct pulse in the picture.
-    var css: String {
+    /// Repeated links share a style, even across chapters.
+    var animations: [PageAnimation] {
         var seen = Set<String>()
-        return Layer.all.flatMap { content($0).pulses }
-            .filter { seen.insert($0.name).inserted }
-            .map(\.keyframes).joined(separator: "\n")
+        return Layer.all.flatMap { content($0).pulses }.filter {
+            seen.insert("\($0.from.x),\($0.from.y):\($0.to.x),\($0.to.y)").inserted
+        }.map(\.animation) + [Self.swapRing] + Set(Self.restartingParts.map { $0.node.radius }).sorted().map(Self.restartRing)
     }
 
-    // MARK: - Dopline, growing
-
-    /// A part of Dopline's product, and the chapter in which it joins. The product starts small and grows:
-    /// travellers, two agents and the app; then the trip desk, Anna and group tours; then flights and rebooking.
     private enum Part: CaseIterable {
         case traveller, concierge, planner, app, tripDesk, owner, groupTours, flights, rebooking
 
@@ -197,7 +193,7 @@ struct Field {
                     box.name, at: Point(x: box.from.x + 24, y: box.from.y - 16), anchor: "start", style: "machine-label"
                 )
         }.joined()
-        return "<g class=\"joins\">\(drawn)</g>"
+        return MotionGroup.wrap(drawn, in: FieldMotion.join, classes: "joins")
     }
 
     /// Several agents, each changing its model on its own, and the kinds of parts around them.
@@ -216,7 +212,7 @@ struct Field {
         // the two agents start on different models and switch out of step
         func swapping(_ agent: Node, startingAt first: Int, after delay: Double) -> String {
             let order = Array(models[first...] + models[..<first])
-            return cycle(order, for: agent, every: 2.4, after: delay) + switching(agent, every: 2.4, after: delay)
+            return cycle(order, for: agent, every: 2.4, after: delay) + ring(agent, animation: Self.swapRing, after: delay)
         }
         // everything inside one boundary: it all runs on Dopline's own server, and only models plug in from outside
         let server =
@@ -230,25 +226,23 @@ struct Field {
     }
 
     /// A ring around a node each time its model is swapped, in step with `cycle`.
-    private func switching(_ node: Node, every seconds: Double, after delay: Double) -> String {
-        let r = node.radius
-        let timing = "dur=\"\(seconds)s\" begin=\"\(delay)s\" repeatCount=\"indefinite\""
-        return "<circle class=\"ring\" cx=\"\(node.at.x)\" cy=\"\(node.at.y)\" r=\"\(r + 4)\" opacity=\"0\">"
-            + "<animate attributeName=\"r\" values=\"\(r + 4);\(r + 40);\(r + 40)\" keyTimes=\"0;0.4;1\" \(timing)/>"
-            + "<animate attributeName=\"opacity\" values=\"0.8;0;0\" keyTimes=\"0;0.4;1\" \(timing)/></circle>"
+    private static let swapRing = broadcast(radius: 28, growth: 36, opacity: 0.8, end: 960, period: 2400)
+
+    private static func restartRing(radius: Double) -> PageAnimation {
+        broadcast(radius: radius + 4, growth: 30, opacity: 0.8, start: 1100, end: 2080, period: 8000)
+    }
+
+    private func ring(_ node: Node, animation: PageAnimation, after delay: Double) -> String {
+        let circle = "<circle class=\"ring\" cx=\"\(node.at.x)\" cy=\"\(node.at.y)\" r=\"\(node.radius + 4)\"/>"
+        return MotionGroup.wrap(circle, in: animation, delay: delay, classes: "broadcast")
     }
 
     /// Several notes taking turns under one node.
     private func cycle(_ values: [String], for node: Node, every seconds: Double, after delay: Double) -> String {
         let place = notePosition(for: node)
-        let period = seconds * Double(values.count)
-        let share = 1 / Double(values.count)
         return values.enumerated().map { index, value in
-            discrete(
-                text(value, at: place.0, anchor: place.1, style: "note"),
-                values: "1;0;0", keyTimes: "0;\(share);1",
-                timing: "dur=\"\(period)s\" begin=\"\(delay + Double(index) * seconds)s\" repeatCount=\"indefinite\""
-            )
+            MotionGroup.wrap(text(value, at: place.0, anchor: place.1, style: "note"),
+                in: FieldMotion.model, delay: delay + Double(index) * seconds, classes: "model-label")
         }.joined()
     }
 
@@ -256,7 +250,7 @@ struct Field {
     /// eases in as the section scrolls into view. Restarting parts stop one at a time and come back.
     private func product(after chapter: Chapter, restarting restartingParts: [Part]) -> Drawing {
         func eased(_ drawn: String, joining step: Chapter) -> String {
-            step == chapter ? "<g class=\"joins\">\(drawn)</g>" : drawn
+            step == chapter ? MotionGroup.wrap(drawn, in: FieldMotion.join, classes: "joins") : drawn
         }
         let present = Self.links.filter { Self.chapter(of: $0) <= chapter }
         let links = present.map { link in eased(self.link(link.0.node, link.1.node), joining: Self.chapter(of: link)) }
@@ -279,16 +273,11 @@ struct Field {
     private func restarting(_ members: [Node]) -> String {
         let period = 8.0
         return members.enumerated().map { index, member in
-            stopping(member, period: period, begin: Double(index) * period / Double(members.count))
+            stopping(member, begin: Double(index) * period / Double(members.count))
         }.joined()
     }
 
     private var constellation: String {
-        var seed: UInt64 = 7
-        func random() -> Double {
-            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return Double(seed >> 11) / Double(1 << 53)
-        }
         let points = birdPoints.map { Point(x: $0.x * 1000, y: $0.y * 1000) }
         let nearest = points.indices.flatMap { a in
             points.indices.filter { $0 > a }.map { b in (a, b, distance(points[a], points[b])) }
@@ -299,12 +288,18 @@ struct Field {
                 "M\(points[$0.0].x.rounded1) \(points[$0.0].y.rounded1)L\(points[$0.1].x.rounded1) \(points[$0.1].y.rounded1)"
             }
             .joined()
-        let stars = points.map { point in
-            let from = Point(x: random() * 1120 - 60, y: random() * 1120 - 60)
-            return "<circle class=\"star\" cx=\"\(point.x.rounded1)\" cy=\"\(point.y.rounded1)\" r=\"6\" "
-                + "style=\"--dx:\((from.x - point.x).rounded1)px;--dy:\((from.y - point.y).rounded1)px\"/>"
+        return MotionGroup.wrap("<path d=\"\(lines)\"/>", in: FieldMotion.draw, classes: "constellation")
+    }
+
+    private var birdDrawing: String {
+        var seed: UInt64 = 7
+        func random() -> Double {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Double(seed >> 11) / Double(1 << 53)
         }
-        return "<path class=\"constellation\" d=\"\(lines)\"/>" + stars.joined()
+        return FieldMotion.bird(birdPoints.map {
+            (Point(x: random() * 1120 - 60, y: random() * 1120 - 60), Point(x: $0.x * 1000, y: $0.y * 1000))
+        })
     }
 
     /// Faint background stars, the same in every scene: six star layers that the GPU twinkles, drifts or turns
@@ -316,36 +311,30 @@ struct Field {
             return Double(seed >> 11) / Double(1 << 53)
         }
         let stars = (0..<46).map { _ in
-            "<circle cx=\"\((random() * 1120 - 60).rounded1)\" cy=\"\((random() * 1120 - 60).rounded1)\" r=\"\((1.5 + random() * 2.5).rounded1)\"/>"
+            "<circle cx=\"\((random() * 1120).rounded1)\" cy=\"\((random() * 1120).rounded1)\" r=\"\((1.5 + random() * 2.5).rounded1)\"/>"
         }
-        let groups = ["orbit-a", "twinkle-a", "drift-a", "orbit-b", "twinkle-b", "drift-b"]
-        let moving = groups.enumerated().map { index, group in
-            "<svg class=\"art motion dust-\(group)\" \(Self.box)>"
-                + stars.indices.filter { $0 % groups.count == index }.map { stars[$0] }.joined() + "</svg>"
+        let groups = FieldMotion.dust
+        let moving = groups.enumerated().map { index, animation in
+            let dots = stars.indices.filter { $0 % groups.count == index }.map { stars[$0] }.joined()
+            return MotionGroup.wrap(dots, in: animation, delay: index == 4 ? -5 : 0, classes: "motion")
         }.joined()
-        return "<svg class=\"art still\" \(Self.box)>\(stars.joined())</svg>" + moving
+        return "<svg class=\"art\" viewBox=\"0 0 1120 1120\">\(still(stars.joined()))\(moving)</svg>"
     }
 
     // MARK: - Shared pieces
 
-    private func stopping(_ member: Node, period: Double, begin: Double) -> String {
+    private func stopping(_ member: Node, begin: Double) -> String {
         let at = member.at
         let r = member.radius
-        let timing = "dur=\"\(period)s\" begin=\"\(begin)s\" repeatCount=\"indefinite\""
-        let down = "values=\"0;1;1;0;0\" keyTimes=\"0;0.025;0.1375;0.175;1\""
         let notePoint = notePosition(for: member)
-        return
-            "<circle class=\"hole\" cx=\"\(at.x)\" cy=\"\(at.y)\" r=\"\(r + 2)\" opacity=\"0\"><animate attributeName=\"opacity\" \(down) \(timing)/></circle>"
-            + "<circle class=\"outline t-\(member.tone.rawValue)\" cx=\"\(at.x)\" cy=\"\(at.y)\" r=\"\(r)\" opacity=\"0\"><animate attributeName=\"opacity\" \(down) \(timing)/></circle>"
-            + "<circle class=\"ring\" cx=\"\(at.x)\" cy=\"\(at.y)\" r=\"\(r + 4)\" opacity=\"0\">"
-            + "<animate attributeName=\"r\" values=\"\(r + 4);\(r + 4);\(r + 34);\(r + 34)\" keyTimes=\"0;0.1375;0.26;1\" \(timing)/>"
-            + "<animate attributeName=\"opacity\" values=\"0;0;0.8;0;0\" keyTimes=\"0;0.137;0.1375;0.26;1\" \(timing)/></circle>"
-            + discrete(
-                text("stopped", at: notePoint.0, anchor: notePoint.1, style: "note"), values: "0;1;0",
-                keyTimes: "0;0.025;0.1375", timing: timing)
-            + discrete(
-                text("back · state restored", at: notePoint.0, anchor: notePoint.1, style: "note"), values: "0;1;0",
-                keyTimes: "0;0.1375;0.3", timing: timing)
+        let hole = "<circle class=\"hole\" cx=\"\(at.x)\" cy=\"\(at.y)\" r=\"\(r + 2)\"/>"
+        let outline = "<circle class=\"outline t-\(member.tone.rawValue)\" cx=\"\(at.x)\" cy=\"\(at.y)\" r=\"\(r)\"/>"
+        return MotionGroup.wrap(hole + outline, in: FieldMotion.outage, delay: begin)
+            + ring(member, animation: Self.restartRing(radius: r), after: begin)
+            + MotionGroup.wrap(text("stopped", at: notePoint.0, anchor: notePoint.1, style: "note"),
+                in: FieldMotion.stopped, delay: begin)
+            + MotionGroup.wrap(text("back · state restored", at: notePoint.0, anchor: notePoint.1, style: "note"),
+                in: FieldMotion.restored, delay: begin)
     }
 
     private func node(_ node: Node) -> String { self.node(node, .shown) }
@@ -399,10 +388,6 @@ struct Field {
 
     private func text(_ value: String, at point: Point, anchor: String, style: String) -> String {
         "<text class=\"\(style)\" x=\"\(point.x.rounded1)\" y=\"\(point.y.rounded1)\" text-anchor=\"\(anchor)\">\(value.escapedForMarkup)</text>"
-    }
-
-    private func discrete(_ element: String, values: String, keyTimes: String, timing: String) -> String {
-        "<g opacity=\"0\">\(element)<animate attributeName=\"opacity\" calcMode=\"discrete\" values=\"\(values)\" keyTimes=\"\(keyTimes)\" \(timing)/></g>"
     }
 
     /// Shown only when the visitor prefers reduced motion.

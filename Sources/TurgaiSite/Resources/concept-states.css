@@ -1,0 +1,123 @@
+/* States: faces in their states, the two studies running live, a thing taken through its states, the key's looks. */
+#states {
+  --key-art-neutral: #9AA3A8; --key-art-blue: #3D5CF0; --key-art-blue-soft: #7E9BFF; --key-art-dim: #4A5560; --key-art-terminal: #3FA878;
+  --accent-lime: #B6F27A; --accent-silver: #D5DCE0; --accent-orange: #FF7A45; --accent-mint: #7CF2B0; --key-warning: #FFB938; --key-positive: #4FD58C;
+
+  svg text { font-family: "Geist B"; }
+  .face { flex: none; display: block; }
+  figcaption { opacity: .9; }
+
+  /* the question: the principles in two columns */
+  .quote-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 44ch)); gap: 3cqh 5cqw; }
+  .quote-cols p { font: 700 20px/26px "Geist B"; letter-spacing: -.02em; margin: 0 0 4px; }
+  .quote-cols span { font: 400 14px/20px "Geist B"; opacity: .6; }
+
+  /* a study beside its drawings */
+  .ev { display: grid; grid-template-columns: minmax(0, 34ch) auto; gap: 56px; align-items: start; }
+  .ev .q { font: 400 17px/26px "Geist B"; margin: 0; }
+  .ev .rule { font: 700 clamp(24px, 2.4cqw, 34px)/1.15 "Geist B"; letter-spacing: -.03em; margin: 0 0 20px; }
+  .tl { background: #FFFFFF; position: relative; box-sizing: border-box; }
+  .g22 { display: grid; grid-template-columns: 110px 110px; grid-auto-rows: 78px; gap: 12px; }
+  .g22.rel { position: relative; }
+  .tl .w { position: absolute; left: 12px; top: 26px; font: 700 20px/24px "Geist B"; letter-spacing: -.02em; }
+  .chg i { position: absolute; inset: 0; opacity: 0; }
+  .tile-yellow { background: #FFD340; }
+  .tile-ink { background: #182C3B; }
+  .chg .w { opacity: 0; animation-fill-mode: none; }
+  .chg .w3 { color: #fff; }
+  .chg .w2 { animation-delay: 2s; }
+  .chg .w3 { animation-delay: 4s; }
+  .jump, .glide { position: absolute; left: 0; top: 0; width: 110px; height: 78px; background: #FFD340; }
+  .g33 { display: grid; grid-template-columns: repeat(3, 96px); grid-auto-rows: 50px; gap: 8px; position: relative; }
+  .wk { overflow: hidden; }
+  .wk .s1, .wk .s2 { position: absolute; inset: 0; }
+  .wk .s1 { animation-direction: reverse; }
+  .wk .face { width: 96px; height: 50px; position: absolute; left: 0; top: 0; }
+  .blank { position: absolute; inset: -6px; background: #F8F7F2; opacity: 0; pointer-events: none; }
+  .ground-sunken .blank { background: #EFEDE6; }
+  .pt { position: absolute; right: 3px; top: 3px; width: 10px; height: 10px; border-radius: 50%; background: #FFD340; opacity: 0; z-index: 2; }
+
+  /* a thing at true size: its label on the left third, its face on the rest */
+  .th { display: grid; grid-template-columns: 114px 1fr; gap: 12px; width: 343px; height: 132px; }
+  .th .lb { display: flex; flex-direction: column; justify-content: center; gap: 4px; }
+  .th .lb b { font: 700 17px/22px "Geist B"; letter-spacing: -.01em; }
+  .th .lb span { font: 400 14px/20px "Geist B"; opacity: .75; }
+  .th .lb .sm { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+  .th .fc { display: flex; align-items: center; justify-content: center; }
+
+  /* what stays, what changes, before, not live, one thing */
+  .pair { display: grid; grid-template-columns: 150px 343px 24px 343px minmax(0, 30ch); gap: 18px 16px; align-items: center; }
+  .pair .w { font: 700 17px/22px "Geist B"; }
+  .pair .ar { font: 400 20px/1 "Geist B"; opacity: .5; }
+  .pair .v b { font: 700 17px/22px "Geist B"; display: block; }
+  .pair .v span { font: 400 14px/20px "Geist B"; opacity: .75; }
+  .pair .moved { transform: translate(0, 16px); }
+  .h { font: 700 12px/16px "Geist B"; letter-spacing: .06em; text-transform: uppercase; opacity: .55; }
+  .nm b { font: 700 17px/22px "Geist B"; display: block; }
+  .nm span { font: 400 13px/18px "Geist B"; opacity: .65; }
+  .sheet { display: grid; grid-template-columns: 120px repeat(4, 204px); gap: 14px 20px; align-items: start; }
+  .sheet .nm { padding-top: 30px; }
+  .sheet small { font: 400 13px/18px "Geist B"; display: block; margin-top: 6px; opacity: .8; }
+  .bf { display: grid; grid-template-columns: 260px repeat(3, 204px); gap: 20px 28px; align-items: center; }
+  .bf .nm b { font-size: 20px; line-height: 26px; letter-spacing: -.02em; }
+  .bf .nm span { font-size: 14px; line-height: 20px; opacity: .75; }
+  .cand { display: grid; grid-template-columns: repeat(4, 204px); gap: 12px 28px; }
+  .cand.three { grid-template-columns: repeat(3, 204px); margin-top: 6cqh; }
+  .cand b { font: 700 17px/22px "Geist B"; display: block; margin: 12px 0 6px; }
+  .cand p { font: 400 14px/20px "Geist B"; margin: 0 0 4px; }
+  .cand p.c { font-weight: 700; }
+  .none { width: 204px; height: 104px; }
+  .tone { display: grid; grid-template-columns: repeat(5, 204px); gap: 12px 20px; margin-top: 5cqh; }
+  .tone b { font: 700 24px/28px "Geist B"; display: block; margin-top: 10px; }
+  .tone span { font: 400 13px/18px "Geist B"; opacity: .7; }
+  .one { display: grid; grid-template-columns: repeat(3, 343px); gap: 26px 44px; }
+  .one figcaption { max-width: 343px; margin-top: 6px; }
+  .one figcaption i { font-style: normal; display: block; font-size: 12px; line-height: 16px; opacity: .6; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; margin-top: 2px; }
+
+  /* tables */
+  table.tst { border-collapse: collapse; font: 400 15px/22px "Geist B"; }
+  table.tst :is(td, th) { padding: 9px 36px 9px 0; vertical-align: top; text-align: left; }
+  table.tst th { font: 700 14px/20px "Geist B"; }
+  table.tst td:first-child { font-weight: 700; }
+  table.tst tr + tr td { border-top: 1px solid rgba(24, 44, 59, .12); }
+  table.tst td { max-width: 40ch; }
+  table.tst td:nth-child(3) { font-weight: 700; white-space: nowrap; }
+  table.tst tr.gapr td:nth-child(3) span { background: #FFD340; padding: 2px 6px; }
+  table.gtab { margin-top: 5cqh; }
+  table.gtab td:first-child { white-space: nowrap; }
+
+  /* not processed */
+  .np img { width: 100%; display: block; margin-top: 3cqh; }
+
+  /* the key's looks */
+  .keys { display: grid; grid-template-columns: 110px repeat(5, 118px); gap: 10px 12px; align-items: center; }
+  .keys .nm { font: 700 15px/20px "Geist B"; }
+  .keys .k { width: 118px; height: 50px; background: #0B1014; border-radius: 6px; position: relative; color: #8B959D; }
+  .keys .k svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .keys .k .ka { position: absolute; inset: 0; display: grid; place-items: center; }
+  .keys .k .ka--dim { color: #5B6873; }
+  .keys .k .ic { position: static; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; }
+  .has { margin-top: 5cqh; }
+
+  /* rules in groups */
+  .aff { grid-template-columns: 270px minmax(0, 64ch); gap: 14px 32px; }
+  .aff .g { grid-column: 1 / -1; font: 700 12px/16px "Geist B"; letter-spacing: .06em; text-transform: uppercase; opacity: .55; margin-top: 2cqh; }
+  .ql.plain { font-size: 19px; max-width: 70ch; }
+}
+
+@container (max-width: 860px) {
+  #states .ev { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+}
+@container (max-width: 420px) {
+  #states .ev .th { zoom: .75; }
+}
+@container (max-width: 375px) {
+  #states .ev .g33 { zoom: .82; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #states * { animation: none !important; }
+  #states .chg .w1 { opacity: 1; }
+  #states :is(.fp-old, .fp-sig, .ar-cv, .wk .s1) { display: none; }
+  #states rect[filter="url(#rip)"] { filter: none; }
+  #states .fp-new { transform: none !important; }
+}

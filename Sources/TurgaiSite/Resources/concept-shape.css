@@ -1,0 +1,10 @@
+/* Shape: the forms and corners sit on a common foot; lines and shadows as the tokens have them. */
+#shape {
+  .set { align-items: flex-end; }
+  .set.lines { align-items: flex-start; }
+  figcaption { opacity: .8; font-feature-settings: "tnum"; }
+  figcaption b { opacity: 1; }
+  svg { display: block; }
+  .ln { width: 200px; background: #182C3B; }
+  .shd { width: 200px; height: 120px; background: #fff; border-radius: 19px; }
+}

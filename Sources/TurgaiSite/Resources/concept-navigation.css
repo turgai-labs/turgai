@@ -1,0 +1,91 @@
+/* Navigation: the phone's places, the tablet's one bar, the lock screen on every device and what follows it. */
+#navigation {
+  .note { font: 400 14px/20px "Geist B"; opacity: .62; margin: 0 0 3cqh; max-width: 92ch; }
+  .note b { font-weight: 700; }
+  .legend { display: flex; gap: 20px; flex-wrap: wrap; font: 400 14px/20px "Geist B"; margin-bottom: 3cqh; }
+  .legend i { display: inline-block; width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; }
+  .legend i.th { background: #E1E3E6; }
+  .legend i.app { background: #2B4BF2; }
+
+  /* the phone's places, at 52 % */
+  .phone-place .scr { position: relative; width: 195px; height: 347px; border-radius: 28px; background: #fff; overflow: hidden; }
+  .phone-place .nav { position: absolute; left: 8.3px; top: 7.3px; z-index: 3; font: 700 15px/1.1 "Geist B"; letter-spacing: -.03em; white-space: nowrap; }
+  .phone-place .nav b { margin-right: .8em; opacity: .35; }
+  .phone-place .nav b.on { opacity: 1; }
+  .phone-place .b { position: absolute; box-sizing: border-box; display: grid; place-items: center; text-align: center; font: 700 9px/12px "Geist B"; letter-spacing: .05em; text-transform: uppercase; }
+  .phone-place .b span { opacity: .75; }
+  .phone-place .th, .phone-place .row { background: #E1E3E6; }
+  .phone-place .app { background: #2B4BF2; color: #fff; outline: 2px solid #fff; outline-offset: -1px; }
+  .phone-place .pkey { width: 89px; height: 42px; margin: 8px auto 0; background: #0B1014; border-radius: 7px; display: grid; place-items: center; }
+  .phone-place .pkey span { color: #fff; font: 700 9px/12px "Geist B"; letter-spacing: .05em; text-transform: uppercase; opacity: .7; }
+
+  /* the tablet's one bar, at half */
+  .tabs { display: grid; grid-template-columns: repeat(2, max-content); gap: 36px 40px; }
+  .tabs figcaption { font: 400 14px/20px "Geist B"; margin-top: 12px; }
+  .tab-scr { position: relative; width: 590px; height: 410px; background: #fff; overflow: hidden; border-radius: 10px; color: #0B1014; }
+  .tab-scr .x { position: absolute; box-sizing: border-box; }
+  .tab-scr .bar { background: #0B1014; color: #fff; display: flex; align-items: center; justify-content: space-between; padding: 0 5px; font: 400 10px/1 "Geist B"; z-index: 6; }
+  .tab-scr .bar.v { flex-direction: column; padding: 6px 0; }
+  .tab-scr .st, .tab-scr .en { display: flex; align-items: center; gap: 4px; }
+  .tab-scr .st.v, .tab-scr .en.v { flex-direction: column; }
+  .tab-scr .mid { opacity: .75; font-feature-settings: "tnum"; }
+  .tab-scr .mid.v { font-size: 9px; }
+  .tab-scr .bt { font: 700 13px/1 "Geist B"; letter-spacing: -.02em; padding: 6px; }
+  .tab-scr .st:has(.on) .bt:not(.on) { opacity: .45; }
+  .tab-scr .st.v .bt { font-size: 10px; padding: 4px 0; }
+  .tab-scr .key { display: flex; align-items: center; justify-content: center; gap: 3px; width: 40px; height: 19px; border-radius: 6px; box-shadow: inset 0 0 0 1.5px #fff; box-sizing: border-box; }
+  .tab-scr .en.v .key { width: 26px; height: 26px; border-radius: 7px; }
+  .tab-scr .key i { width: 3.5px; height: 3.5px; border-radius: 50%; background: #fff; }
+  .tab-scr .key.need { background: #FFD340; box-shadow: none; }
+  .tab-scr .key.open { background: #fff; }
+  .tab-scr .kl { margin-right: 4px; }
+  .tab-scr .kl.need { color: #FFD340; font-weight: 700; }
+  .tab-scr .fly { position: absolute; z-index: 6; font: 700 10px/1 "Geist B"; padding: 7px 9px; background: #FFD340; color: #0B1014; white-space: nowrap; }
+  .tab-scr .app { background: #F4F5F6; }
+  .tab-scr .tb { height: 22px; background: #E3E5E8; display: flex; align-items: center; gap: 5px; padding: 0 8px; font: 400 9px/1 "Geist B"; }
+  .tab-scr .tb b { width: 14px; height: 9px; background: #C5C9CE; }
+  .tab-scr .tb span { margin-left: 8px; opacity: .55; }
+  .tab-scr .doc { margin: 22px auto 0; width: 60%; }
+  .tab-scr .doc h4 { margin: 0 0 12px; height: 12px; width: 44%; background: #B9BEC4; }
+  .tab-scr .doc i { display: block; height: 5px; margin-bottom: 7px; background: #D5D8DC; }
+  .tab-scr .doc i[style*="width:0"] { background: none; }
+  .tab-scr .panel { background: #fff; z-index: 3; box-shadow: 0 0 0 1px rgba(11, 16, 20, .18), 8px 0 22px rgba(11, 16, 20, .16); }
+  .tab-scr .panel.right { box-shadow: 0 0 0 1px rgba(11, 16, 20, .18), -8px 0 22px rgba(11, 16, 20, .16); }
+  .tab-scr .pt { position: absolute; z-index: 4; font: 700 17px/1 "Geist B"; letter-spacing: -.03em; }
+  .tab-scr .wd { background: #E1E3E6; z-index: 4; }
+  .tab-scr .row { z-index: 4; display: flex; align-items: center; gap: 8px; }
+  .tab-scr .row b { width: 22px; height: 22px; background: #C9CDD1; }
+  .tab-scr .row i { width: 38%; height: 6px; background: #D9DCE0; }
+  .tab-scr .talk { position: absolute; z-index: 4; font: 400 10px/14px "Geist B"; }
+  .tab-scr .talk p { margin: 0 0 9px; }
+  .tab-scr .me { opacity: .62; text-align: right; }
+  .tab-scr .co { font-weight: 700; }
+  .tab-scr .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #0B1014; margin-right: 6px; }
+  .tab-scr .prop { border-top: 2px solid #0B1014; padding-top: 8px; margin-top: 4px; display: flex; flex-direction: column; gap: 2px; }
+  .tab-scr .prop b { font: 700 15px/18px "Geist B"; letter-spacing: -.02em; }
+  .tab-scr .sg { font: 700 7.5px/10px "Geist B"; letter-spacing: .06em; text-transform: uppercase; opacity: .62; }
+  .tab-scr .q { opacity: .62; }
+  .tab-scr .bts { display: flex; gap: 6px; margin-top: 8px; }
+  .tab-scr .bts em { font: 700 10px/1 "Geist B"; font-style: normal; padding: 7px 11px; border-radius: 12px; box-shadow: inset 0 0 0 1.5px #0B1014; }
+  .tab-scr .bts .p1 { background: #0B1014; color: #fff; }
+  .tab-scr .hold { position: absolute; z-index: 4; text-align: center; font: 400 10px/1 "Geist B"; opacity: .62; }
+  .tab-scr .dim { background: rgba(11, 16, 20, .35); z-index: 2; }
+  .tab-scr .sw { z-index: 4; background: #fff; display: flex; gap: 10px; padding: 12px; box-shadow: 0 10px 30px rgba(11, 16, 20, .3); }
+  .tab-scr .card { flex: 1; background: #F1F2F3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; font: 700 10px/1 "Geist B"; }
+  .tab-scr .card b { width: 34px; height: 34px; background: #C9CDD1; }
+  .tab-scr .card.cur { box-shadow: 0 0 0 2.5px #0B1014; }
+
+  /* lock screens, and what follows them */
+  .locks { gap: 32px; margin-bottom: 4cqh; }
+  .ls-home .ls-status { left: 38px; top: 22px; font-size: 24.7px; line-height: 32px; }
+  .sheet-frame { overflow: hidden; }
+  .sheet-board { background: #F8F7F2; display: grid; grid-template-columns: repeat(4, 1fr); box-sizing: border-box; }
+  .sheet-board i { background: #E2DFD6; border-radius: 19px; }
+  .desktop { position: relative; overflow: hidden; background-color: #000; background-position: center; background-size: cover; }
+  .desk-bar { position: absolute; left: 0; right: 0; top: 0; background: #0B1014; color: #fff; display: flex; align-items: center; gap: 24px; padding: 0 20px; font: 700 17px/1 "Geist B"; }
+  .desk-bar .dim { opacity: .45; }
+  .desk-bar .time { margin-left: auto; font-weight: 400; }
+  .desk-bar .key { margin-left: auto; width: 44px; height: 22px; border: 2px solid #fff; border-radius: 11px; box-sizing: border-box; }
+  .window { position: absolute; background: #F3F4F6; border-radius: 13px; box-shadow: 0 12px 40px rgba(0, 0, 0, .35); padding: 28px 40px; box-sizing: border-box; }
+  .window i { display: block; background: #C9CDD3; margin-bottom: 14px; border-radius: 2px; }
+}
