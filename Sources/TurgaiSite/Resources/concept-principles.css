@@ -1,12 +1,17 @@
 /* Principles: set in Geist; the inspirations as full photos with their caption at the foot. */
 /* Principles opens the book on a dark ground in either system theme. */
+/* Principles is also the initial chapter before the strip marks the current link. */
 #principles,
-.concept-titles:has(a[href="#principles"][aria-current="page"]),
-.concept-titles:not(:has([aria-current="page"])) {
+body:has(.concept-titles a[href="#principles"][aria-current="page"]) :is(.concept-bar, .concept-titles),
+body:not(:has(.concept-titles [aria-current="page"])) :is(.concept-bar, .concept-titles) {
   color-scheme: dark;
   --canvas: #0B1014;
   --ink: #fff;
   --sheet-alt: #10161B;
+  --link: #79A7FF;
+  --link-strong: #A9C6FF;
+  --signal-coral: #F28A72;
+  color: var(--ink);
 }
 #principles {
   font-family: "Geist B", sans-serif;

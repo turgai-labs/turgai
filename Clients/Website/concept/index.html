@@ -1860,12 +1860,24 @@ html[data-theme="dark"] {
 }
 html[data-theme="dark"] { color-scheme: dark; }
 html {
+  --bar-height: 4.5rem;
+  --title-height: 96px;
+  --navigation-height: calc(var(--bar-height) + var(--title-height));
+  --navigation-filter: saturate(1.8) blur(1.25rem);
   --sheet-alt: light-dark(#EFEDE6, #10161B);
   --sheet-quiet: light-dark(#5B6873, #B9C0C5);
 }
 html, body { height: 100%; overflow: hidden; }
 body { margin: 0; display: flex; flex-direction: column; background: var(--canvas); }
-.concept-bar { border-bottom: 0; box-shadow: none; flex: none; position: relative; z-index: 2; background-color: var(--canvas); }
+/* Both rows look through to the same scrolling sheet, with the tint used on How it works. */
+.concept-bar, .concept-titles {
+  background: color-mix(in srgb, var(--canvas) 80%, transparent);
+  -webkit-backdrop-filter: var(--navigation-filter); backdrop-filter: var(--navigation-filter);
+}
+.concept-bar {
+  position: fixed; inset: 0 0 auto; z-index: 2; height: var(--bar-height);
+  border-bottom: 0; box-shadow: none;
+}
 .concept-bar .wordmark { gap: .4375rem; }
 .mark-bird { width: 1.5rem; height: 1.5rem; fill: currentColor; flex: none; }
 /* GitHub: one of the brand's tilted stickers, ink with a hard coral shadow, and the mark, as on the other pages */
@@ -1883,22 +1895,21 @@ body { margin: 0; display: flex; flex-direction: column; background: var(--canva
 
 /* the pages, side by side; one shows at a time */
 .concept {
-  flex: 1; min-height: 0; display: grid; grid-template-rows: auto 1fr; grid-template-columns: repeat(var(--pages), 100%);
+  flex: 1; min-height: 0; display: grid; grid-template-rows: var(--navigation-height) 1fr; grid-template-columns: repeat(var(--pages), 100%);
   overflow-x: auto; overflow-y: hidden;
   /* no smooth scrolling: with mandatory snapping, WebKit stops a smooth jump to a page at the first page it passes */
   scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none;
 }
 .concept::-webkit-scrollbar { display: none; }
 .concept-page {
-  grid-row: 2; min-width: 0; min-height: 0; display: flex; flex-direction: column;
+  grid-row: 2; margin-top: calc(-1 * var(--navigation-height)); min-width: 0; min-height: 0; display: flex; flex-direction: column;
   scroll-snap-align: start;
   background: var(--canvas); color: var(--ink); font-family: "Geist B", sans-serif; -webkit-font-smoothing: antialiased;
 }
 
-/* Chapter titles follow the system theme unless the chapter sets its own. */
 /* in the pages' scroller across all of them, held at the left edge: a swipe over the titles scrolls the pages */
 .concept-titles {
-  grid-row: 1; grid-column: 1 / -1; position: sticky; left: 0; width: 100vw; z-index: 1; height: 96px; box-sizing: border-box; overflow: clip; background: var(--canvas); color: var(--ink);
+  grid-row: 1; grid-column: 1 / -1; position: sticky; left: 0; width: 100vw; z-index: 1; align-self: end; height: var(--title-height); box-sizing: border-box; overflow: clip; color: var(--ink);
   transition: background-color .25s, color .25s;
   font: 700 52px/56px "Geist B", sans-serif; letter-spacing: -.04em;
 }
@@ -1911,10 +1922,13 @@ body { margin: 0; display: flex; flex-direction: column; background: var(--canva
 .concept-strip a:hover { opacity: .85; }
 .concept-strip a[aria-current="page"] { opacity: 1; }
 .concept-strip a:focus-visible { outline: 3px solid currentColor; outline-offset: 4px; }
-@media (max-width: 720px) { .concept-titles { height: 72px; font-size: 36px; line-height: 40px; } }
+@media (max-width: 720px) { html { --title-height: 72px; } .concept-titles { font-size: 36px; line-height: 40px; } }
 
-/* the page itself */
-.concept-sheet { flex: 1; min-height: 0; overflow-y: auto; container-type: size; scroll-snap-type: y mandatory; }
+/* Padding keeps the original content height for cqh. Scroll padding aligns each snap below both rows. */
+.concept-sheet {
+  flex: 1; min-height: 0; overflow-y: auto; container-type: size; scroll-snap-type: y mandatory;
+  padding-top: var(--navigation-height); scroll-padding-top: var(--navigation-height);
+}
 .concept-page :is(h1, h2, h3, p) { color: inherit; font-family: inherit; }
 /* the brand stylesheet sizes every box by its border; the concept's drawings are measured as the browser does by default */
 .concept-page *, .concept-page *::before, .concept-page *::after { box-sizing: content-box; }
@@ -2095,13 +2109,18 @@ body { margin: 0; display: flex; flex-direction: column; background: var(--canva
 
 /* Principles: set in Geist; the inspirations as full photos with their caption at the foot. */
 /* Principles opens the book on a dark ground in either system theme. */
+/* Principles is also the initial chapter before the strip marks the current link. */
 #principles,
-.concept-titles:has(a[href="#principles"][aria-current="page"]),
-.concept-titles:not(:has([aria-current="page"])) {
+body:has(.concept-titles a[href="#principles"][aria-current="page"]) :is(.concept-bar, .concept-titles),
+body:not(:has(.concept-titles [aria-current="page"])) :is(.concept-bar, .concept-titles) {
   color-scheme: dark;
   --canvas: #0B1014;
   --ink: #fff;
   --sheet-alt: #10161B;
+  --link: #79A7FF;
+  --link-strong: #A9C6FF;
+  --signal-coral: #F28A72;
+  color: var(--ink);
 }
 #principles {
   font-family: "Geist B", sans-serif;
