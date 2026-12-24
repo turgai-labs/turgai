@@ -4,6 +4,11 @@
   Content-Security-Policy: default-src 'none'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   X-Frame-Options: DENY
 
+# the home page runs its one script, which plays the story on, allowed by its hash
+/
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; script-src 'sha256-AXTM4ZdgRNYAc4pm0BFltfm+PelYwj0GfvaPKulN6UU='; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+
 # the concept page runs its one script, the titles and illustrations, allowed by its hash: no other script, anywhere
 /concept/*
   ! Content-Security-Policy
