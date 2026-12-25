@@ -19,9 +19,9 @@ enum StoryPlayer {
           const shows = chapters.map(chapter => chapter.dataset.shows.split(' ').map(Number));
           const [length, pace] = story.dataset.story.split(' ').map(Number);
           // How long a chapter's end is left at least, and a word to be read, in milliseconds; how much of the story
-          // plays a second on the way to a chapter, at its ends and how much more in its middle; how long it takes to
-          // change speed, in milliseconds.
-          const rest = 1600, word = 200, ends = .35, middle = .95, gather = 200;
+          // plays a second on the way to a chapter, at its end and how much more at its start; how long it takes to
+          // change speed, in milliseconds; and in how many seconds it's most of the way there when it's far behind.
+          const rest = 1600, word = 200, slowest = .35, more = .95, gather = 120, behind = .22;
           const reading = chapters.map(chapter => chapter.textContent.trim().split(/\\s+/).length * word);
           const reel = document.createElement('div');
           reel.className = 'reel';
@@ -56,14 +56,15 @@ enum StoryPlayer {
             if (end > now && now >= from && end <= to + .02) return pace * Math.min(1, left / .06 + .08);
             // Otherwise on to it, the quicker the further it is.
             const before = next > 0 ? shows[next - 1][1] : 0;
-            const way = now < from ? Math.sin(Math.PI * (now - before) / (from - before)) : 1;
+            const way = now < from ? Math.cos(Math.PI / 2 * (now - before) / (from - before)) : 1;
             const far = Math.abs(shows[nearest()][0] - now);
-            const quick = (ends + middle * way) * Math.max(1, far - 1) * Math.min(1, left / .3 + .05);
+            const quick = Math.max(slowest + more * way, (far - 1) / behind) * Math.min(1, left / .3 + .05);
             return end > now ? quick : -quick;
           }
 
           function step(time) {
-            const end = goal(), passed = Math.min(time - last, 50);
+            // As long as it took, on a slow device too, but not the time the page was out of sight.
+            const end = goal(), passed = Math.min(time - last, 250);
             last = time;
             speed += (wanted(end) - speed) * Math.min(1, passed / gather);
             const next = now + speed * passed / 1000;

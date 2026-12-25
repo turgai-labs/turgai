@@ -9,7 +9,7 @@ struct TechPage: HTMLDocument {
     let skylarkPath: String
     let scenes: [TechScene]
     /// The pattern under the page's end, going by itself, for each theme.
-    let patterns: [TechPattern]
+    let patterns: [PartsTile]
     let logos: [TechLogo]
     let angles: GeometryAngles
 
@@ -153,8 +153,8 @@ enum TechStep: CaseIterable {
             @keyframes nearer {
               0%, \(at(700)) { scale: calc(1 / var(--far)); animation-timing-function: ease-in-out; }
               \(at(1150)) { scale: 1; }
-              \(at(1300)) { scale: 1; visibility: visible; }
-              \(at(1310)), 100% { scale: 1; visibility: hidden; }
+              \(at(1300)) { scale: 1; display: block; }
+              \(at(1310)), 100% { scale: 1; display: none; }
             }
             @keyframes come { 0%, \(at(1150)) { opacity: 0; } \(at(1300)), 100% { opacity: 1; } }
             @keyframes clear { 0%, \(at(350)) { opacity: 0; } \(at(700)), 100% { opacity: 1; } }
@@ -178,7 +178,7 @@ private struct TechStepText: HTML {
 }
 
 /// Blink's pattern of parts as a page holds it, a tile, in one theme.
-struct TechPattern {
+struct PartsTile {
     let theme: String
     let drawing: String
 
@@ -191,12 +191,12 @@ struct TechPattern {
 /// The picture for a screen and a theme: the pattern, then the parts it's made of. The page shows the one that fits.
 struct TechScene: HTML {
     let screen: String
-    let pattern: TechPattern
+    let pattern: PartsTile
     /// The pattern's parts once they stand still behind the story, and the story.
     let field: String
     let story: String
 
-    static func all(_ patterns: [TechPattern], _ read: (String) throws -> String) rethrows -> [TechScene] {
+    static func all(_ patterns: [PartsTile], _ read: (String) throws -> String) rethrows -> [TechScene] {
         try ["wide", "phone"].flatMap { screen in
             try patterns.map { pattern in
                 TechScene(
@@ -251,7 +251,7 @@ struct TechLogo: HTML {
 
 /// The page's end, over the pattern again: where the idea is from, what Turgai is built on, and what runs today.
 private struct TechEnding: HTML {
-    let patterns: [TechPattern]
+    let patterns: [PartsTile]
     let logos: [TechLogo]
 
     /// Up its left side, and along its bottom.

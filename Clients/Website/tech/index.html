@@ -1841,7 +1841,8 @@ html.plays { scroll-snap-type: y mandatory; }
 .plays .told .held { opacity: 1; visibility: visible; transition: opacity .3s .12s, visibility 0s .12s; }
 .ending { position: relative; isolation: isolate; padding: 22svh var(--side) 34svh; display: grid; gap: 7rem; overflow: clip; }
 /* the home page's pattern again: under the headings, and all across the end */
-.ground { position: absolute; inset: 0; z-index: -1; --size: 480px; background: 0 100% / var(--size) var(--size); mask: linear-gradient(to right, #000 8%, transparent 40%), linear-gradient(to top, #000 6svh, transparent 34svh); mask-composite: add; }
+/* its pattern rests while it's out of sight */
+.ground { content-visibility: auto; position: absolute; inset: 0; z-index: -1; --size: 480px; background: 0 100% / var(--size) var(--size); mask: linear-gradient(to right, #000 8%, transparent 40%), linear-gradient(to top, #000 6svh, transparent 34svh); mask-composite: add; }
 .ground .tile { font-size: calc(var(--size) / 480); left: calc(var(--x) * 480em); bottom: calc(var(--y) * 480em); }
 .ending::after { content: ""; position: absolute; inset: 0 0 auto; height: 24svh; z-index: -1; background: linear-gradient(var(--canvas), transparent); }
 @media (prefers-reduced-motion: reduce) { .ground { background-image: url(../assets/parts-light-still.svg) !important; } }
@@ -1880,12 +1881,12 @@ html.plays { scroll-snap-type: y mandatory; }
   .alive i { animation: none; } .alive::after, .field, .picture > div > svg { display: none; }
 }
 
-:root { --ga1: -4.6deg; --ga2: -4.3deg; --ga3: 4.5deg; }
+:root { --ga1: 5.1deg; --ga2: -0.9deg; --ga3: -3.6deg; }
 @keyframes nearer {
   0%, 3.004% { scale: calc(1 / var(--far)); animation-timing-function: ease-in-out; }
   4.936% { scale: 1; }
-  5.579% { scale: 1; visibility: visible; }
-  5.622%, 100% { scale: 1; visibility: hidden; }
+  5.579% { scale: 1; display: block; }
+  5.622%, 100% { scale: 1; display: none; }
 }
 @keyframes come { 0%, 4.936% { opacity: 0; } 5.579%, 100% { opacity: 1; } }
 @keyframes clear { 0%, 1.502% { opacity: 0; } 3.004%, 100% { opacity: 1; } }
@@ -1897,9 +1898,9 @@ html.plays { scroll-snap-type: y mandatory; }
   const shows = chapters.map(chapter => chapter.dataset.shows.split(' ').map(Number));
   const [length, pace] = story.dataset.story.split(' ').map(Number);
   // How long a chapter's end is left at least, and a word to be read, in milliseconds; how much of the story
-  // plays a second on the way to a chapter, at its ends and how much more in its middle; how long it takes to
-  // change speed, in milliseconds.
-  const rest = 1600, word = 200, ends = .35, middle = .95, gather = 200;
+  // plays a second on the way to a chapter, at its end and how much more at its start; how long it takes to
+  // change speed, in milliseconds; and in how many seconds it's most of the way there when it's far behind.
+  const rest = 1600, word = 200, slowest = .35, more = .95, gather = 120, behind = .22;
   const reading = chapters.map(chapter => chapter.textContent.trim().split(/\s+/).length * word);
   const reel = document.createElement('div');
   reel.className = 'reel';
@@ -1934,14 +1935,15 @@ html.plays { scroll-snap-type: y mandatory; }
     if (end > now && now >= from && end <= to + .02) return pace * Math.min(1, left / .06 + .08);
     // Otherwise on to it, the quicker the further it is.
     const before = next > 0 ? shows[next - 1][1] : 0;
-    const way = now < from ? Math.sin(Math.PI * (now - before) / (from - before)) : 1;
+    const way = now < from ? Math.cos(Math.PI / 2 * (now - before) / (from - before)) : 1;
     const far = Math.abs(shows[nearest()][0] - now);
-    const quick = (ends + middle * way) * Math.max(1, far - 1) * Math.min(1, left / .3 + .05);
+    const quick = Math.max(slowest + more * way, (far - 1) / behind) * Math.min(1, left / .3 + .05);
     return end > now ? quick : -quick;
   }
 
   function step(time) {
-    const end = goal(), passed = Math.min(time - last, 50);
+    // As long as it took, on a slow device too, but not the time the page was out of sight.
+    const end = goal(), passed = Math.min(time - last, 250);
     last = time;
     speed += (wanted(end) - speed) * Math.min(1, passed / gather);
     const next = now + speed * passed / 1000;

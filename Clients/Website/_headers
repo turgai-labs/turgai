@@ -4,7 +4,7 @@
 /*
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
-  Content-Security-Policy: default-src 'none'; script-src 'sha256-yGJyrIrv4hrsBGHpBSFNScStJ+CfQcIMoP9KuZzbreo='; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'sha256-JrnHnSXoeeIix6bj3wbZhIXHaNddblr80keOSl5HTkQ='; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   X-Frame-Options: DENY
 
 # the concept page runs its one script, the titles and illustrations, allowed by its hash: no other script, anywhere

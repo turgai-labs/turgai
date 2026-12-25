@@ -128,7 +128,14 @@ h2 { margin: 0; font: 700 clamp(2.5rem, 4.6vw, 4.25rem)/1 var(--font-ui); letter
 /* its text isn't selected: all chapters' is there at once, most of it unseen */
 .behind { position: sticky; top: 0; height: 100svh; overflow: clip; -webkit-user-select: none; user-select: none; }
 /* small parts, each living on its own */
-.parts { position: absolute; inset: 0; background: url(assets/parts-light.svg) center / 30rem; }
+.parts { position: absolute; inset: 0; background: center / 30rem; }
+/* a tile at a time, from the middle; bigger where a screen is bigger than they are. 1em is one unit of it. Those out of
+   sight rest */
+.tile {
+  position: absolute; width: 480em; height: 480em; font-size: max(1rem / 16, 100vw / 2400, 100svh / 1440); content-visibility: auto;
+  left: calc(50% + (var(--x) - .5) * 480em); top: calc(50% + (var(--y) - .5) * 480em);
+}
+.in-dark { display: none; }
 .scenes {
   position: absolute; top: var(--high); left: var(--edge);
   width: var(--window); overflow: clip; border-radius: .9rem;
@@ -206,7 +213,8 @@ h2 { margin: 0; font: 700 clamp(2.5rem, 4.6vw, 4.25rem)/1 var(--font-ui); letter
 @media (prefers-color-scheme: dark) {
   .scene-light.scene-wide { display: none; }
   .scene-dark.scene-wide { display: block; }
-  .parts { background-image: url(assets/parts-dark.svg); }
+  .in-light { display: none; }
+  .in-dark { display: block; }
   .scenes { box-shadow: 0 0 0 1px rgb(255 255 255 / .14), 0 1.5rem 4rem rgb(0 0 0 / .5); }
 }
 /* a chapter's a screen of scrolling. Its words are held still while they come and go */
@@ -400,6 +408,7 @@ footer {
   .hero-in { animation: none; }
   .go .arrow { animation: none; }
   .parts { background-image: url(assets/parts-light-still.svg); }
+  .tile { display: none; }
 }
 
 /* the shared app stylesheet turns nav links into icon-sized buttons on narrow screens; the site's links are words */
