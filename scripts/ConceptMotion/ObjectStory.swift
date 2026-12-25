@@ -48,12 +48,13 @@ struct ObjectStory {
             for theme in Theme.all {
                 let story = ObjectStory(look: Look(typeface: typeface, theme: theme), form: form)
                 for (name, scene) in [("object", story.parts), ("field", story.field)] {
-                    let drawing = SVGRenderer.drawing(
-                        of: Composition(scene, measure: .coreText), playing: .scrolling(ScrollSection("object")))
+                    let drawing = SceneSVG(
+                        Composition(scene, measure: .coreText), playing: .scrolling(ScrollSection("object"))
+                    ).render()
                     // The page it's in has the typeface already.
                     try drawing.replacing(/@font-face\{[^}]*\}/, with: "")
                         .write(
-                            to: folder.appending(path: "\(name)-\(form.rawValue)-\(theme.name).svg"), atomically: true,
+                            to: folder.appending(path: "\(name)-\(form.rawValue)-\(theme.name).html"), atomically: true,
                             encoding: .utf8)
                 }
             }
