@@ -67,7 +67,8 @@ html.plays { scroll-snap-type: y mandatory; }
 .plays .told .held { opacity: 1; visibility: visible; transition: opacity .3s .12s, visibility 0s .12s; }
 .ending { position: relative; isolation: isolate; padding: 22svh var(--side) 34svh; display: grid; gap: 7rem; overflow: clip; }
 /* the home page's pattern again: under the headings, and all across the end */
-.ground { position: absolute; inset: 0; z-index: -1; --size: 480px; background: 0 100% / var(--size) var(--size); mask: linear-gradient(to right, #000 8%, transparent 40%), linear-gradient(to top, #000 6svh, transparent 34svh); mask-composite: add; }
+/* its pattern rests while it's out of sight */
+.ground { content-visibility: auto; position: absolute; inset: 0; z-index: -1; --size: 480px; background: 0 100% / var(--size) var(--size); mask: linear-gradient(to right, #000 8%, transparent 40%), linear-gradient(to top, #000 6svh, transparent 34svh); mask-composite: add; }
 .ground .tile { font-size: calc(var(--size) / 480); left: calc(var(--x) * 480em); bottom: calc(var(--y) * 480em); }
 .ending::after { content: ""; position: absolute; inset: 0 0 auto; height: 24svh; z-index: -1; background: linear-gradient(var(--canvas), transparent); }
 @media (prefers-reduced-motion: reduce) { .ground { background-image: url(../assets/parts-light-still.svg) !important; } }

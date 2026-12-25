@@ -14,6 +14,8 @@ struct LandingPage: HTMLDocument {
     let scenes: [StoryScene]
     let world: [StoryScene]
     let servers: [StoryScene]
+    /// The pattern behind the story, going by itself, for each theme.
+    let patterns: [PartsTile]
     let skylarkPath: String
     let angles: GeometryAngles
     let structuredData: String
@@ -60,7 +62,7 @@ struct LandingPage: HTMLDocument {
         main(.class("page")) {
             SkyIntro()
 
-            Story(scenes: scenes, world: world, servers: servers)
+            Story(scenes: scenes, world: world, servers: servers, patterns: patterns)
 
             Finale()
         }
@@ -226,11 +228,17 @@ struct Story: HTML {
     /// What's in front of the app and behind it, over the same ground.
     let world: [StoryScene]
     let servers: [StoryScene]
+    let patterns: [PartsTile]
+
+    /// The tiles it takes to fill a screen, from its middle.
+    private static let places = (-1...1).flatMap { y in (-2...2).map { (x: $0, y: y) } }
 
     var body: some HTML {
         div(.class("story"), .follows(ScrollSection("story")), StoryPlayer.story(length: Chapter.length, pace: 0.26)) {
             div(.class("behind")) {
-                div(.class("parts"), .init(name: "aria-hidden", value: "true")) {}
+                div(.class("parts"), .init(name: "aria-hidden", value: "true")) {
+                    HTMLRaw(patterns.map { $0.tiles(at: Self.places) }.joined())
+                }
                 div(.class("world"), .init(name: "aria-hidden", value: "true")) {
                     for scene in servers { div(.class(scene.classes)) { HTMLRaw(scene.drawing) } }
                 }
@@ -490,6 +498,9 @@ struct TurgaiSite {
         let skylark = try Skylark(svg: String(contentsOf: TurgaiBrandAssets.skylark, encoding: .utf8))
         // one set of tilts for the whole site, so both pages lean their stickers and flags the same way
         let angles = GeometryAngles.random
+        let patterns = try ["light", "dark"].map {
+            PartsTile(theme: $0, drawing: try String(contentsOf: resource("parts-\($0)", "html"), encoding: .utf8))
+        }
         let page = LandingPage(
             // the shared brand stylesheet first, then what only the landing page needs
             styles: try siteStyles(root: "") + "\n" + String(contentsOf: resource("story-focus", "css"), encoding: .utf8) + "\n"
@@ -498,6 +509,7 @@ struct TurgaiSite {
             scenes: try StoryScene.all("story") { try String(contentsOf: resource($0, "svg"), encoding: .utf8) },
             world: try StoryScene.all("world") { try String(contentsOf: resource($0, "svg"), encoding: .utf8) },
             servers: try StoryScene.all("servers") { try String(contentsOf: resource($0, "svg"), encoding: .utf8) },
+            patterns: patterns,
             skylarkPath: skylark.pathData,
             angles: angles,
             structuredData: try Discovery.structuredData()
@@ -505,9 +517,6 @@ struct TurgaiSite {
         try page.render().write(to: output.appending(path: "index.html"), atomically: true, encoding: .utf8)
 
         // the tech page: the same brand stylesheet, then its own
-        let patterns = try ["light", "dark"].map {
-            TechPattern(theme: $0, drawing: try String(contentsOf: resource("parts-\($0)", "html"), encoding: .utf8))
-        }
         let tech = TechPage(
             styles: try siteStyles(root: "../") + "\n"
                 + String(contentsOf: resource("tech", "css"), encoding: .utf8),
