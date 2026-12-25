@@ -32,7 +32,7 @@ a:focus-visible { outline: 2px solid var(--signal-blue); outline-offset: 4px; bo
 .dark, .phone { display: none; }
 /* the home page's pattern, going by itself, until its parts are named; it's drawn as big as it gets, around the circle */
 .alive { --unit: calc(max(100vw, 160svh) / 1440); --x: 1010; --y: 450; --far: 1.6; position: absolute; top: 50%; left: 50%; width: calc(var(--unit) * 1440); height: calc(var(--unit) * 900); translate: -50% -50%; }
-.phone .alive { --unit: calc(100svh / 844); --x: 195; --y: 250; --far: 1.1; top: 0; translate: -50% 0; width: calc(var(--unit) * 390); height: 100svh; }
+.phone .alive { --unit: calc(var(--part) * 100 / 844); --x: 195; --y: 250; --far: 1.1; top: 4.5rem; translate: -50% 0; width: calc(var(--unit) * 390); height: calc(var(--unit) * 844); }
 .alive i { --tile: calc(var(--unit) * 480 * var(--far)); position: absolute; width: calc(var(--tile) * 6); height: calc(var(--tile) * 4); left: calc(var(--unit) * var(--x) - var(--tile) * 3); top: calc(var(--unit) * var(--y) - var(--tile) * 2); transform-origin: 50% 50%; background: calc(var(--tile) * -1 / 12) calc(var(--tile) * -5 / 12) / var(--tile) var(--tile); animation: nearer linear both; animation-timeline: --object; animation-range: contain; }
 /* the pattern as Blink puts it in a page, a tile at a time. 1em is one unit of it */
 .tile { position: absolute; width: 480em; height: 480em; pointer-events: none; }
@@ -60,6 +60,9 @@ html.plays { scroll-snap-type: y mandatory; }
 .plays .step, .plays .ending { scroll-snap-align: start; scroll-snap-stop: always; }
 .plays .section { position: relative; view-timeline-name: none; timeline-scope: --object; }
 .reel i { view-timeline-name: --object; }
+/* over the picture while the story goes on to somewhere further */
+.veil { background: var(--canvas); opacity: 0; transition: opacity .35s ease-out; pointer-events: none; }
+.leaps .veil { opacity: 1; transition: opacity .18s ease-in; }
 .plays .step { position: relative; height: 100svh; padding: 0; }
 .plays .held { position: absolute; height: auto; inset: -100svh 0; opacity: 0; visibility: hidden; transition: opacity .15s, visibility .15s; }
 .plays .step:first-child .held { top: 0; }
@@ -89,15 +92,17 @@ html.plays { scroll-snap-type: y mandatory; }
 .ending .early { margin-top: 2rem; color: var(--ink); }
 @media (max-width: 879px), (max-aspect-ratio: 1/1) {
   .picture > .wide { display: none; } .phone.light { display: block; }
-  /* the words that are over go behind the picture */
-  .picture { z-index: 2; height: 57svh; background: var(--canvas); }
-  .picture > div > svg, .field > svg { top: 0; translate: -50% 0; width: calc(100svh * 390 / 844); overflow: visible; }
+  /* the picture starts under the navigation, which is 4.5rem, and takes most of what's left; 1% of its drawing is --part.
+     The words that are over go behind it */
+  :root { --part: calc((100svh - 4.5rem) * .0105); }
+  .picture { z-index: 2; height: calc(4.5rem + 57 * var(--part)); background: var(--canvas); }
+  .picture > div > svg, .field > svg { top: 4.5rem; translate: -50% 0; width: calc(100 * var(--part) * 390 / 844); overflow: visible; }
   /* below the shapes, before the words */
   .picture > .phone::after { content: ""; position: absolute; inset: auto 0 0; height: 6%; background: linear-gradient(transparent, var(--canvas)); }
   .soft { display: none; } .wash { animation: none; background: linear-gradient(to top, var(--canvas) 2%, transparent 20%), linear-gradient(var(--canvas), transparent 8%); }
   .ending { padding: 14svh 1.25rem 34svh; gap: 4.5rem; } .ground { --size: 380px; mask: linear-gradient(to top, #000 8svh, transparent 34svh); } .ending .logos { grid-template-columns: repeat(3, 1fr); justify-content: stretch; } .ending .part { grid-template-columns: minmax(0, 1fr); } .ending p, .ending li { font-size: 1.0625rem; }
-  .steps { padding-inline: 1.25rem; } .words { top: 61svh; width: auto; }
-  .step h2 { font-size: 1.75rem; margin-bottom: .6rem; } .step p { font-size: 1.0625rem; }
+  .steps { padding-inline: 1.25rem; } .words { top: calc(4.5rem + 60 * var(--part)); width: auto; }
+  .step h2 { font-size: 1.5rem; margin-bottom: .5rem; } .step p { font-size: .9375rem; }
 }
 @media (max-width: 879px) and (prefers-color-scheme: dark), (max-aspect-ratio: 1/1) and (prefers-color-scheme: dark) { .phone.light { display: none; } .phone.dark { display: block; } }
 .ending footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .75rem; font-size: .875rem; color: var(--muted); }
