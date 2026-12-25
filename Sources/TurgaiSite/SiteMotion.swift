@@ -40,50 +40,6 @@ enum HomeMotion {
     static let all = [bob, word, sky, veil, headline, night]
 }
 
-/// Journal entries, in-memory state, and the status line all replay on the same clock.
-enum RecoveryMotion {
-    private static var cycle: Length { .seconds(13) }
-    private static func show(_ stops: [(Int, Opacity)], initial: Opacity = 0) -> PageAnimation {
-        PageAnimation(over: cycle) { $0.opacity(track(initial, stops)) }
-    }
-    static let spin = turn(over: .milliseconds(1600))
-    static func turn(over duration: Length) -> PageAnimation {
-        PageAnimation(over: duration) { $0.rotation(Track(Angle.zero).linear(to: .degrees(360), over: duration)) }
-    }
-    static let object = PageAnimation(over: cycle) {
-        $0.opacity(track(Opacity.solid, [(5200, 1), (5395, 0), (8697, 0), (8710, 1)]))
-            .scale(track(Scale.none, [(5070, 1), (5200, 1.25), (5395, 0.2), (8697, 0.2), (8710, 0.4), (9178, 1)]))
-    }
-    static let recovering = PageAnimation(over: cycle) {
-        $0.opacity(track(Opacity.unseen, [(7150, 0), (7280, 1), (9178, 1), (9295, 0)]))
-            .scale(track(Scale(clamping: 0.2), [(7150, 0.2), (7280, 1)]))
-    }
-    static let broken = PageAnimation(over: cycle) {
-        let shake: [(Int, Double)] = [(5265, 0), (5395, -3), (5460, 3), (5525, -3), (5590, 2), (5655, 0)]
-        return $0.opacity(track(Opacity.unseen, [(5265, 0), (5395, 1), (7020, 1), (7150, 0)]))
-            .offset(track(Blink.Point.zero, shake.map { ($0.0, Blink.Point(x: $0.1, y: 0)) }))
-    }
-    static let halo = PageAnimation(over: cycle) {
-        $0.opacity(track(Opacity.unseen, [(8645, 0), (8775, 0.45), (9620, 0)]))
-            .scale(track(Scale.none, [(8775, 1), (9620, 2.8)]))
-    }
-    static let selection = show([(7345, 0), (7475, 1), (8710, 1), (8840, 0)])
-    static let entries = [1300, 2860, 4420].map { time in
-        show([(time - 13, 0), (time, 1), (12480, 1), (12740, 0)])
-    }
-    static let states = [
-        show([(260, 0), (455, 1), (1820, 1), (2015, 0), (8697, 0), (8710, 1), (8931, 1), (8944, 0)]),
-        show([(1820, 0), (2015, 1), (3380, 1), (3575, 0), (8931, 0), (8944, 1), (9165, 1), (9178, 0)]),
-        show([(3380, 0), (3575, 1), (5200, 1), (5395, 0), (9165, 0), (9178, 1), (12480, 1), (12740, 0)]),
-    ]
-    static let statuses = zip([0, 5200, 7280, 8710, 8944, 9178, 9620], [5200, 7280, 8710, 8944, 9178, 9620, 12740]).map { start, end in
-        var stops: [(Int, Opacity)] = [(end - 13, 1), (end, 0)]
-        if start > 0 { stops = [(start - 13, 0), (start, 1)] + stops }
-        return show(stops, initial: start == 0 ? 1 : 0)
-    }
-    static let all = [spin, object, recovering, broken, halo, selection] + entries + states + statuses
-}
-
 /// Inline SVG groups can use the same Blink animation attributes as HTML.
 /// Distances here are in the drawing's viewBox coordinates.
 enum MotionGroup: HTMLTrait.Paired {
@@ -93,21 +49,6 @@ enum MotionGroup: HTMLTrait.Paired {
         HTMLElement<MotionGroup, HTMLRaw>(.class(classes), .animated(animation), .style("animation-delay:\(delay)s")) {
             HTMLRaw(drawing)
         }.render()
-    }
-}
-
-/// A pulse drawn around an existing SVG circle, in the coordinates of the diagram.
-func broadcast(radius: Double, growth: Double, opacity: Opacity, start: Int = 0, end: Int, period: Int) -> PageAnimation {
-    var size = Track<Scale>(1)
-    var fade = Track<Opacity>(opacity)
-    if start > 0 {
-        size = size.hold(for: .milliseconds(start))
-        fade = Track<Opacity>(0).move(to: opacity, over: .milliseconds(start), .hold)
-    }
-    let duration = Length.milliseconds(end - start)
-    let target = Scale(clamping: 1 + growth / radius)
-    return PageAnimation(over: .milliseconds(period)) {
-        $0.scale(size.linear(to: target, over: duration)).opacity(fade.linear(to: 0, over: duration))
     }
 }
 

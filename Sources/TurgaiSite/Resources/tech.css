@@ -1,429 +1,19 @@
-/* The tech page: one story, set as a long read on the shared brand stylesheet. No scroll story.
-   Type system: a huge hero, heavy tight headings, each part opening with a large ink lead, body text
-   at a reading measure, and the brand's tilted punk geometry for structure. */
-:root {
-  --life: var(--signal-coral); --on-life: var(--on-coral);
-  --message: var(--signal-blue);
-  --code-bg: #1b2b36;
-  --code-fg: #eef4f3;
-  --gutter: var(--layout-gutter);
-  --measure: 40rem;   /* about 65 characters of body text */
-  --rail: 9rem;
-  --gap: clamp(2rem, 5vw, 5rem);
-  /* On phones the article scrolls over the orbit. */
-  --tech-glass: color-mix(in srgb, var(--canvas) 80%, transparent);
-  --tech-glass-filter: saturate(1.8) blur(1.25rem);
-  /* the idea page's night, for the last part */
-  --night: #142c4f;
-  --night-ink: #f2f6fb;
-}
-@media (prefers-color-scheme: dark) {
-  html:not([data-theme]) { --life: var(--signal-yellow); --on-life: var(--on-yellow); --message: var(--signal-coral); --code-bg: #0e2029; }
-}
-html[data-theme="dark"] { --life: var(--signal-yellow); --on-life: var(--on-yellow); --message: var(--signal-coral); --code-bg: #0e2029; }
-
+/* The tech page: one picture that changes as the page is scrolled, with a step's words beside it at a time, then a plain
+   ending. Its keyframes at the story's own moments are `TechStep.css`. */
+:root { --muted: #5B6873; --side: max(6vw, calc((100vw - 84rem) / 2)); --tech-glass: color-mix(in srgb, var(--canvas) 80%, transparent); }
+@media (prefers-color-scheme: dark) { :root { --muted: #B9C0C5; } }
 html, body { overflow-x: clip; }
-body {
-  padding-inline: var(--gutter);
-  font-size: 1.125rem; line-height: 1.7;
-  -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
-  font-kerning: normal; font-variant-numeric: oldstyle-nums proportional-nums;
-  hanging-punctuation: first;
-}
+body { margin: 0; background: var(--canvas); color: var(--ink); -webkit-font-smoothing: antialiased; }
 a:focus-visible { outline: 2px solid var(--signal-blue); outline-offset: 4px; border-radius: 2px; }
 
 /* the shared header, fixed, glass, no divider */
-/* the article's text scrolls right under the bar, so the bar's glass is more solid here than on the main page */
 .tech-bar {
   position: fixed; z-index: 4; top: 0; left: 0; right: 0; border-bottom: 0; box-shadow: none;
-  background: var(--tech-glass); -webkit-backdrop-filter: var(--tech-glass-filter); backdrop-filter: var(--tech-glass-filter);
+  background: var(--tech-glass); -webkit-backdrop-filter: saturate(1.8) blur(1.25rem); backdrop-filter: saturate(1.8) blur(1.25rem);
 }
 .tech-bar .wordmark { gap: .4375rem; }
-/* at night the bar is tinted and its words turn white, as the last part reaches it. The tint is a colour, the words
-   flip at one point, and each follows the night's timeline alone (opacity and transform would hit Safari's stale
-   drawing after a reload) */
-.tech-bar { --mark-ink: var(--ink); }
-.tech-bar .wordmark, .tech-bar .nav-link-active { color: var(--mark-ink); }
-.tech-bar::after { content: ""; position: absolute; inset: 0; z-index: -1; background-color: transparent; pointer-events: none; }
-@supports (animation-timeline: view()) {
-  .tech-bar::after { animation: tech-dusk linear both; animation-timeline: --t-night; animation-range: cover 40% cover 50%; }
-  .tech-bar { animation: tech-night linear both; animation-timeline: --t-night; animation-range: cover 40% cover 50%; }
-}
-@keyframes tech-dusk { to { background-color: color-mix(in srgb, var(--night) 85%, transparent); } }
-@keyframes tech-night { to { --mark-ink: var(--night-ink); --link: var(--night-ink); --link-strong: #fff; } }
 .mark-bird { width: 1.5rem; height: 1.5rem; fill: currentColor; flex: none; }
 .app-nav-links .nav-link { white-space: nowrap; }
-.off { cursor: default; pointer-events: none; opacity: .4; filter: grayscale(1); }
-
-/* the page: a rail for tags, a column for reading; code and figures may run wider than the text */
-.tech { max-width: calc(var(--rail) + var(--gap) + 52rem); margin: 0 auto; padding-top: clamp(7rem, 16vh, 10rem); }
-
-/* ---------- hero ---------- */
-.tech-intro { padding-bottom: clamp(4rem, 10vh, 7rem); }
-.eyebrow {
-  display: inline-block; justify-self: start; margin: 0 0 1.6rem; padding: .35rem .65rem;
-  font: 700 .74rem/1 var(--font-code); letter-spacing: .14em; text-transform: uppercase;
-  color: var(--canvas); background: var(--ink); transform: rotate(var(--ga3, -2deg));
-}
-.tech h1 {
-  margin: 0; max-width: 16ch;
-  font: 700 clamp(3rem, 5.6vw, 6rem)/1 var(--font-ui); letter-spacing: -.04em; color: var(--ink);
-  text-wrap: balance;
-}
-.flag { position: relative; z-index: 0; display: inline-block; color: var(--on-yellow); }
-.nowrap { white-space: nowrap; }
-.flag::before {
-  content: ""; position: absolute; z-index: -1; inset: .18em -.14em .02em;
-  background: var(--signal-yellow); transform: rotate(clamp(-1 * var(--flag-lean), var(--ga1, -2deg), var(--flag-lean)));
-}
-.lede {
-  margin: clamp(1.8rem, 4vh, 2.6rem) 0 0; max-width: 34rem;
-  font-size: clamp(1.25rem, 2.1vw, 1.55rem); line-height: 1.45; letter-spacing: -.01em; color: var(--ink);
-  text-wrap: pretty;
-}
-
-/* ---------- the orbit: a small core, everything else circling it; pinned on the right, built as you read ---------- */
-.tech-intro { display: grid; justify-items: start; }
-.orbit {
-  position: fixed; z-index: 0; top: 50%; right: max(1vw, calc((100vw - 92rem) / 2)); translate: 0 -50%;
-  width: min(40vw, 80svh); aspect-ratio: 1; pointer-events: none;
-  /* the orbit's own colours: the page's by day; the last part's night switches them (see "the night") */
-  --o-ink: var(--ink); --o-muted: var(--muted); --o-line: var(--line); --o-line-strong: var(--line-strong);
-}
-.orbit svg { display: block; width: 100%; height: 100%; overflow: visible; }
-.orbit text { font-family: var(--font-code); text-anchor: middle; }
-.orbit .path { fill: none; stroke: var(--o-line-strong); stroke-width: 1.5; stroke-dasharray: 2 9; stroke-linecap: round; }
-.orbit .spoke { stroke: var(--o-line); stroke-width: 1.5; }
-/* Turn around the local origin of the ship drawing. */
-.orbit .rocket { transform-origin: 0 0; }
-.orbit .pulse { fill: var(--message); }
-.orbit .halo { fill: color-mix(in srgb, var(--signal-yellow) 45%, transparent); }
-.orbit .flare { fill: none; stroke: var(--signal-yellow); stroke-width: 4; }
-.orbit .core { fill: var(--on-yellow); }
-.orbit .core-label { fill: var(--signal-yellow); font-size: 24px; font-weight: 700; letter-spacing: .08em; }
-.orbit .gate { fill: none; stroke: var(--life); stroke-width: 6; }
-.orbit .gate-label { fill: var(--life); font-size: 18px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
-.orbit .boundary { fill: none; stroke: var(--o-ink); stroke-width: 3; stroke-dasharray: 14 10; }
-.orbit .boundary-label { fill: var(--o-ink); font-size: 20px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
-/* the rockets between planets: a white hull, coral fins, a blue window, a yellow flame */
-.orbit .rocket-body { fill: var(--surface); stroke: var(--o-ink); stroke-width: 2.5; stroke-linejoin: round; }
-.orbit .rocket-fin { fill: var(--life); }
-.orbit .rocket-window { fill: var(--message); }
-.orbit .rocket-flame { fill: var(--signal-yellow); }
-/* the orbit is a stack of layers; each ring is one, turned whole by the GPU */
-.orbit { container-type: inline-size; }
-.orbit-drawing { position: absolute; inset: 0; }
-.orbit .ring { position: absolute; inset: 0; transform-origin: 50% 50%; will-change: transform; }
-/* a planet: a dot placed by percentage, its names below, turned back so they stay upright */
-.orbit .planet { position: absolute; width: 0; height: 0; }
-.orbit .dot { position: absolute; width: 2.78cqw; height: 2.78cqw; translate: -50% -50%; border-radius: 50%; background: var(--o-ink); }
-.orbit .dot.t-message { background: var(--message); }
-.orbit .dot.t-life { background: var(--life); }
-.orbit .upright { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
-.orbit .names {
-  position: absolute; top: 2cqw; left: 0; translate: -50% 0; display: grid; justify-items: center; white-space: nowrap;
-  font-family: var(--font-code); line-height: 1.15;
-}
-.orbit .names b { font-size: 2.41cqw; font-weight: 700; color: var(--o-ink); }
-.orbit .names i { font-size: 1.85cqw; font-style: normal; color: var(--o-muted); }
-/* each piece appears once, as its part of the story comes in, and stays */
-@supports (animation-timeline: view()) {
-  .orbit .appear { animation-range: entry 20% entry 80%; transform-box: fill-box; transform-origin: center; }
-}
-@supports not (animation-timeline: view()) { .orbit .appear { animation: none; } }
-/* the night: as the last part's night rises past the orbit's middle, the orbit's ink, labels and lines turn light.
-   The colours switch at one point (custom properties don't fade), on the night's timeline alone; colours are drawn
-   from the page, so Safari's stale drawing after a reload can't hold an old one. The core stays dark, so its yellow
-   word still reads, and the coloured dots keep their colours */
-@supports (animation-timeline: view()) {
-  .orbit { animation: orbit-night linear both; animation-timeline: --t-night; animation-range: entry 0% entry 100%; }
-}
-@keyframes orbit-night { to { --o-ink: var(--night-ink); --o-muted: #b6c6dc; --o-line: #3d5a85; --o-line-strong: #5d7aa5; } }
-@media (prefers-reduced-motion: reduce) {
-  .orbit .ring, .orbit .upright { animation: none; }
-  .orbit .motion { display: none; }
-}
-
-.window { display: none; }
-
-/* the reading column sits on the left and may run a little over the orbit */
-.tech, .tech-footer { position: relative; z-index: 1; margin-left: max(0px, calc((100vw - 92rem) / 2)); }
-.tech, .tech-footer { max-width: calc(var(--rail) + var(--gap) + 40rem); }
-
-/* ---------- the story's parts ---------- */
-.tech-topic {
-  display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); column-gap: var(--gap);
-  padding-block: clamp(3.5rem, 9vh, 6rem); border-top: 6px solid var(--ink); scroll-margin-top: 4rem;
-}
-.rail { position: relative; }
-.tech-topic .kicker {
-  position: sticky; top: 6.5rem; margin: .5rem 0 0; display: inline-block; padding: .3rem .55rem;
-  font: 700 .72rem/1 var(--font-code); letter-spacing: .14em; text-transform: uppercase;
-  color: var(--on-life); background: var(--life); transform: rotate(var(--tilt, -3deg));
-}
-.topic-body { min-width: 0; }
-.topic-body > :is(h2, p, ul, .status) { max-width: var(--measure); }
-.tech-topic h2 {
-  margin: 0 0 1.6rem; max-width: 18ch;
-  font: 700 clamp(2.2rem, 4.6vw, 3.6rem)/1 var(--font-ui); letter-spacing: -.04em; color: var(--ink);
-  text-wrap: balance;
-}
-/* a small note under a title, with an icon, for a name a reader may not know */
-/* set like a quote: a line on the left, the note beside it */
-.tech-topic .topic-note {
-  display: flex; align-items: flex-start; gap: .6rem; margin: -.4rem 0 1.6rem; max-width: var(--measure);
-  padding: .15rem 0 .15rem .9rem; border-left: 3px solid var(--line-strong);
-  font-size: .86rem; line-height: 1.45; color: var(--muted);
-}
-.topic-note svg { width: 1.25rem; height: 1.25rem; flex: none; margin-top: .05rem; }
-/* the fine print on a line of its own */
-.topic-note small { display: block; margin-top: .3rem; font-size: .78rem; opacity: .8; }
-
-/* each part opens with its bridge: the question the part answers, set large and dark */
-.tech-topic .lead {
-  margin: 0 0 1.4rem; font-size: clamp(1.25rem, 2vw, 1.5rem); line-height: 1.42; letter-spacing: -.012em;
-  color: var(--ink); font-weight: 500; text-wrap: pretty;
-}
-.tech-topic p { margin: 0 0 1.1rem; color: var(--muted); text-wrap: pretty; hyphens: auto; }
-.tech-topic strong { color: var(--ink); font-weight: 650; }
-.tech-topic ul { margin: 0 0 1.3rem; padding: 0; list-style: none; color: var(--muted); }
-.tech-topic li { position: relative; margin-bottom: .55rem; padding-left: 1.3rem; text-wrap: pretty; }
-.tech-topic li::before {
-  content: ""; position: absolute; left: 0; top: .72em; width: .6rem; height: .18rem;
-  background: var(--life); transform: rotate(var(--ga3, -3deg));
-}
-
-/* ---------- code: a dark slab, a little wider than the text, with a tilted tag ---------- */
-.code {
-  position: relative; margin: 2.2rem 0 .6rem; padding: 2.1rem 1.5rem 1.4rem; max-width: var(--measure);
-  overflow-x: auto; border-radius: 4px; border-left: 6px solid var(--life);
-  background: var(--code-bg); color: var(--code-fg);
-  font: 400 .88rem/1.65 var(--font-code); white-space: pre; tab-size: 2;
-  font-variant-numeric: lining-nums tabular-nums;
-}
-.code b { color: var(--signal-yellow); font-weight: 600; }
-.code i { color: color-mix(in srgb, var(--code-fg) 50%, transparent); font-style: normal; }
-.code::before {
-  content: attr(aria-label); position: absolute; top: .7rem; left: 1.5rem;
-  font: 700 .66rem/1 var(--font-code); letter-spacing: .14em; text-transform: uppercase;
-  color: color-mix(in srgb, var(--code-fg) 55%, transparent);
-}
-
-/* ---------- a photo from the history, framed like a code slab: hard edge, coral offset ---------- */
-.photo { margin: 1.8rem 0 1.6rem; max-width: var(--measure); }
-.photo img { display: block; width: 100%; height: auto; border-radius: 4px; box-shadow: 6px 6px 0 var(--life); }
-.photo figcaption { margin-top: .9rem; font-size: .85rem; line-height: 1.5; color: var(--muted); }
-.photo figcaption a { color: inherit; }
-
-/* ---------- diagrams ---------- */
-.diagram { margin: 2.2rem 0 .6rem; max-width: var(--measure); }
-.diagram svg { display: block; width: 100%; height: auto; overflow: visible; }
-.diagram figcaption { margin-top: .9rem; max-width: var(--measure); font-size: .92rem; line-height: 1.5; color: var(--muted); text-wrap: pretty; }
-/* alignment is a class, not the SVG attribute: CSS would override the attribute */
-.diagram text { font-family: var(--font-code); text-anchor: middle; }
-.diagram text.d-start { text-anchor: start; }
-.diagram text.d-end { text-anchor: end; }
-.d-box rect, .d-journal rect, .d-layer rect { fill: var(--surface); stroke: var(--ink); stroke-width: 2; }
-.d-new rect { stroke: var(--life); stroke-width: 3; }
-.d-journal rect { fill: color-mix(in srgb, var(--message) 10%, var(--surface)); stroke: var(--message); }
-.d-product rect { fill: color-mix(in srgb, var(--life) 8%, var(--surface)); stroke: var(--life); stroke-width: 3; }
-.d-runtime rect { fill: var(--ink); }
-.d-runtime .d-title, .d-runtime .d-note { fill: var(--canvas); }
-.d-title { fill: var(--ink); font-size: 18px; font-weight: 700; }
-.d-note { fill: var(--muted); font-size: 13px; }
-.d-crash { fill: var(--life); font-size: 16px; font-weight: 700; }
-.d-link { fill: none; stroke: var(--ink); stroke-width: 2; stroke-dasharray: 2 7; stroke-linecap: round; }
-.d-arrow { fill: none; stroke: var(--ink); stroke-width: 2.5; }
-.d-head { fill: var(--ink); }
-.d-crash-line line { stroke: var(--life); stroke-width: 3; stroke-dasharray: 6 6; }
-.d-entry rect { fill: var(--surface); stroke: var(--message); stroke-width: 1.5; }
-.d-plug text { fill: var(--message); font-size: 12px; font-weight: 700; }
-
-/* ---------- layers: square slabs, flush, the product on top and the runtime as a solid base ---------- */
-.stack { margin: 2.2rem 0 .6rem; max-width: var(--measure); display: grid; }
-.slab {
-  display: grid; grid-template-columns: 9rem 1fr; align-items: baseline; gap: 1rem;
-  padding: 1rem 1.3rem; border: 3px solid var(--ink); margin-top: -3px; background: var(--surface);
-}
-.slab-name { font: 900 1.35rem/1.1 var(--font-ui); letter-spacing: -.03em; color: var(--ink); }
-.slab-holds { font: 500 .82rem/1.5 var(--font-code); color: var(--muted); }
-.slab-product { margin-top: 0; border-color: var(--life); background: color-mix(in srgb, var(--life) 7%, var(--surface)); }
-.slab-runtime { background: var(--ink); }
-.slab-runtime .slab-name { color: var(--canvas); }
-.slab-runtime .slab-holds { color: color-mix(in srgb, var(--canvas) 72%, transparent); }
-.plugs {
-  margin: 0 !important; padding: .55rem 0 .55rem 1.5rem; position: relative;
-  font: 700 .74rem/1.3 var(--font-code) !important; letter-spacing: .06em; text-transform: uppercase; color: var(--message) !important;
-}
-.plugs::before { content: "↓"; position: absolute; left: .4rem; font-weight: 700; }
-.stack figcaption { margin-top: .9rem; max-width: var(--measure); font-size: .92rem; line-height: 1.5; color: var(--muted); text-wrap: pretty; }
-
-/* ---------- recovery: the trip desk as a dot with its values, its journal on the right; a 13s loop ----------
-   The journal's column is 44cqw wide from 54cqw; its rows sit 2.8rem apart from 2.4rem down, centred at 3.5,
-   6.3 and 9.1rem. The dot's centre is (1.1rem, 4.9rem); pulses start there. */
-.recovery { margin: 2.4rem 0 .6rem; max-width: var(--measure); }
-.rc-stage { position: relative; container-type: inline-size; height: 12.6rem; --col: 44cqw; }
-.rc-right { left: 54cqw; }
-.rc-y0 { top: 2.4rem; } .rc-y1 { top: 5.2rem; } .rc-y2 { top: 8rem; }
-.rc-head { position: absolute; top: 0; left: 54cqw; margin: 0 !important; font: 400 .72rem/1 var(--font-code); letter-spacing: .08em; text-transform: uppercase; color: var(--muted) !important; }
-.rc-head b { color: var(--message); font-weight: 700; }
-.rc-slot, .rc-row { position: absolute; width: var(--col); height: 2.2rem; box-sizing: border-box; }
-.rc-slot { border: 1.5px dashed var(--line); }
-.rc-row {
-  display: flex; align-items: center; gap: .5rem; padding: 0 .7rem; overflow: hidden; white-space: nowrap;
-  font: 400 .78rem/1 var(--font-code); color: var(--ink); background: var(--surface); border: 1.5px solid var(--message);
-}
-.rc-n { flex: none; color: var(--message); font-weight: 700; }
-/* on replay the whole journal is selected, and a ghost of it is dragged into the dot */
-.rc-select { position: absolute; left: 54cqw; top: 2.4rem; width: var(--col); height: 7.8rem; outline: 3px solid var(--life); outline-offset: 4px; background: color-mix(in srgb, var(--life) 10%, transparent); opacity: 0; will-change: opacity; }
-.rc-ghost {
-  position: absolute; left: 54cqw; top: 2.4rem; width: var(--col); height: 7.8rem; box-sizing: border-box;
-  display: grid; align-content: space-evenly; padding: 0 .7rem; opacity: 0; transform-origin: left center;
-  font: 400 .78rem/1 var(--font-code); color: var(--ink); background: var(--surface); border: 1.5px solid var(--message);
-  box-shadow: 6px 6px 0 color-mix(in srgb, var(--message) 30%, transparent); will-change: transform, opacity;
-}
-.rc-ghost > span { display: flex; gap: .5rem; white-space: nowrap; overflow: hidden; }
-
-/* the object: a dot, its name, and its one value beside it; each change replaces the value */
-.rc-obj, .rc-recovering, .rc-halo, .rc-broken { position: absolute; left: .3rem; top: 4.1rem; width: 1.6rem; height: 1.6rem; border-radius: 50%; will-change: transform, opacity; }
-/* the live object is the brand's warm point, a yellow dot; restarted and still empty, it is a spinning yellow ring
-   that fills back into the dot as its journal is replayed. Coral stays for the crash, blue for the journal */
-.rc-obj { background: var(--signal-yellow); }
-.rc-recovering { opacity: 0; }
-.rc-recovering span { position: absolute; inset: 0; border-radius: 50%; border: 3px dashed var(--signal-yellow); box-sizing: border-box; }
-.rc-halo { background: var(--signal-yellow); opacity: 0; }
-.rc-broken {
-  display: grid; place-items: center; border: 2px dashed var(--muted); box-sizing: border-box; opacity: 0;
-  font: 700 .8rem/1 var(--font-code); color: var(--life);
-}
-.rc-name { position: absolute; left: 2.6rem; top: 3.4rem; font: 700 1rem/1 var(--font-code); color: var(--ink); }
-.rc-state { position: absolute; left: 2.6rem; white-space: nowrap; font-size: .9rem; line-height: 1.2; color: var(--ink); opacity: 0; }
-.rc-state { top: 4.9rem; }
-.rc-s3 { opacity: 1; }
-.rc-key { font: 400 .78rem/1 var(--font-code); color: var(--muted); }
-.rc-state b { font-weight: 700; }
-.rc-pulse { position: absolute; left: .75rem; top: 4.55rem; width: .7rem; height: .7rem; border-radius: 50%; background: var(--message); opacity: 0; will-change: transform, opacity; }
-
-.rc-status { position: absolute; left: 0; top: 10.9rem; margin: 0 !important; height: 1.2rem; font: 700 .78rem/1.2 var(--font-code); }
-.rc-status span { position: absolute; left: 0; top: 0; white-space: nowrap; opacity: 0; color: var(--muted); }
-.rc-st2 { color: var(--life) !important; } .rc-st3, .rc-st4, .rc-st5, .rc-st6 { color: var(--message) !important; }
-.rc-status .rc-st7 { opacity: 1; }
-@container (max-width: 30rem) {
-  .rc-row, .rc-ghost { gap: .35rem; padding: 0 .45rem; font-size: .66rem; }
-  .rc-state { font-size: .8rem; } .rc-key { font-size: .7rem; } .rc-name { font-size: .9rem; }
-}
-
-/* These two paths depend on the journal's live container width and the reader's font size. */
-.recovery :is(.rc-ghost, .rc-pulse) {
-  animation-duration: 13s; animation-iteration-count: infinite; animation-timing-function: ease-in-out;
-}
-/* each change travels from the dot to its journal line */
-.rc-p1 { --to: calc(54cqw - 1.1rem) -1.4rem; animation-name: rc-p1; }
-.rc-p2 { --to: calc(54cqw - 1.1rem) 1.4rem; animation-name: rc-p2; }
-.rc-p3 { --to: calc(54cqw - 1.1rem) 4.2rem; animation-name: rc-p3; }
-@keyframes rc-p1 { 0%, 4.9% { opacity: 0; translate: 0 0; } 5% { opacity: 1; translate: 0 0; } 10% { opacity: 1; translate: var(--to); } 10.1%, 100% { opacity: 0; translate: var(--to); } }
-@keyframes rc-p2 { 0%, 16.9% { opacity: 0; translate: 0 0; } 17% { opacity: 1; translate: 0 0; } 22% { opacity: 1; translate: var(--to); } 22.1%, 100% { opacity: 0; translate: var(--to); } }
-@keyframes rc-p3 { 0%, 28.9% { opacity: 0; translate: 0 0; } 29% { opacity: 1; translate: 0 0; } 34% { opacity: 1; translate: var(--to); } 34.1%, 100% { opacity: 0; translate: var(--to); } }
-/* after the restart: select all, lift a ghost, drag it left and drop it into the dot */
-.rc-ghost { animation-name: rc-ghost; }
-@keyframes rc-ghost {
-  0%, 59.9% { opacity: 0; translate: 0 0; scale: 1; } 60% { opacity: .95; translate: 0 0; scale: 1; } 61% { opacity: .95; translate: -.4rem -.4rem; scale: 1.03; }
-  66% { opacity: .95; translate: calc(1.1rem - 54cqw) -1.4rem; scale: .12; } 67%, 100% { opacity: 0; translate: calc(1.1rem - 54cqw) -1.4rem; scale: .05; }
-}
-/* without motion: after the replay, the trip desk's value beside the journal they came from */
-@media (prefers-reduced-motion: reduce) {
-  .recovery * { animation: none !important; }
-}
-
-/* ---------- built and next ---------- */
-.status { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: 1.4rem; }
-.status > div { padding: 1.3rem 1.4rem .6rem; border: 2px solid var(--ink); background: var(--surface); }
-.status > div:last-child { border-style: dashed; }
-.status-label {
-  display: inline-block; margin: 0 0 1rem !important; padding: .3rem .55rem;
-  font: 700 .7rem/1 var(--font-code); letter-spacing: .14em; text-transform: uppercase;
-  color: var(--canvas) !important; background: var(--ink);
-}
-.status > div:last-child .status-label { color: var(--on-life) !important; background: var(--life); }
-.status ul { margin: 0; }
-.status li { font-size: 1rem; }
-
-/* ---------- the end ---------- */
-/* the last part is night, like the idea page's last page: a full-width block at least a screen tall. It isn't
-   positioned, so its background paints under the fixed orbit, which the night slides in beneath; its text is
-   positioned and stays above the orbit. Nothing about it is animated; it simply scrolls in */
-.tech-night > * { position: relative; z-index: 1; }
-.tech-night {
-  min-height: 100svh; display: flex; flex-direction: column;
-  margin-inline: calc(-1 * var(--gutter)); padding-inline: var(--gutter);
-  background: var(--night); view-timeline-name: --t-night;
-  --ink: var(--night-ink); --muted: #b6c6dc; --line: #2a4670;
-  /* night in either theme, so its coral is the same one */
-  --signal-coral: #FF5345; --on-coral: #fff; --flag-lean: 7deg;
-}
-/* the footer spans the night from gutter to gutter, like the idea page's */
-.tech-night .tech-footer { width: 100%; max-width: none; box-sizing: border-box; margin: 0; }
-.tech-end {
-  flex: 1; display: flex; flex-direction: column; justify-content: center; padding-block: clamp(4rem, 10vh, 7rem) 3rem;
-  margin-left: max(0px, calc((100vw - 92rem) / 2)); max-width: calc(var(--rail) + var(--gap) + 40rem);
-}
-/* the same pieces as the idea page's last page: a tilted coral sticker, the big line with a coral flag, the
-   meaning in bold, then the invitation */
-.tech-end { gap: 1.8rem; }
-.tech-end > .early-stage {
-  align-self: flex-start; padding: .4rem .75rem; border-radius: 6px; transform: rotate(var(--ga3));
-  font: 700 .8rem/1 var(--font-code); letter-spacing: .1em; text-transform: uppercase; color: var(--on-coral); background: var(--signal-coral);
-}
-.tech-end .big { margin: 0; max-width: min(60rem, 100%); font: 700 clamp(2.8rem, 8vw, 7.4rem)/1 var(--font-ui); letter-spacing: -.04em; color: var(--ink); }
-.tech-end .big .flag { color: var(--on-coral); }
-.tech-end .big .flag::before { background: var(--signal-coral); transform: rotate(clamp(-1 * var(--flag-lean), var(--ga2), var(--flag-lean))); }
-.tech-end .close { display: grid; gap: 1.2rem; max-width: 42rem; }
-.tech-end .close p { margin: 0; color: var(--ink); font-size: 1.2rem; line-height: 1.5; }
-.tech-end .close .belief { font-size: clamp(1.2rem, 2vw, 1.5rem); font-weight: 700; line-height: 1.3; letter-spacing: -.01em; }
-.cta { display: flex; flex-wrap: wrap; gap: 12px; }
-.cta .button { min-height: 3rem; padding: .9rem 1.4rem; font-size: 1rem; font-weight: 700; }
-.cta .button-accent { transform: rotate(calc(var(--ga3, -2deg) * .5)); }
-.tech-footer {
-  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px;
-  max-width: calc(var(--rail) + var(--gap) + 52rem); margin: 0 auto; padding-block: 28px;
-  border-top: 1px solid var(--line); font: 400 .8rem/1.4 var(--font-code); color: var(--muted);
-}
-
-/* ---------- phones and narrow windows: one column, the tag above the title ---------- */
-@media (max-width: 879px) {
-  .hide-narrow { display: none; }
-  .orbit { top: 4.5rem; right: 50%; translate: 50% 0; width: min(84vw, 38svh); }
-  .tech { padding-top: calc(4.5rem + min(84vw, 38svh)); margin-left: 0; }
-  .tech-footer { margin-left: 0; }
-  /* Keep the article readable as it passes over the diagram. */
-  .tech-topic {
-    background: var(--tech-glass); -webkit-backdrop-filter: var(--tech-glass-filter); backdrop-filter: var(--tech-glass-filter);
-  }
-  /* a small clear window before each part, where the orbit shows what the part adds */
-  .window { display: block; height: 28svh; }
-  .tech-night { margin-top: 28svh; }
-  .tech-end, .tech-night .tech-footer { background: var(--night); }
-  .tech-end { margin: calc(4.5rem + min(84vw, 38svh)) 0 0; padding-top: 1.5rem; }
-  /* gentle snapping: it settles on a window or on a part's start only when you stop near one */
-  html { scroll-snap-type: y proximity; }
-  .window { scroll-snap-align: start; scroll-margin-top: 4.5rem; }
-  .tech-topic { scroll-snap-align: start; scroll-margin-top: 4.5rem; }
-  /* the new pieces finish appearing by the time the window settles */
-  @supports (animation-timeline: view()) { .orbit .appear { animation-range: entry 0% entry 40%; } }
-  .app-nav-links { gap: .9rem; }
-  .tech-topic { grid-template-columns: 1fr; border-top-width: 4px; }
-  .tech-topic .kicker { position: static; margin: 0 0 1.2rem; }
-  .status { grid-template-columns: 1fr; }
-  .slab { grid-template-columns: 1fr; gap: .25rem; }
-  .code { margin-inline: calc(-1 * var(--gutter)); border-radius: 0; font-size: .78rem; padding-inline: 1.2rem; }
-  .code::before { left: 1.2rem; }
-  body { font-size: 1.0625rem; }
-}
-
-/* the shared app stylesheet turns nav links into icon-sized buttons on narrow screens; the site's links are words */
-@media (max-width: 780px) { .app-nav-links .nav-link { width: auto; padding-inline: 0; } .app-nav-links { gap: 1rem; } }
-
-/* GitHub: one of the brand's tilted stickers, ink with a hard coral shadow, and the mark */
 .github {
   display: inline-flex; align-items: center; gap: .45rem; padding: .36rem .6rem; white-space: nowrap; text-decoration: none;
   font: 700 .7rem/1 var(--font-code); letter-spacing: .1em; text-transform: uppercase;
@@ -432,9 +22,86 @@ a:focus-visible { outline: 2px solid var(--signal-blue); outline-offset: 4px; bo
   transform: rotate(var(--ga3, -2deg)) translateZ(0); will-change: transform;
 }
 .github svg { width: .95rem; height: .95rem; fill: currentColor; flex: none; }
-/* on narrow phones the sticker keeps only the mark, so the links fit beside the logo */
-@media (max-width: 430px) { .github-label { display: none; } }
+.github { -webkit-backface-visibility: hidden; backface-visibility: hidden; outline: 1px solid transparent; }
+/* the shared app stylesheet turns nav links into icon-sized buttons on narrow screens; the site's links are words */
+@media (max-width: 780px) { .app-nav-links .nav-link { width: auto; padding-inline: 0; } .app-nav-links { gap: 1rem; } }
 
-/* tilted stickers: WebKit doesn't smooth the edges of a rotated box drawn in place; drawing it as its own
-   layer (backface-visibility) and padding its edge with a transparent outline makes them anti-aliased */
-.github, .eyebrow, .tech-topic .kicker, .cta .button-accent { -webkit-backface-visibility: hidden; backface-visibility: hidden; outline: 1px solid transparent; }
+.section { view-timeline: --object block; display: grid; }
+.picture { grid-area: 1 / 1; position: sticky; top: 0; height: 100svh; align-self: start; overflow: clip; -webkit-user-select: none; user-select: none; }
+.picture > div { position: absolute; inset: 0; }
+.dark, .phone { display: none; }
+/* the home page's pattern, going by itself, until its parts are named; it's drawn as big as it gets, around the circle */
+.alive { --unit: calc(max(100vw, 160svh) / 1440); --x: 1010; --y: 450; --far: 1.6; position: absolute; top: 50%; left: 50%; width: calc(var(--unit) * 1440); height: calc(var(--unit) * 900); translate: -50% -50%; }
+.phone .alive { --unit: calc(100svh / 844); --x: 195; --y: 250; --far: 1.1; top: 0; translate: -50% 0; width: calc(var(--unit) * 390); height: 100svh; }
+.alive i { --tile: calc(var(--unit) * 480 * var(--far)); position: absolute; width: calc(var(--tile) * 6); height: calc(var(--tile) * 4); left: calc(var(--unit) * var(--x) - var(--tile) * 3); top: calc(var(--unit) * var(--y) - var(--tile) * 2); transform-origin: 50% 50%; background: calc(var(--tile) * -1 / 12) calc(var(--tile) * -5 / 12) / var(--tile) var(--tile); animation: nearer linear both; animation-timeline: --object; animation-range: contain; }
+/* the pattern as Blink puts it in a page, a tile at a time. 1em is one unit of it */
+.tile { position: absolute; width: 480em; height: 480em; pointer-events: none; }
+.alive .tile { font-size: calc(var(--tile) / 480); left: calc((var(--x) - 1 / 12) * 480em); top: calc((var(--y) - 5 / 12) * 480em); }
+@media (prefers-reduced-motion: reduce) { .alive i { background-image: url(../assets/parts-light-still.svg); } .dark .alive i { background-image: url(../assets/parts-dark-still.svg); } .tile { display: none; } }
+/* it goes under a plain sheet, rather than fading: Safari would first put all its moving parts together, and stop for it */
+.alive::after { content: ""; position: absolute; inset: -100vmax; background: var(--canvas); animation: come linear both; animation-timeline: --object; animation-range: contain; }
+.picture > div > svg, .field > svg { position: absolute; top: 50%; left: 50%; translate: -50% -50%; width: max(100vw, 160svh); height: auto; }
+.field { position: absolute; inset: 0; filter: blur(3px); animation: come linear both; animation-timeline: --object; animation-range: contain; }
+/* the words' side is kept clear, and the pattern begins softly */
+.soft, .wash { position: absolute; inset: 0; }
+/* clear behind the first words only; then the words' whole side */
+.soft { background: radial-gradient(ellipse 34vw 40svh at calc(var(--side) + 15vw) 50svh, var(--canvas) 62%, transparent); }
+.wash { background: linear-gradient(to right, var(--canvas) 40%, transparent 60%), linear-gradient(var(--canvas), transparent 14%); animation: clear linear both; animation-timeline: --object; animation-range: contain; }
+@media (prefers-color-scheme: dark) { .light { display: none; } .wide.dark { display: block; } }
+.steps { grid-area: 1 / 1; z-index: 1; padding-inline: var(--side); }
+.step { box-sizing: border-box; height: var(--height); padding-bottom: 16svh; } .held { height: 100%; } .step:last-child { padding: 0; }
+.step h1 { margin: 0 0 1.25rem; font: 700 clamp(2.5rem, 5vw, 4rem)/1.04 var(--font-ui); letter-spacing: -.04em; text-wrap: balance; }
+.words { position: sticky; top: 36svh; width: min(30rem, 36vw); }
+.step h2 { margin: 0 0 1rem; font: 700 clamp(2rem, 3.4vw, 3.25rem)/1.08 var(--font-ui); letter-spacing: -.035em; text-wrap: balance; }
+.step p { margin: 0; font-size: 1.25rem; line-height: 1.5; color: var(--muted); text-wrap: pretty; }
+/* where the page plays the story by itself, it goes from one step to the next, a screen each, and the picture follows
+   what the script scrolls. The words don't move with the page: they fade, the last ones first */
+html.plays { scroll-snap-type: y mandatory; }
+.plays .step, .plays .ending { scroll-snap-align: start; scroll-snap-stop: always; }
+.plays .section { position: relative; view-timeline-name: none; timeline-scope: --object; }
+.reel i { view-timeline-name: --object; }
+.plays .step { position: relative; height: 100svh; padding: 0; }
+.plays .held { position: absolute; height: auto; inset: -100svh 0; opacity: 0; visibility: hidden; transition: opacity .15s, visibility .15s; }
+.plays .step:first-child .held { top: 0; }
+.plays .step:last-child .held { bottom: 0; }
+.plays .told .held { opacity: 1; visibility: visible; transition: opacity .3s .12s, visibility 0s .12s; }
+.ending { position: relative; isolation: isolate; padding: 22svh var(--side) 34svh; display: grid; gap: 7rem; overflow: clip; }
+/* the home page's pattern again: under the headings, and all across the end */
+.ground { position: absolute; inset: 0; z-index: -1; --size: 480px; background: 0 100% / var(--size) var(--size); mask: linear-gradient(to right, #000 8%, transparent 40%), linear-gradient(to top, #000 6svh, transparent 34svh); mask-composite: add; }
+.ground .tile { font-size: calc(var(--size) / 480); left: calc(var(--x) * 480em); bottom: calc(var(--y) * 480em); }
+.ending::after { content: ""; position: absolute; inset: 0 0 auto; height: 24svh; z-index: -1; background: linear-gradient(var(--canvas), transparent); }
+@media (prefers-reduced-motion: reduce) { .ground { background-image: url(../assets/parts-light-still.svg) !important; } }
+@media (prefers-reduced-motion: reduce) and (prefers-color-scheme: dark) { .ground { background-image: url(../assets/parts-dark-still.svg) !important; } }
+.ground .in-dark { display: none; } @media (prefers-color-scheme: dark) { .ground .in-light { display: none; } .ground .in-dark { display: block; } }
+/* clear behind each heading */
+.ending h2 { justify-self: start; background: radial-gradient(closest-side, var(--canvas) 70%, transparent); padding: 1.5rem 2.5rem; margin: -1.5rem -2.5rem !important; }
+.photo { margin: 2rem 0 0; } .photo img { display: block; width: 100%; height: auto; }
+.photo figcaption, .ending .fine { margin-top: .75rem; font-size: .875rem; line-height: 1.45; color: var(--muted); } .photo a { color: inherit; }
+.ending .swift svg { width: 1.35em; height: 1.35em; vertical-align: -.3em; margin-right: .35em; }
+.ending .logos { grid-template-columns: repeat(6, auto); justify-content: space-between; gap: 1.5rem; margin-top: 3rem; }
+.ending .logos li { display: grid; justify-items: center; gap: .6rem; font-size: .875rem; } .logos svg { width: 2.25rem; height: 2.25rem; color: var(--ink); }
+.ending .part { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 1.5rem 4rem; align-items: start; }
+.ending h2 { margin: 0; font: 700 clamp(1.75rem, 2.6vw, 2.5rem)/1.12 var(--font-ui); letter-spacing: -.03em; text-wrap: balance; }
+.ending p, .ending li { margin: 0; font-size: 1.25rem; line-height: 1.5; color: var(--muted); text-wrap: pretty; }
+.ending ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 1.1rem; }
+.ending strong { color: var(--ink); font-weight: 700; }
+.ending .early { margin-top: 2rem; color: var(--ink); }
+@media (max-width: 879px), (max-aspect-ratio: 1/1) {
+  .picture > .wide { display: none; } .phone.light { display: block; }
+  /* the words that are over go behind the picture */
+  .picture { z-index: 2; height: 57svh; background: var(--canvas); }
+  .picture > div > svg, .field > svg { top: 0; translate: -50% 0; width: calc(100svh * 390 / 844); overflow: visible; }
+  /* below the shapes, before the words */
+  .picture > .phone::after { content: ""; position: absolute; inset: auto 0 0; height: 6%; background: linear-gradient(transparent, var(--canvas)); }
+  .soft { display: none; } .wash { animation: none; background: linear-gradient(to top, var(--canvas) 2%, transparent 20%), linear-gradient(var(--canvas), transparent 8%); }
+  .ending { padding: 14svh 1.25rem 34svh; gap: 4.5rem; } .ground { --size: 380px; mask: linear-gradient(to top, #000 8svh, transparent 34svh); } .ending .logos { grid-template-columns: repeat(3, 1fr); justify-content: stretch; } .ending .part { grid-template-columns: minmax(0, 1fr); } .ending p, .ending li { font-size: 1.0625rem; }
+  .steps { padding-inline: 1.25rem; } .words { top: 61svh; width: auto; }
+  .step h2 { font-size: 1.75rem; margin-bottom: .6rem; } .step p { font-size: 1.0625rem; }
+}
+@media (max-width: 879px) and (prefers-color-scheme: dark), (max-aspect-ratio: 1/1) and (prefers-color-scheme: dark) { .phone.light { display: none; } .phone.dark { display: block; } }
+.ending footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .75rem; font-size: .875rem; color: var(--muted); }
+
+/* a browser without scroll timelines keeps the pattern beside the words */
+@supports not (animation-timeline: view()) {
+  .alive i { animation: none; } .alive::after, .field, .picture > div > svg { display: none; }
+}
