@@ -29,8 +29,8 @@ a:focus-visible { outline: 2px solid var(--signal-blue); outline-offset: 4px; bo
 .page { position: relative; z-index: 1; margin: 0; }
 
 /* ---------- pages: every section is a stop; the intro has two (sky, then headline) ---------- */
-/* the story is far taller than the window, so inside it scrolling is free */
-.story, .finale { scroll-snap-align: start; }
+/* a scroll goes from one chapter to the next */
+.chapter, .finale { scroll-snap-align: start; scroll-snap-stop: always; }
 .snap { position: absolute; left: 0; top: 0; width: 1px; height: 1px; scroll-snap-align: start; pointer-events: none; }
 .snap.end { top: calc(100% - 100svh); }
 
@@ -125,7 +125,8 @@ h2 { margin: 0; font: 700 clamp(2.5rem, 4.6vw, 4.25rem)/1 var(--font-ui); letter
   position: relative; margin-inline: calc(-1 * var(--gutter));
 }
 /* held while the chapters go by */
-.behind { position: sticky; top: 0; height: 100svh; overflow: clip; }
+/* its text isn't selected: all chapters' is there at once, most of it unseen */
+.behind { position: sticky; top: 0; height: 100svh; overflow: clip; -webkit-user-select: none; user-select: none; }
 /* small parts, each living on its own */
 .parts { position: absolute; inset: 0; background: url(assets/parts-light.svg) center / 30rem; }
 .scenes {
@@ -208,11 +209,21 @@ h2 { margin: 0; font: 700 clamp(2.5rem, 4.6vw, 4.25rem)/1 var(--font-ui); letter
   .parts { background-image: url(assets/parts-dark.svg); }
   .scenes { box-shadow: 0 0 0 1px rgb(255 255 255 / .14), 0 1.5rem 4rem rgb(0 0 0 / .5); }
 }
-/* a chapter's words are held for a screen of scrolling, and take another to make way for the next */
+/* a chapter's a screen of scrolling. Its words are held still while they come and go */
 .chapters { position: relative; margin-top: -100svh; pointer-events: none; }
-.chapter { position: relative; height: 200svh; view-timeline-name: --chapter; }
-/* a little longer than that, so they're still while they come and go too */
+.chapter { position: relative; height: 100svh; view-timeline-name: --chapter; }
 .held { position: absolute; inset: -12svh 0; }
+/* the story follows the page, half a screen ahead, so what a chapter shows is there when the page stops at it; or, where
+   it plays by itself, this, which the script scrolls */
+.story { view-timeline-inset: 50% 0 !important; }
+.plays .story { view-timeline-name: none !important; }
+.reel i { view-timeline-name: --story; }
+/* there, a chapter's words don't move with the page as it snaps to the next: they fade, the last ones first */
+.plays .held { inset: -100svh 0; opacity: 0; visibility: hidden; transition: opacity .15s, visibility .15s; }
+.plays .chapter:first-child .held { top: -12svh; }
+.plays .chapter:last-child .held { bottom: -12svh; }
+.plays .told .held { opacity: 1; visibility: visible; transition: opacity .3s .12s, visibility 0s .12s; }
+.plays .said { animation: none; }
 /* on the side of the window that's out of focus, where the app has least: under the messages, or under the conversations */
 .said {
   --below: calc(50svh - 1.75rem - var(--window) * .3);
@@ -223,7 +234,8 @@ h2 { margin: 0; font: 700 clamp(2.5rem, 4.6vw, 4.25rem)/1 var(--font-ui); letter
 .words-left .said { width: calc(var(--window) * .275); margin-left: calc(var(--edge) + var(--window) * .035); padding-bottom: calc(var(--below) + var(--window) * .035); }
 .said h2 { font-size: clamp(1.75rem, var(--window) * .038, 4rem); }
 .said .sub { font-size: clamp(1rem, var(--window) * .0145, 1.625rem); line-height: 1.45; }
-.said a { pointer-events: auto; }
+/* the words can be selected */
+.said :is(h2, p) { pointer-events: auto; }
 
 /* ---------- the last page: exactly one screen, at night ---------- */
 .finale {
@@ -365,7 +377,7 @@ footer {
 @property --here { syntax: "<number>"; inherits: false; initial-value: 1; }
 @property --shown { syntax: "<number>"; inherits: false; initial-value: 1; }
 @property --said { syntax: "<number>"; inherits: false; initial-value: 1; }
-@keyframes said { from, 30% { --said: 0; } 33%, 67% { --said: 1; } 70%, to { --said: 0; } }
+@keyframes said { from, 45% { --said: 0; } 48%, 52% { --said: 1; } 55%, to { --said: 0; } }
 @keyframes scene-last {
   from, 29.9% { display: none; }
   30%, to { display: block; }
@@ -378,6 +390,8 @@ footer {
   .hero-word { display: none; }
   .go:not(.go-sky) { display: none; }
   .field { display: none; }
+  /* words that can't fade need room to pass one another */
+  .chapter { height: 200svh; }
 }
 
 @media (prefers-reduced-motion: reduce) {

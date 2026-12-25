@@ -228,7 +228,7 @@ struct Story: HTML {
     let servers: [StoryScene]
 
     var body: some HTML {
-        div(.class("story"), .follows(ScrollSection("story"))) {
+        div(.class("story"), .follows(ScrollSection("story")), StoryPlayer.story(length: Chapter.length, pace: 0.26)) {
             div(.class("behind")) {
                 div(.class("parts"), .init(name: "aria-hidden", value: "true")) {}
                 div(.class("world"), .init(name: "aria-hidden", value: "true")) {
@@ -281,7 +281,10 @@ struct ChapterSection: HTML {
     let chapter: Chapter
 
     var body: some HTML {
-        section(.class(chapter.words == .left ? "chapter words-left" : "chapter"), .id(Stop.chapter(chapter).id)) {
+        section(
+            .class(chapter.words == .left ? "chapter words-left" : "chapter"), .id(Stop.chapter(chapter).id),
+            StoryPlayer.shows(chapter.part)
+        ) {
             div(.class("held")) {
                 div(.class("said")) {
                     h2 { chapter.title }
@@ -454,41 +457,6 @@ struct Arrow: HTML {
     }
 }
 
-/// A short code sample. The source is trusted markup: `<b>` marks keywords, `&lt;` escapes.
-struct Code: HTML {
-    let label: String
-    let source: String
-
-    var body: some HTML {
-        pre(.class("code"), .init(name: "aria-label", value: label)) {
-            code { HTMLRaw(source) }
-        }
-    }
-
-    static let swiftSample = """
-        <b>@Discoverable</b>
-        distributed actor Flights {
-          /// Rebook a traveller on the next flight
-          /// to the same city, the same day if possible.
-          distributed func rebook(traveller: Traveller, from flight: FlightNumber)
-        }
-        """
-
-    static let yamlSample = """
-        <b>behavior:</b> trip desk
-        <b>fields:</b>
-          approveBelow: 8000
-        <b>receive:</b>
-          - on: tripPlanned(trip, total)
-            when: total &lt; approveBelow
-            do:
-              - send: bookings.confirm(trip)
-          - on: tripPlanned(trip, total)
-            do:
-              - send: owner.approve(trip)
-        """
-}
-
 /// The brand's tilted geometry, picked once per build.
 struct GeometryAngles {
     let primary: Double
@@ -536,11 +504,19 @@ struct TurgaiSite {
         )
         try page.render().write(to: output.appending(path: "index.html"), atomically: true, encoding: .utf8)
 
-        // the tech page: the same brand stylesheet, then the article's own
+        // the tech page: the same brand stylesheet, then its own
+        let patterns = try ["light", "dark"].map {
+            TechPattern(theme: $0, drawing: try String(contentsOf: resource("parts-\($0)", "html"), encoding: .utf8))
+        }
         let tech = TechPage(
             styles: try siteStyles(root: "../") + "\n"
                 + String(contentsOf: resource("tech", "css"), encoding: .utf8),
             skylarkPath: skylark.pathData,
+            scenes: try TechScene.all(patterns) { try String(contentsOf: resource($0, "svg"), encoding: .utf8) },
+            patterns: patterns,
+            logos: try TechLogo.Name.allCases.map {
+                TechLogo(name: $0, drawing: try String(contentsOf: resource($0.rawValue, "svg"), encoding: .utf8))
+            },
             angles: angles
         )
         if TechPage.isPublished {
@@ -588,7 +564,8 @@ struct TurgaiSite {
         try Discovery.writeFiles(to: output)
         try await Preview.render(sky: resource(Sky.day.file(.h264), "mp4"), to: output.appending(path: Preview.file))
         try """
-        # the only script is the home page's, which plays the story on, allowed by its hash. It's allowed here, not in a rule for /:
+        # the only script is the one that plays the stories of the home page and How it works, allowed by its hash. It's
+        # allowed here, not in a rule for /:
         # Cloudflare applies rules in alphabetical order, so one for / comes before this one and can't replace its policy
         /*
           X-Content-Type-Options: nosniff

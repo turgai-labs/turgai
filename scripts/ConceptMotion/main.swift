@@ -12,6 +12,7 @@ if let flag = CommandLine.arguments.firstIndex(of: "--story"), CommandLine.argum
     let folder = URL(fileURLWithPath: CommandLine.arguments[flag + 1], isDirectory: true)
     try WeatherStory.write(to: folder)
     try PartsPattern.write(to: folder)
+    try ObjectStory.write(to: folder)
     exit(0)
 }
 

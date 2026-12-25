@@ -18,6 +18,15 @@ enum Chapter: String, CaseIterable {
     /// Objects on screens of your own.
     case extended
 
+    /// From where to where in the story it shows: each takes as much of it as the way to the next.
+    var part: ClosedRange<Double> {
+        let start = Double(Self.allCases.firstIndex(of: self)! * 2)
+        return start...start + 1
+    }
+
+    /// How long the story is.
+    static var length: Double { Double(allCases.count * 2 - 1) }
+
     enum Side { case left, right }
 
     /// Which side of the app's window its words are on: the one it isn't about, which is out of focus, or beside the

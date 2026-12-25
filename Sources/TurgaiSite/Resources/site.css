@@ -48,4 +48,7 @@ html[data-theme="dark"] {
   .page-header .mark { left: .75rem; }
 }
 
-.broadcast { transform-box: fill-box; transform-origin: center; animation-fill-mode: none; opacity: 0; }
+/* what a page's story follows where it plays by itself: `StoryPlayer` adds it and scrolls it */
+.reel { position: absolute; width: 1px; height: 100px; overflow: hidden; visibility: hidden; }
+.reel i { display: block; height: 30100px; }
+:root:not(.plays) .reel { display: none; }

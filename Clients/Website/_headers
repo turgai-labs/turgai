@@ -1,9 +1,10 @@
-# the only script is the home page's, which plays the story on, allowed by its hash. It's allowed here, not in a rule for /:
+# the only script is the one that plays the stories of the home page and How it works, allowed by its hash. It's
+# allowed here, not in a rule for /:
 # Cloudflare applies rules in alphabetical order, so one for / comes before this one and can't replace its policy
 /*
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
-  Content-Security-Policy: default-src 'none'; script-src 'sha256-AXTM4ZdgRNYAc4pm0BFltfm+PelYwj0GfvaPKulN6UU='; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'sha256-yGJyrIrv4hrsBGHpBSFNScStJ+CfQcIMoP9KuZzbreo='; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   X-Frame-Options: DENY
 
 # the concept page runs its one script, the titles and illustrations, allowed by its hash: no other script, anywhere

@@ -25,8 +25,8 @@ struct PartsPattern {
         }
     }
 
-    /// The parts, row by row.
-    private static let rows: [[Shape]] = [
+    /// The parts, row by row, as the page on how Turgai works has them too.
+    static let rows: [[Shape]] = [
         [.quarter, .circle, .bar, .square, .half, .circle],
         [.bar, .half, .circle, .quarter, .square, .bar],
         [.circle, .square, .quarter, .bar, .circle, .half],
@@ -78,6 +78,8 @@ struct PartsPattern {
                 ("", SVGRenderer.drawing(of: composition, playing: .loop)),
                 ("-still", SVGRenderer.drawing(of: composition, at: .seconds(5))),
             ]
+            try SceneSVG(composition).render()
+                .write(to: folder.appending(path: "parts-\(theme.name).html"), atomically: true, encoding: .utf8)
             for (suffix, drawing) in drawings {
                 try drawing.write(
                     to: folder.appending(path: "parts-\(theme.name)\(suffix).svg"), atomically: true, encoding: .utf8)
