@@ -521,7 +521,7 @@ struct TurgaiSite {
             styles: try siteStyles(root: "../") + "\n"
                 + String(contentsOf: resource("tech", "css"), encoding: .utf8),
             skylarkPath: skylark.pathData,
-            scenes: try TechScene.all(patterns) { try String(contentsOf: resource($0, "svg"), encoding: .utf8) },
+            scenes: try TechScene.all(patterns) { try String(contentsOf: resource($0, "html"), encoding: .utf8) },
             patterns: patterns,
             logos: try TechLogo.Name.allCases.map {
                 TechLogo(name: $0, drawing: try String(contentsOf: resource($0.rawValue, "svg"), encoding: .utf8))

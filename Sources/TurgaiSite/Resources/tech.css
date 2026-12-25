@@ -40,7 +40,8 @@ a:focus-visible { outline: 2px solid var(--signal-blue); outline-offset: 4px; bo
 @media (prefers-reduced-motion: reduce) { .alive i { background-image: url(../assets/parts-light-still.svg); } .dark .alive i { background-image: url(../assets/parts-dark-still.svg); } .tile { display: none; } }
 /* it goes under a plain sheet, rather than fading: Safari would first put all its moving parts together, and stop for it */
 .alive::after { content: ""; position: absolute; inset: -100vmax; background: var(--canvas); animation: come linear both; animation-timeline: --object; animation-range: contain; }
-.picture > div > svg, .field > svg { position: absolute; top: 50%; left: 50%; translate: -50% -50%; width: max(100vw, 160svh); height: auto; }
+/* Blink puts the story in a page in pieces, over each other in a box of the scene's size, which clips them */
+.picture > div > .blink-scene, .field > svg { position: absolute !important; top: 50%; left: 50%; translate: -50% -50%; width: max(100vw, 160svh); height: auto; }
 .field { position: absolute; inset: 0; filter: blur(3px); animation: come linear both; animation-timeline: --object; animation-range: contain; }
 /* the words' side is kept clear, and the pattern begins softly */
 .soft, .wash { position: absolute; inset: 0; }
@@ -96,7 +97,8 @@ html.plays { scroll-snap-type: y mandatory; }
      The words that are over go behind it */
   :root { --part: calc((100svh - 4.5rem) * .0105); }
   .picture { z-index: 2; height: calc(4.5rem + 57 * var(--part)); background: var(--canvas); }
-  .picture > div > svg, .field > svg { top: 4.5rem; translate: -50% 0; width: calc(100 * var(--part) * 390 / 844); overflow: visible; }
+  .picture > div > .blink-scene, .field > svg { top: 4.5rem; translate: -50% 0; width: calc(100 * var(--part) * 390 / 844); overflow: visible !important; }
+  .picture > div > .blink-scene > svg { overflow: visible; }
   /* below the shapes, before the words */
   .picture > .phone::after { content: ""; position: absolute; inset: auto 0 0; height: 6%; background: linear-gradient(transparent, var(--canvas)); }
   .soft { display: none; } .wash { animation: none; background: linear-gradient(to top, var(--canvas) 2%, transparent 20%), linear-gradient(var(--canvas), transparent 8%); }
@@ -109,5 +111,5 @@ html.plays { scroll-snap-type: y mandatory; }
 
 /* a browser without scroll timelines keeps the pattern beside the words */
 @supports not (animation-timeline: view()) {
-  .alive i { animation: none; } .alive::after, .field, .picture > div > svg { display: none; }
+  .alive i { animation: none; } .alive::after, .field, .picture > div > .blink-scene { display: none; }
 }
