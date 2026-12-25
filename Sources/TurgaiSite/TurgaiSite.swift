@@ -234,7 +234,7 @@ struct Story: HTML {
     private static let places = (-1...1).flatMap { y in (-2...2).map { (x: $0, y: y) } }
 
     var body: some HTML {
-        div(.class("story"), .follows(ScrollSection("story")), StoryPlayer.story(length: Chapter.length, pace: 0.26)) {
+        div(.class("story"), .follows(ScrollSection("story")), StoryPlayer.story(length: Chapter.length, pace: 0.26, way: .through)) {
             div(.class("behind")) {
                 div(.class("parts"), .init(name: "aria-hidden", value: "true")) {
                     HTMLRaw(patterns.map { $0.tiles(at: Self.places) }.joined())

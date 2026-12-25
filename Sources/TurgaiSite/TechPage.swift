@@ -53,8 +53,11 @@ struct TechPage: HTMLDocument {
             SiteNav(current: .tech)
         }
         main {
-            section(.class("section"), StoryPlayer.story(length: TechStep.length / 1000, pace: 0.45)) {
-                div(.class("picture"), .init(name: "aria-hidden", value: "true")) { for scene in scenes { scene } }
+            section(.class("section"), StoryPlayer.story(length: TechStep.length / 1000, pace: 0.45, way: .fading(beyond: 0.3, speed: 0.65))) {
+                div(.class("picture"), .init(name: "aria-hidden", value: "true")) {
+                    for scene in scenes { scene }
+                    div(.class("veil")) {}
+                }
                 div(.class("steps")) { for step in TechStep.allCases { TechStepText(step: step) } }
             }
             TechEnding(patterns: patterns, logos: logos)
@@ -127,7 +130,8 @@ enum TechStep: CaseIterable {
     /// From where to where in the picture it's told, in the picture's seconds, where the page plays it by itself.
     var part: ClosedRange<Double> {
         switch self {
-        case .runtime: 0...0
+        // Nothing but the pattern moves until then.
+        case .runtime: 0.65...0.65
         case .objects: 1.35...2.7
         case .state: 3.4...4.35
         case .durable: 4.45...6.95
