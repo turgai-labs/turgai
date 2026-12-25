@@ -21,23 +21,10 @@ enum HomeMotion {
         $0.opacity(Track<Opacity>(0).move(to: 1, over: .milliseconds(2200), ease))
             .scale(Track<Scale>(0.97).move(to: 1, over: .milliseconds(2200), ease))
     }
-    static let veil = PageAnimation(over: .seconds(1), playing: .scrolling(ScrollSection("intro"))) {
-        $0.opacity(track(Opacity.unseen, [(280, 0), (720, 0.55), (800, 0.55), (1000, 1)], curve: .linear))
-    }
-    static let headline = PageAnimation(over: .seconds(1), playing: .scrolling(ScrollSection("intro"))) {
-        $0.offset(Track(Blink.Point(x: 0, y: 24)).hold(for: .milliseconds(400)).linear(to: .zero, over: .milliseconds(400)))
-            .opacity(Track<Opacity>(0).hold(for: .milliseconds(400)).linear(to: 1, over: .milliseconds(400)))
-    }
-    static let sky = PageAnimation(over: .seconds(1), playing: .scrolling(ScrollSection("intro"))) {
-        $0.scale(Track<Scale>(1.08).linear(to: 1, over: .milliseconds(550)))
-    }
-    static let night = PageAnimation(over: .seconds(1), playing: .scrolling(ScrollSection("closing"))) {
-        $0.opacity(Track<Opacity>(0).linear(to: 1, over: .seconds(1)))
-    }
     static let bob = PageAnimation(over: .milliseconds(2400)) {
         $0.offset(track(Blink.Point.zero, [(1200, Blink.Point(x: 0, y: 5)), (2400, .zero)]))
     }
-    static let all = [bob, word, sky, veil, headline, night]
+    static let all = [bob, word]
 }
 
 /// Inline SVG groups can use the same Blink animation attributes as HTML.
@@ -53,14 +40,10 @@ enum MotionGroup: HTMLTrait.Paired {
 }
 
 enum FieldMotion {
-    /// The stars come in with the last page.
-    static let last = PageAnimation(over: .seconds(1), playing: .scrolling(ScrollSection("closing"))) {
-        $0.opacity(track(Opacity.unseen, [(300, 0), (420, 1)], curve: .linear))
-    }
     static let draw = PageAnimation(over: .seconds(1), playing: .scrolling(ScrollSection("closing"))) {
         $0.opacity(Track<Opacity>(0).linear(to: 0.35, over: .seconds(1)))
     }
-    static let all = [last, draw]
+    static let all = [draw]
 
     static func bird(_ flights: [(Point, Point)]) -> String {
         func point(_ p: Point) -> Blink.Point { Blink.Point(x: p.x + 60, y: p.y + 60) }

@@ -51,7 +51,7 @@ struct LandingPage: HTMLDocument {
     }
 
     var body: some HTML {
-        div(.class("night"), .animated(HomeMotion.night), .init(name: "aria-hidden", value: "true")) {}
+        div(.class("night"), .init(name: "aria-hidden", value: "true")) {}
         HTMLRaw(field.html)
 
         // the big word in the sky only moves and shrinks into the logo, so it stays on the compositor
@@ -410,7 +410,7 @@ struct SkyVideo: HTML {
 
     var body: some HTML {
         video(
-            .class("sky sky-\(sky.rawValue)"), .animated(HomeMotion.sky), .init(name: "autoplay", value: nil), .init(name: "muted", value: nil),
+            .class("sky sky-\(sky.rawValue)"), .init(name: "autoplay", value: nil), .init(name: "muted", value: nil),
             .init(name: "loop", value: nil), .init(name: "playsinline", value: nil),
             .init(name: "preload", value: "auto"), .init(name: "aria-label", value: sky.label)
         ) {
@@ -447,8 +447,8 @@ struct Arrow: HTML {
             let timing = arrow.timing
             let fadeIn = max(timing.shown.lowerBound - 5, 0)
             let fadeOut = min(timing.shown.upperBound + 5, 100)
-            let hidden = "opacity: 0; visibility: hidden;"
-            let visible = "opacity: 1; visibility: visible;"
+            let hidden = "--here: 0; visibility: hidden;"
+            let visible = "--here: 1; visibility: visible;"
             let before = timing.shown.lowerBound == 0 ? "" : "0%, \(fadeIn)% { \(hidden) } "
             return
                 ".\(arrow.name) { animation-name: \(arrow.name); animation-timeline: \(timing.timeline); animation-range: \(timing.range); }\n"
@@ -632,8 +632,8 @@ private struct SkyIntro: HTML {
             div(.class("stage")) {
                 // one video per theme; CSS shows the one that matches, so switching theme needs no reload
                 for sky in Sky.allCases { SkyVideo(sky: sky) }
-                div(.class("veil"), .animated(HomeMotion.veil)) {}
-                div(.class("sky-copy"), .animated(HomeMotion.headline)) {
+                div(.class("veil")) {}
+                div(.class("sky-copy")) {
                     p(.class("sign")) {
                         "An agent harness built on objects"
                         EarlyStage()

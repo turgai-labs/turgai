@@ -33,21 +33,21 @@ a:focus-visible { outline: 2px solid var(--signal-blue); outline-offset: 4px; bo
 /* the home page's pattern, going by itself, until its parts are named; it's drawn as big as it gets, around the circle */
 .alive { --unit: calc(max(100vw, 160svh) / 1440); --x: 1010; --y: 450; --far: 1.6; position: absolute; top: 50%; left: 50%; width: calc(var(--unit) * 1440); height: calc(var(--unit) * 900); translate: -50% -50%; }
 .phone .alive { --unit: calc(var(--part) * 100 / 844); --x: 195; --y: 250; --far: 1.1; top: 4.5rem; translate: -50% 0; width: calc(var(--unit) * 390); height: calc(var(--unit) * 844); }
-.alive i { --tile: calc(var(--unit) * 480 * var(--far)); position: absolute; width: calc(var(--tile) * 6); height: calc(var(--tile) * 4); left: calc(var(--unit) * var(--x) - var(--tile) * 3); top: calc(var(--unit) * var(--y) - var(--tile) * 2); transform-origin: 50% 50%; background: calc(var(--tile) * -1 / 12) calc(var(--tile) * -5 / 12) / var(--tile) var(--tile); animation: nearer linear both; animation-timeline: --object; animation-range: contain; }
+.alive i { --tile: calc(var(--unit) * 480 * var(--far)); position: absolute; width: calc(var(--tile) * 6); height: calc(var(--tile) * 4); left: calc(var(--unit) * var(--x) - var(--tile) * 3); top: calc(var(--unit) * var(--y) - var(--tile) * 2); transform-origin: 50% 50%; scale: var(--big); will-change: scale; background: calc(var(--tile) * -1 / 12) calc(var(--tile) * -5 / 12) / var(--tile) var(--tile); animation: nearer linear both; animation-timeline: --object; animation-range: contain; }
 /* the pattern as Blink puts it in a page, a tile at a time. 1em is one unit of it */
 .tile { position: absolute; width: 480em; height: 480em; pointer-events: none; }
 .alive .tile { font-size: calc(var(--tile) / 480); left: calc((var(--x) - 1 / 12) * 480em); top: calc((var(--y) - 5 / 12) * 480em); }
 @media (prefers-reduced-motion: reduce) { .alive i { background-image: url(../assets/parts-light-still.svg); } .dark .alive i { background-image: url(../assets/parts-dark-still.svg); } .tile { display: none; } }
 /* it goes under a plain sheet, rather than fading: Safari would first put all its moving parts together, and stop for it */
-.alive::after { content: ""; position: absolute; inset: -100vmax; background: var(--canvas); animation: come linear both; animation-timeline: --object; animation-range: contain; }
+.alive::after { content: ""; position: absolute; inset: -100vmax; background: var(--canvas); opacity: var(--here); will-change: opacity; animation: come linear both; animation-timeline: --object; animation-range: contain; }
 /* Blink puts the story in a page in pieces, over each other in a box of the scene's size, which clips them */
 .picture > div > .blink-scene, .field > svg { position: absolute !important; top: 50%; left: 50%; translate: -50% -50%; width: max(100vw, 160svh); height: auto; }
-.field { position: absolute; inset: 0; filter: blur(3px); animation: come linear both; animation-timeline: --object; animation-range: contain; }
+.field { position: absolute; inset: 0; filter: blur(3px); opacity: var(--here); will-change: opacity; animation: come linear both; animation-timeline: --object; animation-range: contain; }
 /* the words' side is kept clear, and the pattern begins softly */
 .soft, .wash { position: absolute; inset: 0; }
 /* clear behind the first words only; then the words' whole side */
 .soft { background: radial-gradient(ellipse 34vw 40svh at calc(var(--side) + 15vw) 50svh, var(--canvas) 62%, transparent); }
-.wash { background: linear-gradient(to right, var(--canvas) 40%, transparent 60%), linear-gradient(var(--canvas), transparent 14%); animation: clear linear both; animation-timeline: --object; animation-range: contain; }
+.wash { background: linear-gradient(to right, var(--canvas) 40%, transparent 60%), linear-gradient(var(--canvas), transparent 14%); opacity: var(--here); will-change: opacity; animation: clear linear both; animation-timeline: --object; animation-range: contain; }
 @media (prefers-color-scheme: dark) { .light { display: none; } .wide.dark { display: block; } }
 .steps { grid-area: 1 / 1; z-index: 1; padding-inline: var(--side); }
 .step { box-sizing: border-box; height: var(--height); padding-bottom: 16svh; } .held { height: 100%; } .step:last-child { padding: 0; }
@@ -59,6 +59,8 @@ a:focus-visible { outline: 2px solid var(--signal-blue); outline-offset: 4px; bo
    what the script scrolls. The words don't move with the page: they fade, the last ones first */
 html.plays { scroll-snap-type: y mandatory; }
 .plays .step, .plays .ending { scroll-snap-align: start; scroll-snap-stop: always; }
+/* the page can rest at its very end too: Safari would go back to where the ending starts */
+.plays .ending::before { content: ""; position: absolute; inset: auto 0 0; height: 1px; scroll-snap-align: end; }
 .plays .section { position: relative; view-timeline-name: none; timeline-scope: --object; }
 .reel i { view-timeline-name: --object; }
 /* over the picture while the story goes on to somewhere further */
