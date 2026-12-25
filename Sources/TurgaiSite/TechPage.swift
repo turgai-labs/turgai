@@ -154,14 +154,18 @@ enum TechStep: CaseIterable {
             String(format: "%.3f%%", Double(milliseconds) / length * 100)
         }
         return """
+            /* what follows the story does so through a property of its own: Safari moves an opacity or a scale that does
+               by itself, apart from the page, and can leave it where the page no longer is */
+            @property --here { syntax: "<number>"; inherits: false; initial-value: 1; }
+            @property --big { syntax: "<number>"; inherits: false; initial-value: 1; }
             @keyframes nearer {
-              0%, \(at(700)) { scale: calc(1 / var(--far)); animation-timing-function: ease-in-out; }
-              \(at(1150)) { scale: 1; }
-              \(at(1300)) { scale: 1; display: block; }
-              \(at(1310)), 100% { scale: 1; display: none; }
+              0%, \(at(700)) { --big: calc(1 / var(--far)); animation-timing-function: ease-in-out; }
+              \(at(1150)) { --big: 1; }
+              \(at(1300)) { --big: 1; display: block; }
+              \(at(1310)), 100% { --big: 1; display: none; }
             }
-            @keyframes come { 0%, \(at(1150)) { opacity: 0; } \(at(1300)), 100% { opacity: 1; } }
-            @keyframes clear { 0%, \(at(350)) { opacity: 0; } \(at(700)), 100% { opacity: 1; } }
+            @keyframes come { 0%, \(at(1150)) { --here: 0; } \(at(1300)), 100% { --here: 1; } }
+            @keyframes clear { 0%, \(at(350)) { --here: 0; } \(at(700)), 100% { --here: 1; } }
             """
     }
 }

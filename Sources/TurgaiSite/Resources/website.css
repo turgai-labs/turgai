@@ -94,9 +94,9 @@ h1 { font: 700 clamp(2.5rem, 7vw, 7rem)/1.1 var(--font-ui); letter-spacing: -.04
   position: fixed; z-index: 5; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 18px); translate: -50% 0;
   /* blue, as everything you can press: it never reads as part of the text it floats over */
   display: grid; place-items: center; width: 48px; height: 48px; color: var(--signal-blue);
-  opacity: 0; visibility: hidden; animation: linear both;
+  --here: 0; opacity: var(--here); visibility: hidden; animation: linear both;
 }
-.go-sky { color: #fff; opacity: 1; visibility: visible; }
+.go-sky { color: #fff; --here: 1; visibility: visible; }
 .go .arrow { display: flex; }
 .go svg { width: 30px; height: 30px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .go:hover svg { stroke-width: 3; }
@@ -334,7 +334,11 @@ footer {
      None of these animate opacity or transform. Safari draws scroll-driven opacity and transform animations on a
      fast path that, after a reload, starts from the wrong scroll position and never catches up: the page then shows
      the sky's white word and no bar on any section, while its computed values are right. Colour, position, size and
-     visibility are drawn from the page itself, so they always match where you are. */
+     visibility are drawn from the page itself, so they always match where you are. So is what a property of its own
+     fades or moves, as here and below. */
+  .veil { opacity: var(--here); animation: veil linear both; animation-timeline: --intro; animation-range: contain; }
+  .sky-copy { opacity: var(--here); translate: 0 calc(var(--low) * 1px); animation: headline linear both; animation-timeline: --intro; animation-range: contain; }
+  .sky { scale: var(--big); animation: sky linear both; animation-timeline: --intro; animation-range: contain; }
   .bar .mark { animation: logo-in linear both; animation-timeline: --intro; animation-range: contain 0% contain 100%; }
   .bar::before, .bar .app-nav-links { animation: bar-in linear both; animation-timeline: --intro; animation-range: contain 85% contain 100%; }
   /* the last page: its night tints the glass in and turns the words white, each on the last page's timeline alone */
@@ -342,7 +346,7 @@ footer {
   .bar { animation: bar-night linear both; animation-timeline: --closing; animation-range: entry 40% cover 50%; }
 
   /* a layer shows from when its section fills the screen */
-  .reveal { animation-range: cover; }
+  .reveal { opacity: var(--here); animation: stars linear both; animation-timeline: --closing; animation-range: cover; }
   .scene { animation: scene-last linear both; animation-range: cover; }
   /* a chapter's words are gone before they'd pass over what's behind them. Through a property of its own, which is drawn
      from the page itself, as an animated opacity isn't: see the bar */
@@ -360,7 +364,7 @@ footer {
   .said { opacity: var(--said); animation: said linear both; animation-timeline: --chapter; animation-range: cover; }
 
   /* the last page: night falls and the stars gather into the skylark */
-  .night { animation-range: entry 40% cover 50%; }
+  .night { opacity: var(--here); animation: night linear both; animation-timeline: --closing; animation-range: entry 40% cover 50%; }
   .constellation { animation-timeline: --closing; animation-range: cover 42% cover 50%; }
 }
 
@@ -369,6 +373,11 @@ footer {
   52% { left: var(--logo-x); top: var(--logo-y); font-size: calc(var(--hero-size) * var(--shrink)); color: #fff; text-shadow: 0 2px 30px rgba(9, 21, 30, .25); }
   56%, to { left: var(--logo-x); top: var(--logo-y); font-size: calc(var(--hero-size) * var(--shrink)); color: transparent; text-shadow: none; }
 }
+@keyframes veil { from, 28% { --here: 0; } 72%, 80% { --here: .55; } to { --here: 1; } }
+@keyframes headline { from, 40% { --here: 0; --low: 24; } 80%, to { --here: 1; --low: 0; } }
+@keyframes sky { from { --big: 1.08; } 55%, to { --big: 1; } }
+@keyframes stars { from, 30% { --here: 0; } 42%, to { --here: 1; } }
+@keyframes night { from { --here: 0; } to { --here: 1; } }
 @keyframes logo-in { from, 51% { color: transparent; } 56%, to { color: var(--mark-ink); } }
 @keyframes bar-dusk { to { background-color: color-mix(in srgb, var(--night) 70%, transparent); } }
 /* custom properties change at one point, not by degrees, so a word is never half day, half night */
@@ -384,6 +393,8 @@ footer {
 @property --up { syntax: "<number>"; inherits: false; initial-value: 0; }
 @property --here { syntax: "<number>"; inherits: false; initial-value: 1; }
 @property --shown { syntax: "<number>"; inherits: false; initial-value: 1; }
+@property --low { syntax: "<number>"; inherits: false; initial-value: 0; }
+@property --big { syntax: "<number>"; inherits: false; initial-value: 1; }
 @property --said { syntax: "<number>"; inherits: false; initial-value: 1; }
 @keyframes said { from, 45% { --said: 0; } 48%, 52% { --said: 1; } 55%, to { --said: 0; } }
 @keyframes scene-last {

@@ -17,7 +17,7 @@ struct Field {
     var html: String {
         div(.class("field"), .init(name: "aria-hidden", value: "true")) {
             div(.class("layer scene s-closing")) {
-                div(.class("layer reveal"), .animated(FieldMotion.last)) {
+                div(.class("layer reveal")) {
                     HTMLRaw(
                         "<svg class=\"art\" \(Self.box)>\(constellation)</svg><div class=\"sky-bird\">\(birdDrawing)</div>")
                 }
