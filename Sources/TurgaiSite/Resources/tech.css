@@ -99,8 +99,10 @@ html.plays { scroll-snap-type: y mandatory; }
      The words that are over go behind it */
   :root { --part: calc((100svh - 4.5rem) * .0105); }
   .picture { z-index: 2; height: calc(4.5rem + 57 * var(--part)); background: var(--canvas); }
-  .picture > div > .blink-scene, .field > svg { top: 4.5rem; translate: -50% 0; width: calc(100 * var(--part) * 390 / 844); overflow: visible !important; }
-  .picture > div > .blink-scene > svg { overflow: visible; }
+  .picture > div > .blink-scene, .field > svg { top: 4.5rem; translate: -50% 0; width: calc(100 * var(--part) * 390 / 844); }
+  .field > svg { overflow: visible !important; }
+  /* the story shows past its box: up under the navigation and out to the screen's sides, a pixel over, and no further */
+  .picture > div > .blink-scene { --blink-past-top: 4.5rem; --blink-past-left: calc((100vw - 100 * var(--part) * 390 / 844) / 2 + 1px); --blink-past-right: calc((100vw - 100 * var(--part) * 390 / 844) / 2 + 1px); }
   /* below the shapes, before the words */
   .picture > .phone::after { content: ""; position: absolute; inset: auto 0 0; height: 6%; background: linear-gradient(transparent, var(--canvas)); }
   .soft { display: none; } .wash { animation: none; background: linear-gradient(to top, var(--canvas) 2%, transparent 20%), linear-gradient(var(--canvas), transparent 8%); }

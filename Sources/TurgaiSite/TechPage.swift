@@ -1,4 +1,5 @@
 import BlinkWeb
+import CryptoKit
 import Elementary
 import Foundation
 
@@ -63,6 +64,13 @@ struct TechPage: HTMLDocument {
             TechEnding(patterns: patterns, logos: logos)
         }
         HTMLRaw("<script>\(StoryPlayer.script)</script>")
+        // Has only the pieces of the story that can be seen in the page.
+        HTMLRaw("<script>\(SceneScript.source)</script>")
+    }
+
+    /// The hash of the script that has only the story's seen pieces in the page, for the site's content security policy.
+    static var sceneScriptHash: String {
+        "sha256-" + Data(SHA256.hash(data: Data(SceneScript.source.utf8))).base64EncodedString()
     }
 }
 
