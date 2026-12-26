@@ -101,7 +101,7 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0"..<"5.0.0"),
         .package(url: "https://github.com/apple/swift-system.git", from: "1.5.0"),
         .package(url: "https://github.com/hummingbird-project/hummingbird-websocket.git", from: "2.2.0"),
-        .package(url: "https://github.com/turgai-labs/blink.git", revision: "7c4c2e5f5d601edff52929906547b8f43270a790"),
+        .package(url: "https://github.com/turgai-labs/blink.git", revision: "fbd8165449821e10f276d489bc0de123cc5d13d8"),
         .package(url: "https://github.com/elementary-swift/elementary.git", from: "0.9.0"),
         .package(url: "https://github.com/elementary-swift/elementary-htmx.git", from: "0.7.0"),
         .package(url: "https://github.com/hummingbird-community/hummingbird-elementary.git", from: "0.6.0"),
