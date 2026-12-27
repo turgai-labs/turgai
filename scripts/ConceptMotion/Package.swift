@@ -5,7 +5,7 @@ import PackageDescription
 let package = Package(
     name: "ConceptMotion",
     platforms: [.macOS(.v27)],
-    dependencies: [.package(url: "https://github.com/turgai-labs/blink.git", revision: "778d4f2268ebb0003eb3f068c31c8c76ce1e8025")],
+    dependencies: [.package(url: "https://github.com/turgai-labs/blink.git", revision: "b77a55710cae96a0e9b9d44c1b7312e750d3cc81")],
     targets: [
         .executableTarget(
             name: "ConceptMotion",
