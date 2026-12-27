@@ -1,5 +1,5 @@
 {
-  "originHash" : "8b1aa52ce6805ca1ad44ca158a480d72587c72d7c099d00f860ea622142e987c",
+  "originHash" : "9678659272e2c279032c27280a900b42f894197796c03bc54d26938b8416758d",
   "pins" : [
     {
       "identity" : "any-speech-model",
@@ -33,7 +33,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/turgai-labs/blink.git",
       "state" : {
-        "revision" : "a49c754f80634ad579c863455f47170202f1d147"
+        "revision" : "beefb3269791062cc064a0090dc1f93b253260af"
       }
     },
     {

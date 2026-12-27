@@ -218,7 +218,9 @@ h2 { margin: 0; font: 700 clamp(2.5rem, 4.6vw, 4.25rem)/1 var(--font-ui); letter
   .scenes { box-shadow: 0 0 0 1px rgb(255 255 255 / .14), 0 1.5rem 4rem rgb(0 0 0 / .5); }
 }
 /* a chapter's a screen of scrolling. Its words are held still while they come and go */
-.chapters { position: relative; margin-top: -100svh; pointer-events: none; }
+/* nothing of theirs is drawn, only their words, which are over the story as they come after it: so they take no place
+   over it themselves, where Safari would keep a surface as big as they are for nothing */
+.chapters { margin-top: -100svh; pointer-events: none; }
 .chapter { position: relative; height: 100svh; view-timeline-name: --chapter; }
 .held { position: absolute; inset: -12svh 0; }
 /* the story follows the page, half a screen ahead, so what a chapter shows is there when the page stops at it; or, where
@@ -227,7 +229,8 @@ h2 { margin: 0; font: 700 clamp(2.5rem, 4.6vw, 4.25rem)/1 var(--font-ui); letter
 .plays .story { view-timeline-name: none !important; }
 .reel i { view-timeline-name: --story; }
 /* there, a chapter's words don't move with the page as it snaps to the next: they fade, the last ones first */
-.plays .held { inset: -100svh 0; opacity: 0; visibility: hidden; transition: opacity .15s, visibility .15s; }
+/* they're said to fade, so the chapter that's told doesn't keep a surface for them as it would for a part of itself */
+.plays .held { inset: -100svh 0; opacity: 0; visibility: hidden; transition: opacity .15s, visibility .15s; will-change: opacity; }
 .plays .chapter:first-child .held { top: -12svh; }
 .plays .chapter:last-child .held { bottom: -12svh; }
 .plays .told .held { opacity: 1; visibility: visible; transition: opacity .3s .12s, visibility 0s .12s; }
