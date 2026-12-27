@@ -7,7 +7,7 @@
       "location" : "https://github.com/turgai-labs/any-speech-model.git",
       "state" : {
         "branch" : "main",
-        "revision" : "9baa70ac27fc35f9cd1f0fafc7b71a532fee9739"
+        "revision" : "3c748cc7e0f0e905094b70585dd5adb0f2e90f62"
       }
     },
     {
@@ -16,7 +16,7 @@
       "location" : "https://github.com/akbashev/AnyLanguageModel.git",
       "state" : {
         "branch" : "turgai-integration",
-        "revision" : "0f1979703099254f8a41b8c14a9a8c59fd781d2a"
+        "revision" : "1ad5eeeaf0df94ef03c7eeaf461994f3e34d4960"
       }
     },
     {
@@ -78,7 +78,7 @@
       "location" : "https://github.com/akbashev/cluster-virtual-actors.git",
       "state" : {
         "branch" : "stable-references",
-        "revision" : "30fcd2200e5f17394210aee10d2c1191e815ac62"
+        "revision" : "7908dc66a0ebfd3b244a19dc3844ada3175473e1"
       }
     },
     {
@@ -159,7 +159,7 @@
       "location" : "https://github.com/akbashev/hail.git",
       "state" : {
         "branch" : "main",
-        "revision" : "78bc2a5737bdd869a6c14382640bb67b9ec6f347"
+        "revision" : "71ae1c2e29d17d6d2591be1349110cd88d85033b"
       }
     },
     {
