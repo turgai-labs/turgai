@@ -253,7 +253,7 @@ private struct Rack: Element {
 }
 
 /// A flat block, and a little of its back, up and to the left.
-private struct Block: Element {
+struct Block: Element {
     let size: Size
     let corner: Distance
     let front, back: Track<Color>

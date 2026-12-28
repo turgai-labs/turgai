@@ -1,14 +1,6 @@
 {
-  "originHash" : "1f3947e10c731dbac52cf264845f4c4e882e27b6a90a29721e6136c93adef9fe",
+  "originHash" : "dd34d978c7043793be7543a6da823c3543495c6aa0f8b65d67dd1a4761011f12",
   "pins" : [
-    {
-      "identity" : "blink",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/turgai-labs/blink.git",
-      "state" : {
-        "revision" : "ed7660caec9ad81de024c3a0c7220f88a194f633"
-      }
-    },
     {
       "identity" : "elementary",
       "kind" : "remoteSourceControl",
@@ -16,6 +8,15 @@
       "state" : {
         "revision" : "71521f6f710b523d572293b90646ea12befa5b9f",
         "version" : "0.9.0"
+      }
+    },
+    {
+      "identity" : "swift-argument-parser",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/apple/swift-argument-parser.git",
+      "state" : {
+        "revision" : "6a52f3251125d74daf04fcbd5e6f08a75d074382",
+        "version" : "1.8.2"
       }
     }
   ],

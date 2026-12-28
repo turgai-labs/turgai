@@ -5,10 +5,16 @@ import PackageDescription
 let package = Package(
     name: "ConceptMotion",
     platforms: [.macOS(.v27)],
-    dependencies: [.package(url: "https://github.com/turgai-labs/blink.git", revision: "ed7660caec9ad81de024c3a0c7220f88a194f633")],
+    dependencies: [
+        .package(url: "https://github.com/turgai-labs/blink.git", revision: "b4685ced5ce57a970bc0f81a0cec1787296e977d"),
+        .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.5.0"),
+    ],
     targets: [
         .executableTarget(
             name: "ConceptMotion",
-            dependencies: [.product(name: "BlinkWeb", package: "blink"), .product(name: "BlinkCoreText", package: "blink")],
-            path: ".", exclude: ["Geist"], sources: ["main.swift", "Home.swift", "WeatherStory.swift", "WorldStory.swift", "PartsPattern.swift", "ObjectStory.swift"])
+            dependencies: [.product(name: "BlinkWeb", package: "blink"), .product(name: "BlinkCoreText", package: "blink"),
+                .product(name: "BlinkVideo", package: "blink"),
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
+            ],
+            path: ".", exclude: ["Geist", "Archivo"], sources: ["ConceptMotion.swift", "Home.swift", "WeatherStory.swift", "WorldStory.swift", "PartsPattern.swift", "ObjectStory.swift", "Film.swift", "FilmType.swift", "FilmDevices.swift", "FilmApp.swift", "FilmCommand.swift", "ShortFilm.swift", "StoryFilm.swift"])
     ])

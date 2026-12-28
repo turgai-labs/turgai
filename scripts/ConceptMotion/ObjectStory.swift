@@ -938,11 +938,11 @@ private struct Spaces: Element {
 
 /// Turgai from outside: a world among others, each with a pattern of its own. The nearer one is, the bigger it is and the
 /// faster it goes by; between them go messages.
-private struct Outside: Element {
+struct Outside: Element {
     let look: Look
-    let plan: Plan
+    fileprivate let plan: Plan
 
-    private enum Kind { case pluses, lines, diamonds, triangles, dots }
+    enum Kind { case pluses, lines, diamonds, triangles, dots }
 
     private struct World {
         var name: String?
@@ -1044,7 +1044,7 @@ private struct Outside: Element {
     }
 
     /// Five by five of its kind, on a square of 100 points.
-    private static func pattern(_ kind: Kind) -> String {
+    static func pattern(_ kind: Kind) -> String {
         var path = ""
         for row in 0..<5 {
             for column in 0..<5 {

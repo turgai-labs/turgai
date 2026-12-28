@@ -417,7 +417,7 @@ struct Typing {
 private typealias Beat = WeatherStory.Beat
 
 /// A round button of the app.
-private struct RoundButton: Element {
+struct RoundButton: Element {
     let look: Look
     let icon: String
     let side: Distance
@@ -543,7 +543,7 @@ private struct Composer: Element {
 }
 
 /// A square button, leaning as Turgai's stamps do.
-private struct Stamp: Element {
+struct Stamp: Element {
     let color: Color
     let icon: String
     let iconColor: Color
