@@ -86,9 +86,26 @@ a:focus-visible { outline: 2px solid var(--signal-blue); outline-offset: 4px; bo
 }
 .sky { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .veil { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 0%, var(--canvas) 92%); opacity: 0; }
-.sky-copy { position: relative; display: grid; gap: 1.4rem; padding: 0 var(--gutter) clamp(72px, 12svh, 120px) var(--margin); }
-.sky-copy > * { margin: 0; }
-h1 { font: 700 clamp(2.5rem, 7vw, 7rem)/1.1 var(--font-ui); letter-spacing: -.04em; text-wrap: balance; color: var(--ink); }
+/* what Turgai is: the film that shows it, at the top and in the middle, as big as the room the screen leaves it, and
+   under it a few words */
+.sky-copy {
+  position: relative; align-self: stretch; display: grid; grid-template-rows: minmax(0, 1fr) auto; justify-items: center;
+  gap: clamp(1.25rem, 3.5svh, 2.5rem); text-align: center;
+  /* under the bar at the top, and over the arrow at the foot */
+  padding: calc(env(safe-area-inset-top, 0px) + 5.5rem) var(--gutter) clamp(72px, 10svh, 104px);
+}
+.sky-words { display: grid; justify-items: center; gap: 1rem; }
+.sky-words > * { margin: 0; }
+/* the film's room is measured, so the film is as wide as fits it and as high as that makes it, never cut; it comes
+   first on the screen, and after the words for whoever has the page read out */
+.film-room { order: -1; width: 100%; container-type: size; min-height: 0; display: grid; justify-items: center; align-items: end; }
+/* as the app's window is on this page: its corner, its edge and its shadow */
+.film {
+  display: block; width: min(100cqw, 100cqh * 16 / 9); aspect-ratio: 16 / 9; border-radius: .9rem; background: #F8F7F2;
+  box-shadow: 0 0 0 1px rgb(24 44 59 / .12), 0 1.5rem 4rem rgb(24 44 59 / .2);
+}
+/* the film leads here, so the headline is a page's heading, not the screen's */
+h1 { font: 700 clamp(2.5rem, 4.6vw, 4.25rem)/1 var(--font-ui); letter-spacing: -.04em; text-wrap: balance; color: var(--ink); }
 /* the arrow to the next page: one per page, stacked; scroll shows the current one */
 .go {
   position: fixed; z-index: 5; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 18px); translate: -50% 0;
@@ -303,6 +320,10 @@ footer {
   .finale-main { padding-top: max(32svh, 13rem); gap: 1.25rem; }
   /* the app's screen, and the words under it */
   :root { --margin: var(--gutter); }
+  /* on a phone the film and the words are at the foot of the sky, the film as wide as the words */
+  .sky-copy { grid-template-rows: auto auto; align-content: end; padding-top: 0; }
+  .film-room { container-type: inline-size; }
+  .film { width: 100%; }
   .story { --window: min(100vw - 2rem, (100svh - 20rem) * 390 / 388); --high: 5.25rem; }
   .scenes::after { display: none; }
   .screen-phone { --wide: .4; --x: .035; --y: .1; }

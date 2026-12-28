@@ -169,6 +169,8 @@ enum SitePath {
     static let nextcube = assets + "nextcube.jpg"
     /// The same photo as AVIF, about a tenth of the size; browsers that can't show it fall back to the JPEG.
     static let nextcubeAVIF = assets + "nextcube.avif"
+    /// The picture the film shows until it's played.
+    static let filmPoster = assets + "film.jpg"
 }
 
 /// What search engines and link previews read about the page.
@@ -560,6 +562,10 @@ struct TurgaiSite {
                     at: resource(name, "mp4"), to: output.appending(path: "\(SitePath.video)\(name).mp4"))
             }
         }
+        for name in Film.files {
+            try files.copyItem(at: resource(name, "mp4"), to: output.appending(path: "\(SitePath.video)\(name).mp4"))
+        }
+        try files.copyItem(at: resource("film", "jpg"), to: output.appending(path: SitePath.filmPoster))
         for theme in ["light", "dark"] {
             for name in ["parts-\(theme)", "parts-\(theme)-still"] {
                 try files.copyItem(at: resource(name, "svg"), to: output.appending(path: SitePath.assets + name + ".svg"))
@@ -635,18 +641,42 @@ private struct SkyIntro: HTML {
                 for sky in Sky.allCases { SkyVideo(sky: sky) }
                 div(.class("veil")) {}
                 div(.class("sky-copy")) {
-                    p(.class("sign")) {
-                        "An agent harness built on objects"
-                        EarlyStage()
+                    div(.class("sky-words")) {
+                        p(.class("sign")) {
+                            "An agent harness built on objects"
+                            EarlyStage()
+                        }
+                        h1 {
+                            "Turgai extends "
+                            Highlight(text: "your product.", seed: 5)
+                        }
+                        p(.class("sub")) {
+                            "Give your product an AI agent. Let it build new features, connect them and keep them running."
+                        }
                     }
-                    h1 {
-                        "Turgai extends "
-                        Highlight(text: "your product.", seed: 5)
-                    }
-                    p(.class("sub")) {
-                        "Give your product an AI agent. Let it build new features, connect them and keep them running."
-                    }
+                    // the room left under the words, which the film fills
+                    div(.class("film-room")) { Film() }
                 }
+            }
+        }
+    }
+}
+
+/// The film that tells what Turgai is, in a minute and a half, beside the words it's for. The page has only its picture:
+/// nothing of the film loads until it's played, and then only as far as it's watched.
+private struct Film: HTML {
+    /// Its files, the smaller first: a browser plays the first it can.
+    private static let formats: [(file: String, format: VideoFormat)] = [("film-hevc", .hevc), ("film", .h264)]
+    static let files = formats.map(\.file)
+
+    var body: some HTML {
+        video(
+            .class("film"), .init(name: "controls", value: nil), .init(name: "playsinline", value: nil),
+            .init(name: "preload", value: "none"), .init(name: "poster", value: SitePath.filmPoster),
+            .init(name: "aria-label", value: "Turgai in a minute and a half: a film")
+        ) {
+            for (file, format) in Self.formats {
+                source(.src("\(SitePath.video)\(file).mp4"), .init(name: "type", value: format.type))
             }
         }
     }
