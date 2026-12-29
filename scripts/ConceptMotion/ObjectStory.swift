@@ -35,7 +35,7 @@ struct ObjectStory {
 
     private func scene<Content: Element>(@ElementBuilder _ content: @escaping () -> Content) -> Scene {
         Scene(size: plan.size, length: .milliseconds(Moment.end), background: Color(sRGB: 0xffffff, alpha: 0)) {
-            Ground(size: plan.size, content: content).font(look.font(24))
+            Ground(size: plan.size) { content() }.font(look.font(24))
         }
     }
 

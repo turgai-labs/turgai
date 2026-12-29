@@ -324,22 +324,6 @@ struct Look {
     }
 }
 
-/// Ground of a size with things placed on it by its points: a part made only of placed things has no size of its own to
-/// place them in.
-struct Ground<Content: Element>: Element {
-    let size: Size
-    @ElementBuilder let content: () -> Content
-
-    var body: some Element {
-        Stack(.layered) {
-            Rectangle().size(size).fill(Color(sRGB: 0xffffff, alpha: 0))
-            content()
-        }
-        // Something bigger than the ground hangs over its trailing and bottom edges, and moves nothing.
-        .frame(width: size.width, height: size.height, alignment: .topLeading)
-    }
-}
-
 /// A drawing on a square of 24 points, its lines rounded.
 struct Icon: Element {
     let path: String

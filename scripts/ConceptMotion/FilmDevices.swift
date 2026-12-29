@@ -138,13 +138,14 @@ struct Pi: Element {
 /// An iPhone Duo: closed, its outer screen; open, one screen twice as wide.
 struct Duo<Outer: Element, Inner: Element>: Element {
     static var screen: Size { Canvas.box(1120, 788) }
-    /// When it opens.
-    let opens: Double
+    /// When it opens; none when it's open all along.
+    let opens: Double?
     @ElementBuilder let outer: () -> Outer
     @ElementBuilder let inner: () -> Inner
 
     private func wide(_ more: Double, _ height: Double) -> Track<Size> {
-        Track(Canvas.box(560 + more, height)).hold(until: Motion.at(opens))
+        guard let opens else { return Track(Canvas.box(1120 + more, height)) }
+        return Track(Canvas.box(560 + more, height)).hold(until: Motion.at(opens))
             .slowInOut(to: Canvas.box(1120 + more, height), over: .seconds(0.8))
     }
 
@@ -156,7 +157,7 @@ struct Duo<Outer: Element, Inner: Element>: Element {
             RoundedRectangle(cornerRadius: 61).size(wide(28, 816)).fill(Color(sRGB: 0x0b1014)).at(middle)
             Ground(size: Self.screen) {
                 inner()
-                Ground(size: Self.screen) { outer() }.opacity(Motion.until(opens + 0.15)).at(middle)
+                Ground(size: Self.screen) { outer() }.opacity(opens.map { Motion.until($0 + 0.15) } ?? Track(0)).at(middle)
             }
             .mask { RoundedRectangle(cornerRadius: 48).size(wide(0, 788)) }.at(middle)
         }
@@ -228,6 +229,17 @@ struct BoardConcept: Element {
     var lands: Double?
     /// When what's under the three comes.
     let stays: Double
+    /// Where its three are the same things as elsewhere, by their names there: carried here from a scene before.
+    var carried: Namespace?
+
+    /// What an object's widget is known by, where it's one thing with what it's built of.
+    static func name(_ thing: Thing) -> String {
+        switch thing {
+        case .weather: "weather"
+        case .gym: "plan"
+        case .todo: "list"
+        }
+    }
 
     /// Where an object's widget is, and how big: what leads has a row to itself.
     static func widget(_ thing: Thing) -> (middle: Point, size: Size) {
@@ -269,7 +281,12 @@ struct BoardConcept: Element {
         let (middle, size) = Self.widget(thing)
         let (width, height) = (size.width.points, size.height.points)
         return Ground(size: size) {
-            RoundedRectangle(cornerRadius: 19).size(size).fill(thing.color).at(Point(x: width / 2, y: height / 2))
+            if let carried {
+                RoundedRectangle(cornerRadius: 19).size(size).fill(thing.color).at(Point(x: width / 2, y: height / 2))
+                    .matchedGeometryEffect(id: Self.name(thing), in: carried, properties: [.geometry, .color])
+            } else {
+                RoundedRectangle(cornerRadius: 19).size(size).fill(thing.color).at(Point(x: width / 2, y: height / 2))
+            }
             look.set(thing.name.uppercased(), .sign, 1, thing.sign).at(Point(x: 16, y: 26), anchor: .leading)
             Lettering(look, 1, width: width - 32, [.line(value, step, thing.sign), .room(4), .line(line, .small, thing.sign)])
                 .at(Point(x: 16, y: height - 16), anchor: .bottomLeading)
@@ -289,8 +306,11 @@ struct ConceptPhone: Element {
     static let scale = 1.08
     let look: Look
     let photos: Photos
-    let lands: Double
+    /// When the three land on it; none when it has them all along.
+    let lands: Double?
     let stays: Double
+    /// Where its three, and the key it's talked to with, are the same things as elsewhere: carried here.
+    var carried: Namespace?
 
     /// Where a point of its Board is in the film.
     static func onScreen(_ point: Point) -> Point {
@@ -306,12 +326,17 @@ struct ConceptPhone: Element {
                 .shadow(color: Color(sRGB: 0x182c3b, alpha: 0.3), radius: 40, y: 30).at(Point(x: 203.75, y: 411))
             RoundedRectangle(cornerRadius: 46).size(Canvas.box(388, 684)).fill(black).at(Point(x: 203.75, y: 349))
             Ground(size: BoardConcept.size) {
-                BoardConcept(look: look, photos: photos, lands: lands, stays: stays).at(Point(x: 187.5, y: 333.5))
+                BoardConcept(look: look, photos: photos, lands: lands, stays: stays, carried: carried).at(Point(x: 187.5, y: 333.5))
                 look.set("16:42", .text, 1, Paper.ink).at(Point(x: 26, y: 30), anchor: .leading)
                 Circle().size(Canvas.box(28, 28)).fill(black).at(Point(x: 340, y: 30))
             }
             .mask { RoundedRectangle(cornerRadius: 39) }.at(Point(x: 203.75, y: 349))
-            RoundedRectangle(cornerRadius: 14).size(Canvas.box(172, 82)).fill(black).at(Point(x: 203.75, y: 755))
+            if let carried {
+                RoundedRectangle(cornerRadius: 14).size(Canvas.box(172, 82)).fill(black).at(Point(x: 203.75, y: 755))
+                    .matchedGeometryEffect(id: "agent", in: carried, properties: [.geometry, .color])
+            } else {
+                RoundedRectangle(cornerRadius: 14).size(Canvas.box(172, 82)).fill(black).at(Point(x: 203.75, y: 755))
+            }
             Icon(path: "M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM6 11v1a6 6 0 0 0 12 0v-1M12 18v3", color: Color(sRGB: 0x8b959d), width: 2.6, side: 30)
                 .at(Point(x: 203.75, y: 755))
         }

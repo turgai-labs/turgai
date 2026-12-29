@@ -28,6 +28,12 @@ struct AppWindow: Element {
     /// Where what's open starts, and where it ends.
     static let (leading, trailing) = (416.0, 964.0)
     static let card = Canvas.box(332, 104)
+    /// What a conversation shows through: all of it, fading out at its top, so a message that goes up under the
+    /// conversation's name goes and isn't cut.
+    static var fadingUnder: LinearGradient {
+        let clear = Color(sRGB: 0xffffff, alpha: 0)
+        return .linearGradient(stops: [.init(clear, at: 0), .init(Color.white, at: 0.08), .init(Color.white, at: 1)], from: .top, to: .bottom)
+    }
     let look: Look
     /// Whether what the film asks for happens in it.
     let isLive: Bool
@@ -138,7 +144,8 @@ private struct Conversation: Element {
                 }
                 .at(scroll)
             }
-            .mask { Rectangle().size(Canvas.box(620, 590)).at(Point(x: 690, y: 409)) }.at(AppWindow.middle)
+            .mask { Rectangle().size(Canvas.box(620, 590)).fill(AppWindow.fadingUnder).at(Point(x: 690, y: 409)) }
+            .at(AppWindow.middle)
             Lettering(
                 look, Points.app, width: 400,
                 [.line("Turgai", .title, theme.ink), .line("You, Turgai", .small, theme.quiet)]

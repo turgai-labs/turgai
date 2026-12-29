@@ -12,7 +12,9 @@ struct StoryFilm {
 
     /// On the longer film's beat, for the same song.
     enum Part {
-        static func cue(_ beats: Double) -> Double { 0.025 + beats * Film.Part.beat }
+        /// The song's: its beats, the first a moment in.
+        static var tempo: Tempo { Tempo(beatsPerMinute: 124, first: .milliseconds(25)) ?? Tempo(beatsPerMinute: 124)! }
+        static func cue(_ beats: Double) -> Double { tempo.moment(ofBeat: beats).sinceStart / .seconds(1) }
         static let headline = cue(4)
         static let end = cue(163.5)
         static let length = 86.0
@@ -30,36 +32,114 @@ struct StoryFilm {
         static let screen = Part.cue(135.5)
     }
 
-    var scene: Scene { scene(times: 1) }
-
-    /// The film, with so many pixels to each of its points: twice for 4K.
-    func scene(times: Double) -> Scene {
+    /// Five scenes, each on its own time: the phone and what's written on it; Turgai, with its objects; where they run
+    /// and what's beside them; the four in a row; and what could be built of them. What's the same thing in two of
+    /// them, by its id, is carried from one to the next.
+    var scene: Scene {
         let look = film.look
-        let size = Canvas.box(1920 * times, 1080 * times)
-        return Scene(size: size, length: .seconds(Part.length), background: Paper.ground) {
-            Ground(size: Canvas.size) {
-                Beside(look: look)
-                Around()
-                Screens(look: look, clock: film.clock, photos: film.photos)
-                Within(look: look)
-                Models(look: look, logos: film.logos)
-                Thinking(look: look, code: film.code)
+        func scene(lasting length: Double, @ElementBuilder _ parts: () -> Elements) -> Scene {
+            let parts = parts()
+            return Scene(length: .seconds(length), background: Paper.ground) {
+                Ground(size: Canvas.size) { parts }.font(look.font(.text, Points.film))
+            }
+        }
+        return SceneGroup(background: Paper.ground) {
+            scene(lasting: Clock.turgai.origin + Asking.changes) {
+                Behind()
                 Needs(look: look)
                 Written(look: look, code: film.code)
-                Handheld(look: look)
-                Lands(look: look)
-                Title(look: look, title: "TurgaiOS", says: "A design concept", from: Landing.goes - 0.2, to: Part.end)
+                Phone(look: look, clock: .opening).named("phone")
+                    .scale(.constant(Scale(clamping: Handheld.scale))).compositingGroup().at(Handheld.place)
+                    .matchedGeometryEffect(id: Being.agent.name, in: Being.same)
+                // It darkens as it's about to be the agent, whose square it is from then.
+                RoundedRectangle(cornerRadius: Distance(clamping: Handheld.corner))
+                    .size(Canvas.box(1156 * Handheld.scale, 824 * Handheld.scale)).fill(Paper.ink)
+                    .opacity(Clock.opening.seen(Asking.turns - 0.3, over: 0.3)).at(Handheld.place)
                 Opens(look: look, sky: film.sky)
+            }
+            scene(lasting: Clock.others.origin - Clock.turgai.origin) {
+                Within(look: look, clock: .turgai)
+                Models(look: look, clock: .turgai, logos: film.logos)
+                Thinking(look: look, clock: .turgai, code: film.code)
+                Handheld(look: look, clock: .turgai)
+            }
+            // It's there at once, over the scene before: what's carried is solid all the way, and seen to turn into
+            // what it is.
+            .transition(.identity, over: .seconds(Asking.changes))
+            // It cuts in: all's where it was, and the phone, which was among them, is in front as the film pulls back.
+            scene(lasting: Clock.row.origin + Landing.rows - Clock.others.origin) {
+                Beside(look: look, clock: .others)
+                Within(look: look, clock: .others)
+                Phone(look: look, clock: .others).named("phone-front").scale(.constant(Scale(clamping: Handheld.scale)))
+                    .at(
+                        Track(Handheld.place)
+                            .slowInOut(to: Point(x: 2560, y: 540), at: Clock.others.at(Told.home + 2.2), over: .seconds(0.8)))
+            }
+            scene(lasting: Clock.concept.origin + Landing.settles - Clock.row.origin) {
+                Around()
+                Lands(look: look)
+            }
+            .transition(.identity, over: .seconds(Landing.rows))
+            scene(lasting: Part.length - Clock.concept.origin) {
+                Screens(look: look, clock: film.clock, photos: film.photos)
+                Title(look: look, title: "TurgaiOS", says: "A design concept", from: Landing.goes - 0.2, to: Part.end)
                 Closes(look: look, sky: film.sky)
             }
-            .font(look.font(.text, Points.film))
-            .scale(.constant(Scale(clamping: times))).at(Point(x: 960 * times, y: 540 * times))
+            .transition(.opacity, over: .seconds(Landing.settles))
         }
+        .scene
     }
 }
 
 private typealias Part = StoryFilm.Part
 private typealias Told = StoryFilm.Told
+
+/// A scene's own time: when it starts, by the film's seconds, which are what's told. What's in a scene moves by the
+/// scene's time, so each of its cues is a second of the film counted from when its scene starts.
+private struct Clock {
+    let origin: Double
+
+    static let opening = Clock(origin: 0)
+    /// Turgai, with its objects and the phone among them.
+    static let turgai = Clock(origin: Asking.turns)
+    /// Where they run, and what's beside them: the film pulls back, and the phone stays in front.
+    static let others = Clock(origin: Told.home - 0.1)
+    /// The four in a row, bigger.
+    static let row = Clock(origin: Landing.gathers)
+    /// What could be built of them.
+    static let concept = Clock(origin: Landing.goes)
+
+    /// A second of the film on this clock: never before it starts.
+    func local(_ time: Double) -> Double { max(0, time - origin) }
+    func at(_ time: Double) -> Cue { Motion.at(local(time)) }
+
+    /// What an object is called in this clock's scene, for what goes to where it is: a name is one element's, and two
+    /// scenes have the objects.
+    func name(_ being: Being) -> String { "\(being.name) from \(origin)" }
+    /// Where it is in this clock's scene, wherever the film looks from.
+    func place(_ being: Being) -> Placement { .place(of: name(being)) }
+
+    /// A value that changes at some of the film's seconds: as it is when the scene starts, and its changes from then.
+    /// What's over by then has been, and what's under way is finished from there.
+    func steps<Value>(_ start: Value, _ steps: [(at: Double, to: Value, over: Double)]) -> Track<Value> {
+        let past = steps.prefix { $0.at + $0.over <= origin }
+        return steps.dropFirst(past.count).reduce(Track(past.last?.to ?? start)) { track, step in
+            let from = max(step.at, origin)
+            return track.slowInOut(to: step.to, at: at(from), over: .seconds(step.at + step.over - from))
+        }
+    }
+    /// There from a moment, and gone after another.
+    func seen(_ from: Double, _ to: Double? = nil, over length: Double = 0.4) -> Track<Opacity> {
+        steps(0, [(from, 1, length)] + (to.map { [($0, 0, 0.3)] } ?? []))
+    }
+    /// There at the start, and gone after a moment.
+    func until(_ to: Double, over length: Double = 0.3) -> Track<Opacity> { steps(1, [(to, 0, length)]) }
+    /// Coming up into its place from a little under it.
+    func rises(_ from: Double, by distance: Double = 28) -> Track<Point> {
+        guard from + 0.55 > origin else { return Track(.zero) }
+        return Track(Point(x: 0, y: distance)).slowOut(to: .zero, at: at(from), over: .seconds(0.55))
+    }
+}
 
 /// When the first thing's asked for and written, and when it's seen as an object.
 private enum Asking {
@@ -70,7 +150,9 @@ private enum Asking {
     static let lives = Told.runtime + 0.2
     /// As Turgai's named.
     static let turns = Told.runtime - 0.35
-    static let isObject = turns + 1.1
+    /// How long turning into one takes: the scenes change over it.
+    static let changes = 1.0
+    static let isObject = turns + changes + 0.1
     /// Its page is open while two things are done.
     static let opens = Told.runtime + 5.1
     static let saves = opens + 1.85
@@ -135,8 +217,8 @@ private enum Power {
 
 /// How things come here: into their place without going past it, as the concept has things settle.
 private enum Settling {
-    static func grows(_ from: Double) -> Track<Scale> {
-        Track<Scale>(0).hold(until: Motion.at(from)).slowOut(to: 1, over: .seconds(0.4))
+    static func grows(_ from: Double, on clock: Clock) -> Track<Scale> {
+        Track<Scale>(0).hold(until: clock.at(from)).slowOut(to: 1, over: .seconds(0.4))
     }
 }
 
@@ -144,6 +226,10 @@ private enum Settling {
 private enum Landing {
     /// They come out of the pattern, bigger, before there's anything to be on.
     static let gathers = Told.screen + 0.4
+    /// How long they take to be in a row, bigger: the scenes change over it.
+    static let rows = 0.9
+    /// How long they take to be on the concept's phone: the scenes change over it.
+    static let settles = 0.9
     static let goes = Told.screen + 4.5
     static let lands = goes + 1.0
     static let others = Told.screen + 8.6
@@ -157,10 +243,11 @@ private enum Landing {
     }
 }
 
-/// A value that changes at some moments.
 extension Track {
-    fileprivate static func steps(_ start: Value, _ steps: [(at: Double, to: Value, over: Double)]) -> Track<Value> {
-        steps.reduce(Track(start)) { $0.hold(until: Motion.at($1.at)).slowInOut(to: $1.to, over: .seconds($1.over)) }
+    fileprivate static func steps(on clock: Clock, _ start: Value, _ steps: [(at: Double, to: Value, over: Double)])
+        -> Track<Value>
+    {
+        clock.steps(start, steps)
     }
 }
 
@@ -178,7 +265,7 @@ private struct Title: Element {
                 look, Points.film, width: 1728,
                 [.line(title, .hero, Paper.ink)] + (says.map { [.room(8), .line($0, .title, Paper.quiet)] } ?? [])
             )
-            .at(at, anchor: .topLeading).offset(Motion.rises(from + 0.35)).opacity(Motion.seen(from + 0.35, to - 0.05))
+            .at(at, anchor: .topLeading).offset(Clock.concept.rises(from + 0.35)).opacity(Clock.concept.seen(from + 0.35, to - 0.05))
         }
         .at(Canvas.middle)
     }
@@ -194,14 +281,14 @@ private struct Opens: Element {
         let screen = Handheld.screen
         Ground(size: Canvas.size) {
             Rectangle().fill(sky).size(Canvas.size).at(Canvas.middle)
-            Name(look: look, from: 0.2).opacity(Motion.until(goes, over: 0.35)).at(Point(x: 960, y: 510))
+            Name(look: look, from: 0.2).opacity(Clock.opening.until(goes, over: 0.35)).at(Point(x: 960, y: 510))
         }
         .mask {
-            RoundedRectangle(cornerRadius: Track<Distance>(0).hold(until: Motion.at(goes)).slowInOut(to: Distance(clamping: Handheld.corner), over: .seconds(1.0)))
-                .size(Track(Canvas.size).hold(until: Motion.at(goes)).slowInOut(to: screen, over: .seconds(1.0)))
-                .at(Track(Canvas.middle).hold(until: Motion.at(goes)).slowInOut(to: Handheld.place, over: .seconds(1.0)))
+            RoundedRectangle(cornerRadius: Track<Distance>(0).hold(until: Clock.opening.at(goes)).slowInOut(to: Distance(clamping: Handheld.corner), over: .seconds(1.0)))
+                .size(Track(Canvas.size).hold(until: Clock.opening.at(goes)).slowInOut(to: screen, over: .seconds(1.0)))
+                .at(Track(Canvas.middle).hold(until: Clock.opening.at(goes)).slowInOut(to: Handheld.place, over: .seconds(1.0)))
         }
-        .opacity(Motion.until(goes + 0.9, over: 0.3)).at(Canvas.middle)
+        .opacity(Clock.opening.until(goes + 0.9, over: 0.3)).at(Canvas.middle)
     }
 }
 
@@ -214,7 +301,8 @@ private struct Closes: Element {
         let widget = BoardConcept.widget(.weather)
         let scale = ConceptPhone.scale
         let small = Canvas.box(widget.size.width.points * scale, widget.size.height.points * scale)
-        Run(from: Motion.at(Part.end)) {
+        // What's in the run is on the run's own time, from when it starts.
+        Run(from: Clock.concept.at(Part.end)) {
             Ground(size: Canvas.size) {
                 Rectangle().fill(sky).size(Canvas.size).at(Canvas.middle)
                 Name(look: look, from: 0.8).at(Point(x: 960, y: 510))
@@ -242,41 +330,30 @@ private struct Written: Element {
     let look: Look
     let code: Typeface
 
-    /// From what it is here to what it is in Turgai.
-    private func turns<Value>(_ here: Value, _ there: Value) -> Track<Value> {
-        Track(here).hold(until: Motion.at(Asking.turns)).slowInOut(to: there, over: .seconds(1.0))
-    }
-
+    /// It's the list, once Turgai's named: its box is carried to the list's place, shape and colour as the scenes change.
     var body: some Element {
+        let clock = Clock.opening
         Ground(size: Canvas.size) {
-            list
-        }
-        .opacity(Motion.until(Asking.isObject, over: 0.05)).at(Canvas.middle)
-    }
-
-    @ElementBuilder private var list: some Element {
-        let place = turns(Placement(Self.place), Being.list.place)
-        let grown = View.first.scale * Being.grown
-        let (width, height) = (Being.side * 22 / 26 * grown, Being.side * 8 / 26 * grown)
-        RoundedRectangle(cornerRadius: turns(38, 0))
-            .size(
-                Track(Canvas.box(60, 40)).hold(until: Motion.at(Asking.writes)).slowOut(to: Self.size, over: .seconds(0.4))
-                    .hold(until: Motion.at(Asking.turns)).slowInOut(to: Canvas.box(width, height), over: .seconds(1.0))
-            )
-            .fill(turns(Paper.ink, Paper.signal)).opacity(Motion.seen(Asking.writes, over: 0.1)).at(place)
-        Ground(size: Self.size) {
-            for (place, line) in Self.lines.enumerated() {
-                Text(line).font(.custom(code, size: 28)).color(Color(sRGB: 0xf2f5f7))
-                    .reveal(
-                        by: .words,
-                        Track(0.0).hold(until: Motion.at(Asking.writes + 0.3 + 0.24 * Double(place))).linear(to: 1, over: .seconds(0.24))
-                    )
-                    .at(Point(x: 32, y: 52 + 40 * Double(place)), anchor: .leading)
+            RoundedRectangle(cornerRadius: 38)
+                .size(Track(Canvas.box(60, 40)).slowOut(to: Self.size, at: clock.at(Asking.writes), over: .seconds(0.4)))
+                .fill(Paper.ink).at(Self.place)
+                // The box itself is what's carried, so it's matched before anything's given that would hold it.
+                .matchedGeometryEffect(id: Being.list.name, in: Being.same, properties: [.geometry, .color])
+                .opacity(clock.seen(Asking.writes, over: 0.1))
+            Ground(size: Self.size) {
+                for (place, line) in Self.lines.enumerated() {
+                    Text(line).font(.custom(code, size: 28)).color(Color(sRGB: 0xf2f5f7))
+                        .reveal(
+                            by: .words,
+                            Track(0.0).linear(
+                                to: 1, at: clock.at(Asking.writes + 0.3 + 0.24 * Double(place)), over: .seconds(0.24))
+                        )
+                        .at(Point(x: 32, y: 52 + 40 * Double(place)), anchor: .leading)
+                }
             }
+            .opacity(clock.until(Asking.turns - 0.35, over: 0.3)).at(Self.place)
         }
-        .scale(turns(1, 0.4)).opacity(Motion.until(Asking.turns + 0.1, over: 0.35)).at(place)
-        ListFace(look: look, value: "4 left")
-            .scale(.constant(Scale(clamping: grown))).opacity(Motion.seen(Asking.turns + 0.6, over: 0.35)).at(place)
+        .at(Canvas.middle)
     }
 }
 
@@ -292,7 +369,7 @@ private struct Needs: Element {
                 "A way to connect", "M3 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0M15 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0M9 12h6", 2,
                 Told.agents + 6.2)
         }
-        .opacity(Motion.until(Asking.turns - 0.2, over: 0.25)).at(Canvas.middle)
+        .opacity(Clock.opening.until(Asking.turns - 0.2, over: 0.25)).at(Canvas.middle)
     }
 
     private func need(_ name: String, _ icon: String, _ place: Int, _ from: Double) -> some Element {
@@ -302,7 +379,7 @@ private struct Needs: Element {
             Icon(path: icon, color: Paper.quiet, width: 4, side: 38).at(Point(x: 132, y: y))
             look.set(name, .value, Points.film, Paper.ink).at(Point(x: 192, y: y), anchor: .leading)
         }
-        .offset(Motion.rises(from)).opacity(Motion.seen(from)).at(Canvas.middle)
+        .offset(Clock.opening.rises(from)).opacity(Clock.opening.seen(from)).at(Canvas.middle)
     }
 }
 
@@ -314,22 +391,80 @@ private struct Handheld: Element {
     static let (top, foot) = (540 - 412 * scale, 540 + 412 * scale)
     static let screen = Canvas.box(1120 * scale, 788 * scale)
     static let corner = 48 * scale
-    private static let app = 1.12
-    private static let move = "Plan my week every Sunday"
-    private static let answer = "Done. Every Sunday at 18:00."
-    private static let planned = "Planned. Your run is on Thursday."
+    static let app = 1.12
+    static let move = "Plan my week every Sunday"
+    static let answer = "Done. Every Sunday at 18:00."
+    static let planned = "Planned. Your run is on Thursday."
     let look: Look
+    let clock: Clock
 
-    private static func runs(_ runs: [(app: Double, at: Double)]) -> Track<Moment> {
-        runs.dropFirst().reduce(Track(Moment.seconds(runs[0].app)).hold(until: Motion.at(runs[0].at))) { track, next in
-            track.linear(to: .seconds(next.app), over: .seconds(next.at - track.length.seconds))
+    /// How big it is in the pattern, to be its size on the picture.
+    private static var grown: Double { scale / View.first.scale }
+
+    var body: some Element {
+        // It comes out of the agent it was asked on, once there's something to ask it: on its own time from then, in the
+        // pattern, where it makes room for one more.
+        let again = Clock(origin: View.all.time)
+        let places: Track<Point> = .steps(
+            on: again, View.all.inScene(Self.place), [(View.wide.time, View.wide.inScene(Self.place), View.wide.over)])
+        Ground(size: Canvas.size) {
+            Filmed(clock: clock) {
+                Run(from: clock.at(View.all.time)) {
+                    Phone(look: look, clock: again).named("phone-again")
+                        .scale(.constant(Scale(clamping: Self.grown))).compositingGroup().at(places)
+                        .matchedGeometryEffect(id: Being.agent.name, in: Being.same).transition(.opacity)
+                }
+                .animation(.slowInOut, over: .seconds(View.all.over))
+            }
+            asks(Making(.gym).asks, Planning.hears)
+            asks(Self.move, Move.hears)
+        }
+        .at(Canvas.middle)
+    }
+
+    /// What was asked goes from the phone to the agent.
+    private func asks(_ text: String, _ time: Double) -> some Element {
+        let scale = Self.scale * Self.app
+        let from = Point(
+            x: Self.place.x + scale * (AppWindow.trailing - Bubble.width(look, text) / 2 - 500), y: Self.place.y + scale * (503 - 352))
+        let asked = clock.at(time)
+        return Run(from: asked, until: Cue("hears \(text)", after: asked, by: .seconds(0.7))) {
+            Note(look: look, text: text, color: look.theme.yours, ink: Paper.ink)
+                .at(Track(Placement(from)).hold(for: .seconds(0.05)).slowInOut(to: clock.place(.agent), over: .seconds(0.8)))
+                .transition(.asymmetric(insertion: .opacity, removal: .opacity.combined(with: .scale(Scale(clamping: 0.7)))))
+        }
+        .animation(.slowInOut, over: .seconds(0.15))
+    }
+}
+
+/// The iPhone Duo with the app, as it is at the film's seconds on the clock of what holds it.
+private struct Phone: Element {
+    let look: Look
+    let clock: Clock
+
+    /// The app's seconds at the film's, on its clock: where the app is as the scene starts, and on from there.
+    private func runs(_ runs: [(app: Double, at: Double)]) -> Track<Moment> {
+        func app(at time: Double) -> Double {
+            guard let next = runs.firstIndex(where: { $0.at > time }) else { return runs[runs.count - 1].app }
+            guard next > 0 else { return runs[0].app }
+            let (from, to) = (runs[next - 1], runs[next])
+            return from.app + (to.app - from.app) * (time - from.at) / (to.at - from.at)
+        }
+        // Two of the film's moments a frame apart are a skip in the app's time: it's there at once, with none of what's
+        // between shown on the way.
+        var before = clock.origin
+        return runs.filter { $0.at > clock.origin }.reduce(Track(Moment.seconds(app(at: clock.origin)))) { track, next in
+            defer { before = next.at }
+            let length = Length.seconds(max(0, clock.local(next.at) - track.length.seconds))
+            return next.at - before <= 0.03
+                ? track.move(to: .seconds(next.app), over: length, .hold) : track.linear(to: .seconds(next.app), over: length)
         }
     }
 
     /// The longer film's seconds the app is at: what isn't told here is gone past in one step.
     private var time: Track<Moment> {
         let (todo, weather, gym) = (Making(.todo), Making(.weather), Making(.gym))
-        return Self.runs([
+        return runs([
             (todo.types, Asking.types), (todo.sends, Asking.sends), (todo.writes, Asking.writes), (todo.checks, Asking.lives),
             (todo.lives, Asking.lives + 0.1), (todo.lands + 0.35, Asking.lives + 1.55), (todo.lands + 0.35, Asking.opens - 0.05),
             (todo.opens, Asking.opens), (todo.opens + 2.8, Asking.opens + 2.8), (todo.closes, Asking.opens + 2.81),
@@ -343,100 +478,23 @@ private struct Handheld: Element {
     }
     /// The same for its pages, as the rain changes them.
     private var pages: Track<Moment> {
-        Self.runs([
+        runs([
             (Rain.rains - 0.02, Shower.rains), (Rain.rains + 0.5, Shower.rains + 0.5), (Rain.gym - 0.02, Shower.gym),
             (Rain.gym + 0.5, Shower.gym + 0.5), (Rain.packs - 0.02, Shower.packs), (Rain.packs + 0.5, Shower.packs + 0.5),
         ])
     }
 
-    /// When the film pulls back from them: the phone stays where it is, in front, and then goes.
-    private static let stays = Told.home - 0.1
-    /// How big it is in the pattern, to be its size on the picture.
-    private static var grown: Double { scale / View.first.scale }
-    private static var frame: Size { Canvas.box(1156 * grown, 824 * grown) }
-    private static var square: Size {
-        let side = Being.side * Being.grown * 20 / 26
-        return Canvas.box(side, side)
-    }
-
     var body: some Element {
-        // In the pattern it turns into the agent, comes out of it again once something's asked for, and makes room.
-        let places: Track<Point> = .steps(
-            View.first.inScene(Self.place),
-            [
-                (Asking.turns, Being.agent.middle, 1.0), (View.all.time, View.all.inScene(Self.place), View.all.over),
-                (View.wide.time, View.wide.inScene(Self.place), View.wide.over),
-            ])
-        let sizes: Track<Scale> = .steps(
-            Scale(clamping: Self.grown),
-            [(Asking.turns, Scale(clamping: Self.grown * 0.24), 1.0), (View.all.time, Scale(clamping: Self.grown), View.all.over)])
-        let seen: Track<Opacity> = .steps(
-            1, [(Asking.turns + 0.45, 0, 0.02), (View.all.time + 0.45, 1, 0.02), (Self.stays, 0, 0.001)])
-        Ground(size: Canvas.size) {
-            Filmed {
-                phone.scale(sizes).opacity(seen).at(places)
-                agent
-                returns
-            }
-            phone.scale(.constant(Scale(clamping: Self.scale))).opacity(Motion.seen(Self.stays, over: 0.001))
-                .at(
-                    Track(Self.place).hold(until: Motion.at(Told.home + 2.2))
-                        .slowInOut(to: Point(x: 2560, y: 540), over: .seconds(0.8)))
-            asks(Making(.gym).asks, Planning.hears)
-            asks(Self.move, Move.hears)
-        }
-        .at(Canvas.middle)
-    }
-
-    /// What the phone turns into: the agent it was asked on.
-    private var agent: some Element {
-        func turns<Value>(_ here: Value, _ there: Value) -> Track<Value> { .steps(here, [(Asking.turns, there, 1.0)]) }
-        let gone = Motion.until(Asking.isObject, over: 0.05)
-        let place = turns(View.first.inScene(Self.place), Being.agent.middle)
-        return Ground(size: Canvas.size) {
-            RoundedRectangle(cornerRadius: turns(Distance(clamping: 48 * Self.grown), 0))
-                .size(turns(Self.frame, Self.square)).fill(Paper.ink)
-                .opacity(Motion.seen(Asking.turns, over: 0.45)).at(place)
-            look.set("Agent", .value, Points.film / View.first.scale, .white)
-                .opacity(Motion.seen(Asking.turns + 0.55, over: 0.3)).at(place)
-        }
-        .opacity(gone).at(Canvas.middle)
-    }
-
-    /// The phone's back the way it went: out of the agent, once there's something to ask it.
-    private var returns: some Element {
-        let (from, over) = (View.all.time, View.all.over)
-        func turns<Value>(_ here: Value, _ there: Value) -> Track<Value> { .steps(here, [(from, there, over)]) }
-        return RoundedRectangle(cornerRadius: turns(0, Distance(clamping: 48 * Self.grown)))
-            .size(turns(Self.square, Self.frame)).fill(Paper.ink)
-            .opacity(Track<Opacity>.steps(0, [(from, 1, 0.03), (from + 0.45, 0, 0.4)]))
-            .at(turns(Being.agent.middle, View.all.inScene(Self.place)))
-    }
-
-    /// What was asked goes from the phone to the agent.
-    private func asks(_ text: String, _ time: Double) -> some Element {
-        let scale = Self.scale * Self.app
-        let from = Point(
-            x: Self.place.x + scale * (AppWindow.trailing - Bubble.width(look, text) / 2 - 500), y: Self.place.y + scale * (503 - 352))
-        let asked = Cue("asks \(text)", at: .seconds(time))
-        return Run(from: asked, until: Cue("hears \(text)", after: asked, by: .seconds(0.7))) {
-            Note(look: look, text: text, color: look.theme.yours, ink: Paper.ink)
-                .at(Track(Placement(from)).hold(for: .seconds(0.05)).slowInOut(to: Being.agent.place, over: .seconds(0.8)))
-                .transition(.asymmetric(insertion: .opacity, removal: .opacity.combined(with: .scale(Scale(clamping: 0.7)))))
-        }
-        .animation(.slowInOut, over: .seconds(0.15))
-    }
-
-    private var phone: some Element {
-        Duo(opens: 0) {
+        // It opens as the film does; on any later clock it's open.
+        Duo(opens: clock.origin > 0 ? nil : 0) {
             Rectangle().size(Canvas.box(1, 1)).fill(Paper.clear).at(Point(x: 560, y: 394))
         } inner: {
             Ground(size: AppWindow.size) {
                 AppWindow(look: look, isLive: true).currentTime(time).at(AppWindow.middle)
-                Ground(size: AppWindow.size) { change }.opacity(Motion.seen(Told.rain, over: 0.01)).at(AppWindow.middle)
+                Ground(size: AppWindow.size) { change }.opacity(clock.seen(Told.rain, over: 0.01)).at(AppWindow.middle)
                 approval.at(AppWindow.middle)
             }
-            .scale(.constant(Scale(clamping: Self.app))).at(Point(x: 560, y: 394))
+            .scale(.constant(Scale(clamping: Handheld.app))).at(Point(x: 560, y: 394))
         }
     }
 
@@ -456,13 +514,13 @@ private struct Handheld: Element {
                     RoundedRectangle(cornerRadius: 30).size(Canvas.box(170, 60)).fill(Paper.ink).at(Point(x: 85, y: 30))
                     look.set("Allow", .value, Points.app, .white).at(Point(x: 85, y: 30))
                 }
-                .scale(Track<Scale>.steps(1, [(tap, 0.94, 0.1), (tap + 0.12, 1, 0.12)])).at(Point(x: 450, y: 140))
+                .scale(Track<Scale>.steps(on: clock, 1, [(tap, 0.94, 0.1), (tap + 0.12, 1, 0.12)])).at(Point(x: 450, y: 140))
                 Circle().size(Canvas.box(64, 64)).fill(Color(sRGB: 0x182c3b, alpha: 0.25))
-                    .opacity(Motion.seen(tap - 0.25, tap + 0.1, over: 0.15)).at(Point(x: 462, y: 152))
+                    .opacity(clock.seen(tap - 0.25, tap + 0.1, over: 0.15)).at(Point(x: 462, y: 152))
             }
-            .offset(Motion.rises(from)).at(AppWindow.middle)
+            .offset(clock.rises(from)).at(AppWindow.middle)
         }
-        .opacity(Motion.seen(from, tap + 0.25, over: 0.2))
+        .opacity(clock.seen(from, tap + 0.25, over: 0.2))
     }
 
     /// What the longer film's app doesn't have: the pages by themselves in the rain, one more thing asked and answered, and the
@@ -472,37 +530,38 @@ private struct Handheld: Element {
         AppWindow(look: look, isLive: true).currentTime(pages)
             .mask { Rectangle().size(Canvas.box(380, 704)).at(Point(x: 190, y: 352)) }.at(AppWindow.middle)
         let (types, sends) = (Move.types, Move.sends)
-        let width = Bubble.width(look, Self.move)
+        let width = Bubble.width(look, Handheld.move)
         let column = Canvas.box(619, 500)
         let middle = Point(x: 690.5, y: 364)
+        // What goes up under the conversation's name fades out there, as in the app's own.
+        let fades = AppWindow.fadingUnder
         // The conversation goes up for what's asked, and again for what the agent says once it has planned.
         let again = Move.changes + 0.2
-        let up = Track(AppWindow.middle).hold(until: Motion.at(sends)).slowInOut(to: Point(x: 500, y: 196), over: .seconds(0.4))
-            .hold(until: Motion.at(again)).slowInOut(to: Point(x: 500, y: 150), over: .seconds(0.3))
-        let rises = Track<Point>.steps(.zero, [(again, Point(x: 0, y: -46), 0.3)])
+        let up = clock.steps(AppWindow.middle, [(sends, Point(x: 500, y: 196), 0.4), (again, Point(x: 500, y: 150), 0.3)])
+        let rises = Track<Point>.steps(on: clock, .zero, [(again, Point(x: 0, y: -46), 0.3)])
         Ground(size: AppWindow.size) {
             Rectangle().size(column).fill(theme.canvas).at(middle)
             AppWindow(look: look, isLive: true).currentTime(time).mask { Rectangle().size(column).at(middle) }.at(up)
         }
-        .mask { Rectangle().size(column).at(middle) }.opacity(Motion.seen(sends - 0.05, over: 0.01)).at(AppWindow.middle)
+        .mask { Rectangle().size(column).fill(fades).at(middle) }.opacity(clock.seen(sends - 0.05, over: 0.01)).at(AppWindow.middle)
         Rectangle().size(Canvas.box(340, 34)).fill(theme.field).at(Point(x: 610, y: 650))
-            .opacity(Motion.seen(types, sends, over: 0.05))
-        look.set(Self.move, .text, Points.app)
-            .reveal(by: .characters, Track(0).hold(until: Motion.at(types)).linear(to: 1, over: .seconds(sends - types - 0.15)))
-            .at(Point(x: 440, y: 650), anchor: .leading).opacity(Motion.until(sends, over: 0.05))
-        Bubble(look: look, text: Self.move, mine: true).offset(rises).opacity(Motion.seen(sends, over: 0.08))
+            .opacity(clock.seen(types, sends, over: 0.05))
+        look.set(Handheld.move, .text, Points.app)
+            .reveal(by: .characters, Track(0).hold(until: clock.at(types)).linear(to: 1, over: .seconds(sends - types - 0.15)))
+            .at(Point(x: 440, y: 650), anchor: .leading).opacity(clock.until(sends, over: 0.05))
+        Bubble(look: look, text: Handheld.move, mine: true).offset(rises).opacity(clock.seen(sends, over: 0.08))
             .at(
-                Track(Point(x: 422 + width / 2, y: 650)).hold(until: Motion.at(sends))
-                    .slowInOut(to: Point(x: AppWindow.trailing - width / 2, y: 503), over: .seconds(0.3)))
-        Bubble(look: look, text: Self.answer, mine: false).offset(rises).opacity(Motion.seen(Move.made + 0.6, over: 0.15))
-            .at(Point(x: AppWindow.leading + Bubble.width(look, Self.answer) / 2, y: 569))
-        Bubble(look: look, text: Self.planned, mine: false).opacity(Motion.seen(again + 0.25, over: 0.15))
-            .at(Point(x: AppWindow.leading + Bubble.width(look, Self.planned) / 2, y: 569))
+                clock.steps(
+                    Point(x: 422 + width / 2, y: 650), [(sends, Point(x: AppWindow.trailing - width / 2, y: 503), 0.3)]))
+        Bubble(look: look, text: Handheld.answer, mine: false).offset(rises).opacity(clock.seen(Move.made + 0.6, over: 0.15))
+            .at(Point(x: AppWindow.leading + Bubble.width(look, Handheld.answer) / 2, y: 569))
+        Bubble(look: look, text: Handheld.planned, mine: false).opacity(clock.seen(again + 0.25, over: 0.15))
+            .at(Point(x: AppWindow.leading + Bubble.width(look, Handheld.planned) / 2, y: 569))
         Ground(size: AppWindow.card) {
             Rectangle().size(Canvas.box(90, 20)).fill(theme.surface).at(Point(x: 20, y: 70), anchor: .leading)
             look.set("Run on Thu", .small, Points.app, theme.quiet).at(Point(x: 24, y: 70), anchor: .leading)
         }
-        .opacity(Motion.seen(Move.changes, over: 0.2)).at(AppWindow.card(.gym))
+        .opacity(clock.seen(Move.changes, over: 0.2)).at(AppWindow.card(.gym))
         // What the app shows while the server's gone.
         for (thing, being) in [(Thing.todo, Being.list), (.weather, .weather), (.gym, .plan)] {
             Ground(size: AppWindow.card) {
@@ -511,7 +570,7 @@ private struct Handheld: Element {
                 RoundedRectangle(cornerRadius: 6).size(Canvas.box(126, 15)).fill(theme.idle).at(Point(x: 24, y: 70), anchor: .leading)
                 RoundedRectangle(cornerRadius: 6).size(Canvas.box(84, 28)).fill(theme.idle).at(Point(x: 308, y: 52), anchor: .trailing)
             }
-            .opacity(Motion.seen(Power.stops + 0.1, Power.back(being), over: 0.15)).at(AppWindow.card(thing))
+            .opacity(clock.seen(Power.stops + 0.1, Power.back(being), over: 0.15)).at(AppWindow.card(thing))
         }
     }
 }
@@ -534,8 +593,9 @@ private enum Being: CaseIterable {
     var middle: Point { Self.place(cell.column, cell.row) }
     /// What it's known by, for what goes to where it is.
     var name: String { "\(self)" }
-    /// Where it is, wherever the film looks from.
-    var place: Placement { .place(of: name) }
+    /// What's one thing from scene to scene: what's written and the list it is, the phone and the agent asked on it,
+    /// each object and what's built of it.
+    static let same = Namespace("objects")
     static func place(_ column: Int, _ row: Int) -> Point { Point(x: 960 + step * (Double(column) - 0.5), y: 540 + step * (Double(row) - 0.5)) }
 
     var color: Color {
@@ -618,29 +678,30 @@ private struct View {
         View(Told.home + 2.3, over: 0.9, far, middle: among.middle),
     ]
     /// The camera's: how close it is, and the point of the pattern it's on.
-    static var zooms: Track<Scale> {
-        .steps(Scale(clamping: views[0].scale), views.dropFirst().map { ($0.time, Scale(clamping: $0.scale), $0.over) })
+    static func zooms(on clock: Clock) -> Track<Scale> {
+        .steps(on: clock, Scale(clamping: views[0].scale), views.dropFirst().map { ($0.time, Scale(clamping: $0.scale), $0.over) })
     }
-    static var points: Track<Placement> {
+    static func points(on clock: Clock) -> Track<Placement> {
         // From its own middle, which is the pattern's.
         func placement(_ view: View) -> Placement { .inLayout + .offset(x: view.on.x - 960, y: view.on.y - 540) }
-        return .steps(placement(views[0]), views.dropFirst().map { ($0.time, placement($0), $0.over) })
+        return .steps(on: clock, placement(views[0]), views.dropFirst().map { ($0.time, placement($0), $0.over) })
     }
     /// What's only read from near is there while the film is.
-    static var prints: Track<Opacity> { printed(1, 0) }
+    static func prints(on clock: Clock) -> Track<Opacity> { printed(1, 0, on: clock) }
     /// What something is from near, and from where the film mostly is.
-    static func printed<Value>(_ near: Value, _ far: Value) -> Track<Value> {
-        .steps(far, [(views[2].time + 0.6, near, 0.5), (views[3].time + 0.2, far, 0.4)])
+    static func printed<Value>(_ near: Value, _ far: Value, on clock: Clock) -> Track<Value> {
+        .steps(on: clock, far, [(views[2].time + 0.6, near, 0.5), (views[3].time + 0.2, far, 0.4)])
     }
 }
 
 /// What the film's camera sees: the pattern and what's in it, from where the film looks then. What's in it is placed by
 /// the pattern's points, and stays in its place there however near the film is.
 private struct Filmed<Content: Element>: Element {
+    let clock: Clock
     @ElementBuilder let content: () -> Content
 
     var body: some Element {
-        Camera(zoom: View.zooms, on: View.points) { Ground(size: Canvas.size) { content() } }
+        Camera(zoom: View.zooms(on: clock), on: View.points(on: clock)) { Ground(size: Canvas.size) { content() } }
     }
 }
 
@@ -653,15 +714,38 @@ private enum Parts {
         Path(shape(column, row).path, in: Size(width: 26, height: 26))
     }
 
-    /// Half a turn, and after a while the other. None of them turns while the power's off.
-    static func turns(_ column: Int, _ row: Int) -> Track<Angle> {
+    /// Half a turn, and after a while the other, on a scene's clock: as far turned as it starts as it was by then. None
+    /// of them turns while the power's off, nor while one scene gives way to the next, where both show it.
+    static func turns(_ column: Int, _ row: Int, on clock: Clock) -> Track<Angle> {
         let seed = abs(column * 5 + row * 3 + 20)
         guard shape(column, row) != .circle, seed % 5 < 3 else { return Track(.zero) }
+        let still = [
+            Power.stops...(Power.returns + 0.4), Asking.turns...(Asking.turns + Asking.changes),
+            Landing.gathers...(Landing.gathers + Landing.rows), Clock.others.origin...Clock.others.origin,
+            Landing.goes...(Landing.goes + Landing.settles),
+        ]
         let times = stride(from: 3.5 + Double(seed * 7 % 10), to: Part.length - 2, by: 10)
-            .filter { $0 + 1.2 < Power.stops || $0 > Power.returns + 0.4 }
-        return times.enumerated().reduce(Track(.zero)) { track, turn in
-            track.hold(until: Motion.at(turn.element)).slowInOut(to: .degrees(180 * Double(turn.offset + 1)), over: .seconds(1.3))
+            .filter { time in !still.contains { $0.overlaps(time...(time + 1.3)) } }
+        let done = times.filter { $0 < clock.origin }.count
+        return times.dropFirst(done).enumerated().reduce(Track(.degrees(180 * Double(done)))) { track, turn in
+            track.hold(until: clock.at(turn.element))
+                .slowInOut(to: .degrees(180 * Double(done + turn.offset + 1)), over: .seconds(1.3))
         }
+    }
+}
+
+/// The pattern behind the phone, before Turgai's named: the rows the phone and what's written aren't in.
+private struct Behind: Element {
+    var body: some Element {
+        Ground(size: Canvas.size) {
+            for row in -4...5 where row != 0 && row != 1 {
+                for column in -5...6 {
+                    Parts.part(column, row).fill(Parts.faint).size(Canvas.box(Being.side, Being.side))
+                        .rotation(Parts.turns(column, row, on: .opening)).at(Being.place(column, row))
+                }
+            }
+        }
+        .scale(.constant(Scale(clamping: View.first.scale))).at(Canvas.middle)
     }
 }
 
@@ -678,11 +762,11 @@ private struct Around: Element {
             for row in -1...1 {
                 for column in -2...3 {
                     Parts.part(column, row).fill(color(column, row)).size(Canvas.box(side, side))
-                        .rotation(Parts.turns(column, row)).opacity(isThere(column, row)).at(Self.place(column, row))
+                        .rotation(Parts.turns(column, row, on: .row)).opacity(isThere(column, row)).at(Self.place(column, row))
                 }
             }
         }
-        .opacity(Motion.seen(Landing.gathers + 0.2, Landing.goes - 0.1, over: 0.6)).at(Canvas.middle)
+        .opacity(Clock.row.seen(Landing.gathers + 0.2, Landing.goes - 0.1, over: 0.6)).at(Canvas.middle)
     }
 
     /// None where the four are.
@@ -695,43 +779,40 @@ private struct Around: Element {
         guard row != 0, seed % 4 == 1 else { return Track(Parts.faint) }
         // While they're by themselves: beside the screens they'd look like more of them.
         let from = Landing.gathers + 1.0 + Double(seed % 7) * 0.12
-        return .steps(Parts.faint, [(from, [Paper.yellow, Paper.cobalt, Paper.signal][seed % 3], 0.4), (from + 1.4, Parts.faint, 0.6)])
+        return .steps(on: .row, Parts.faint, [(from, [Paper.yellow, Paper.cobalt, Paper.signal][seed % 3], 0.4), (from + 1.4, Parts.faint, 0.6)])
     }
 }
 
 /// Inside: the pattern, and the objects in it.
 private struct Within: Element {
     let look: Look
+    let clock: Clock
 
-    private static var isOut: Track<Opacity> {
-        .steps(1, [(Landing.gathers, 0, 0.1)])
-    }
     var body: some Element {
         // Where they run: a Raspberry Pi, with all of them on its chip. It's in the pattern, as big as holds them all.
         let from = Told.home - 0.1
         let times = 1.2 / View.far
-        let shown = Motion.seen(from, Told.home + 2.3, over: 0.001)
+        let shown = clock.seen(from, Told.home + 2.3, over: 0.001)
         Ground(size: Canvas.size) {
             Rectangle().size(Canvas.size).fill(Paper.ground)
-                .opacity(Motion.until(Told.home + 2.4, over: 0.4)).at(Canvas.middle)
-            Filmed {
+                .opacity(clock.until(Told.home + 2.4, over: 0.4)).at(Canvas.middle)
+            Filmed(clock: clock) {
                 Pi().scale(.constant(Scale(clamping: times))).at(Point(x: 960 + 102 * times, y: 540 + 4 * times))
             }
             .opacity(shown)
             // The ground they were on goes, and the chip's under them.
-            Rectangle().size(Canvas.size).fill(Paper.ground).opacity(Motion.until(from + 0.1, over: 0.5)).opacity(shown)
+            Rectangle().size(Canvas.size).fill(Paper.ground).opacity(clock.until(from + 0.1, over: 0.5)).opacity(shown)
                 .at(Canvas.middle)
-            look.set("Raspberry Pi", .text, Points.film, Paper.ink).opacity(Motion.seen(from + 1.4)).opacity(shown)
+            look.set("Raspberry Pi", .text, Points.film, Paper.ink).opacity(clock.seen(from + 1.4)).opacity(shown)
                 .at(Point(x: View.pi.x, y: 850))
-            Filmed {
+            Filmed(clock: clock) {
                 field
                 // The agent's over the others: what it makes comes out from under it.
-                for being in Being.allCases where being != .agent { placed(Shape(look: look, being: being)) }
-                placed(Shape(look: look, being: .agent))
+                for being in Being.allCases where being != .agent { placed(Shape(look: look, clock: clock, being: being)) }
+                placed(Shape(look: look, clock: clock, being: .agent))
                 notes
             }
         }
-        .opacity(Self.isOut)
         .at(Canvas.middle)
     }
 
@@ -750,9 +831,9 @@ private struct Within: Element {
         for (being, comes) in [(Being.weather, Asking.rises + 0.4), (.plan, View.all.time)] {
             Path(being.shape.path, in: Size(width: 26, height: 26))
                 .fill(
-                    Track<Color>.steps(Self.faint, [(Told.runtime + 3.2, being.color, 0.3), (Told.runtime + 4.6, Self.faint, 0.6)])
+                    Track<Color>.steps(on: clock, Self.faint, [(Told.runtime + 3.2, being.color, 0.3), (Told.runtime + 4.6, Self.faint, 0.6)])
                 )
-                .size(Canvas.box(Being.side, Being.side)).opacity(Motion.seen(Asking.turns + 0.1, comes, over: 0.5)).at(being.middle)
+                .size(Canvas.box(Being.side, Being.side)).opacity(clock.seen(Asking.turns + 0.1, comes, over: 0.5)).at(being.middle)
         }
     }
 
@@ -763,7 +844,7 @@ private struct Within: Element {
         let bright = [Paper.yellow, Paper.cobalt, Paper.signal][place / 3 % 3]
         let from = Told.runtime + 2.7 + 0.07 * Double(place % 14)
         let color: Track<Color> =
-            place % 3 == 0 ? .steps(Self.faint, [(from, bright, 0.3), (Told.runtime + 4.6, Self.faint, 0.6)]) : Track(Self.faint)
+            place % 3 == 0 ? .steps(on: clock, Self.faint, [(from, bright, 0.3), (Told.runtime + 4.6, Self.faint, 0.6)]) : Track(Self.faint)
         let isNear = (-1...2).contains(column) && (-1...2).contains(row)
         // What's written, and the phone, are where the middle rows will be. Beside the phone the four have those rows to
         // themselves, and room; the others are back for the machine they all run on.
@@ -773,20 +854,21 @@ private struct Within: Element {
         let isTaken = Being.schedule.cell == (column, row)
         let middle: [(at: Double, to: Opacity, over: Double)] =
             [(comes, 1, 0.4), (View.all.time, 0, 0.5)] + (isNear && !isTaken ? [(Told.home - 0.1, 1, 0.6)] : [])
-        let there = Track<Opacity>.steps(isMiddle ? 0 : 1, isMiddle ? middle : isNear ? [] : [(Told.home + 0.2, 0, 0.7)])
-        return Parts.part(column, row).fill(color).size(Canvas.box(Being.side, Being.side)).rotation(Parts.turns(column, row))
+        let there = Track<Opacity>.steps(on: clock, isMiddle ? 0 : 1, isMiddle ? middle : isNear ? [] : [(Told.home + 0.2, 0, 0.7)])
+        return Parts.part(column, row).fill(color).size(Canvas.box(Being.side, Being.side)).rotation(Parts.turns(column, row, on: clock))
             .opacity(there).at(Being.place(column, row))
     }
 
     /// What they tell each other: the agent as the others do.
+    /// What they tell each other in this scene: the agent as the others do.
     @ElementBuilder private var notes: some Element {
-        tells("2 left", .list, .agent, Asking.talks)
-        tells("6 °C, sunny", .weather, .plan, Planning.follows)
-        tells("It’s raining", .weather, .plan, Shower.gym - 1.2, over: 1.2)
-        tells("Bring a bag", .plan, .list, Shower.packs - 1.2, over: 1.2)
-        tells("It’s Sunday", .schedule, .plan, Move.notifies, over: 0.95)
-        tells("Plan next week", .plan, .agent, Move.proposes, over: 0.95)
-        tells("Run on Thursday", .agent, .plan, Move.tells, over: 0.95)
+        let told: [(text: String, from: Being, to: Being, at: Double, over: Double)] = [
+            ("2 left", .list, .agent, Asking.talks, 1.0), ("6 °C, sunny", .weather, .plan, Planning.follows, 1.0),
+            ("It’s raining", .weather, .plan, Shower.gym - 1.2, 1.2), ("Bring a bag", .plan, .list, Shower.packs - 1.2, 1.2),
+            ("It’s Sunday", .schedule, .plan, Move.notifies, 0.95), ("Plan next week", .plan, .agent, Move.proposes, 0.95),
+            ("Run on Thursday", .agent, .plan, Move.tells, 0.95),
+        ]
+        for note in told where note.at >= clock.origin { tells(note.text, note.from, note.to, note.at, over: note.over) }
     }
 
     /// It leaves the one's edge and is taken in by the other, which changes as it lands.
@@ -795,10 +877,10 @@ private struct Within: Element {
         let (across, down) = (Double(to.cell.column - from.cell.column), Double(to.cell.row - from.cell.row))
         let far = (across * across + down * down).squareRoot()
         let (x, y) = (across / far, down / far)
-        let leaves = Placement.place(of: from.name, at: Anchor(x: 0.5 + x * 11 / 26, y: 0.5 + y * 11 / 26))
-        let lands = to.place + .offset(x: -x * 40, y: -y * 40)
+        let leaves = Placement.place(of: clock.name(from), at: Anchor(x: 0.5 + x * 11 / 26, y: 0.5 + y * 11 / 26))
+        let lands = clock.place(to) + .offset(x: -x * 40, y: -y * 40)
         // It's there for its way: it comes out of the one, and goes into the other as it gets there.
-        let leaving = Cue("\(from) tells \(to)", at: .seconds(time))
+        let leaving = clock.at(time)
         return Run(from: leaving, until: Cue("\(to) hears \(from)", after: leaving, by: .seconds(over - 0.15))) {
             Note(look: look, text: text, color: from.color, ink: from.ink, isEdged: true, points: Points.film / View.all.scale)
                 .at(Track(leaves).slowInOut(to: lands, over: .seconds(over)))
@@ -835,6 +917,7 @@ private struct Note: Element {
 /// An object: its shape, bigger than the parts that aren't alive, and in it how it stands, which only it changes, in place.
 private struct Shape: Element {
     let look: Look
+    let clock: Clock
     let being: Being
 
     private static let size = Canvas.box(Being.side, Being.side)
@@ -854,46 +937,56 @@ private struct Shape: Element {
     private var grows: Track<Scale> {
         let grown = Scale(clamping: Being.grown)
         guard let born else { return Track(grown) }
-        return .steps(Scale(clamping: Being.grown * 0.3), [(born, grown, 0.6)])
+        return .steps(on: clock, Scale(clamping: Being.grown * 0.3), [(born, grown, 0.6)])
     }
     /// Where it is: its place in the pattern, which what's made gets to from the agent's. What holds it places it by this.
     var comes: Track<Placement> {
         guard let born else { return Track(Placement(being.middle)) }
-        return Track(Being.agent.place).hold(until: Motion.at(born)).slowInOut(to: Placement(being.middle), over: .seconds(0.6))
+        return clock.steps(clock.place(.agent), [(born, Placement(being.middle), 0.6)])
     }
 
     var body: some Element {
-        let fill = Track<Color>.steps(being.color, [(Power.stops, Self.still, 0.3), (Power.back(being), being.color, 0.35)])
-        let lit = Track<Opacity>.steps(1, [(Power.stops, 0, 0.25), (Power.back(being) + 0.1, 1, 0.3)])
+        let fill = Track<Color>.steps(on: clock, being.color, [(Power.stops, Self.still, 0.3), (Power.back(being), being.color, 0.35)])
+        let lit = Track<Opacity>.steps(on: clock, 1, [(Power.stops, 0, 0.25), (Power.back(being) + 0.1, 1, 0.3)])
+        // What something turned into says what it is once it has its shape.
+        let named = clock.seen(Asking.turns + 0.6, over: 0.35)
+        // On the machine they run on they're too small to say anything: what they say goes as the film pulls back.
+        let read = clock.until(Told.home + 0.2, over: 0.6)
         Ground(size: Self.size) {
-            Path(being.shape.path, in: Size(width: 26, height: 26)).fill(fill).size(Self.size).at(Self.middle)
-            Ground(size: Self.size) { says }.opacity(lit).at(Self.middle)
+            // Each is one thing with what it was and what's built of it: the list what was written, the agent the phone
+            // it was asked on, whose frame its square has as it comes. A schedule is only here.
+            if being == .schedule {
+                Path(being.shape.path, in: Size(width: 26, height: 26)).fill(fill).size(Self.size).at(Self.middle)
+            } else {
+                Path(being.shape.path, in: Size(width: 26, height: 26)).fill(fill).size(Self.size).at(Self.middle)
+                    .matchedGeometryEffect(
+                        id: being.name, in: Being.same, properties: being == .agent ? .geometry : [.geometry, .color])
+            }
+            Ground(size: Self.size) { says }.opacity(lit).opacity(born == nil ? named : Track(1)).opacity(read).at(Self.middle)
         }
-        .scale(grows).opacity(isOn).named(being.name)
+        .scale(grows).opacity(isOn).named(clock.name(being))
     }
 
     /// The others step back while one of them is named.
     private var isOn: Track<Opacity> {
         let named: [(Being, Double)] = [(.list, Told.runtime + 8.7), (.weather, Told.runtime + 10.0), (.agent, Told.runtime + 11.1)]
-        let from = born ?? (Asking.isObject - 0.03)
+        // What something turned into is there as its scene is.
+        let from = born ?? Asking.turns
         var steps: [(at: Double, to: Opacity, over: Double)] = [(from, 1, born == nil ? 0.02 : 0.1)]
         steps += named.map { (at: $0.1, to: $0.0 == being ? 1 : 0.18, over: 0.35) as (at: Double, to: Opacity, over: Double) }
         steps += [(Planning.types - 0.6, 1, 0.4)]
-        return .steps(0, steps.filter { $0.at >= from })
+        return .steps(on: clock, 0, steps.filter { $0.at >= from })
     }
 
     /// One of the ways it stands: it comes up into its place as the one before goes.
     private func stands(_ from: Double?, _ to: Double?, @ElementBuilder _ face: () -> some Element) -> some Element {
-        var seen = Track<Opacity>(from == nil ? 1 : 0)
-        var place = Track(Point(x: 0, y: from == nil ? 0 : 24))
-        if let from {
-            seen = seen.hold(until: Motion.at(from + 0.12)).slowOut(to: 1, over: .seconds(0.22))
-            place = place.hold(until: Motion.at(from + 0.12)).slowOut(to: .zero, over: .seconds(0.26))
-        }
-        if let to {
-            seen = seen.hold(until: Motion.at(to)).slowInOut(to: 0, over: .seconds(0.12))
-            place = place.hold(until: Motion.at(to)).slowInOut(to: Point(x: 0, y: -24), over: .seconds(0.14))
-        }
+        let comes = from.map { [(at: $0 + 0.12, over: 0.24)] } ?? []
+        let goes = to.map { [(at: $0, over: 0.13)] } ?? []
+        let seen: Track<Opacity> = clock.steps(
+            from == nil ? 1 : 0, comes.map { ($0.at, 1, $0.over) } + goes.map { ($0.at, 0, $0.over) })
+        let place: Track<Point> = clock.steps(
+            Point(x: 0, y: from == nil ? 0 : 24),
+            comes.map { ($0.at, .zero, $0.over) } + goes.map { ($0.at, Point(x: 0, y: -24), $0.over) })
         let face = face()
         return Ground(size: Self.size) { face }.offset(place).opacity(seen).at(Self.middle)
     }
@@ -908,8 +1001,8 @@ private struct Shape: Element {
             stands(Planning.runs, Shower.gym) { training("Run", "6 km, outside") }
             stands(Shower.gym, nil) { training("Gym", "Indoors") }
             // What's next, under today's.
-            look.set("Run on Thu", .small, Being.points, .white).offset(Motion.rises(Move.changes + 0.1, by: 24))
-                .opacity(Motion.seen(Move.changes + 0.1, over: 0.25)).at(Point(x: 42, y: 166), anchor: .leading)
+            look.set("Run on Thu", .small, Being.points, .white).offset(clock.rises(Move.changes + 0.1, by: 24))
+                .opacity(clock.seen(Move.changes + 0.1, over: 0.25)).at(Point(x: 42, y: 166), anchor: .leading)
         case .list:
             stands(nil, Asking.saves) { ListFace(look: look, value: "4 left") }
             stands(Asking.saves, View.all.time) { ListFace(look: look, value: "2 left") }
@@ -918,24 +1011,24 @@ private struct Shape: Element {
         case .agent:
             look.set("Agent", .value, Being.points, .white).at(Self.middle)
         case .schedule:
-            stands(nil, Move.due) { look.set("Sunday", .value, Being.points, being.ink).at(Point(x: 150, y: 122)) }
-            stands(Move.due, nil) { look.set("18:00", .value, Being.points, being.ink).at(Point(x: 150, y: 122)) }
+            stands(nil, Move.due) { look.set("Sunday", .value, Being.points, being.ink).at(Point(x: 150, y: 116)) }
+            stands(Move.due, nil) { look.set("18:00", .value, Being.points, being.ink).at(Point(x: 150, y: 116)) }
             // How often it's due, under when.
-            look.set("Weekly", .small, Being.points, being.ink).at(Point(x: 150, y: 168))
+            look.set("Weekly", .small, Being.points, being.ink).at(Point(x: 150, y: 172))
         }
     }
 
     /// The weather's sign over how warm it is; from near, what it's like under that.
     @ElementBuilder private func sky(_ sign: String, _ value: String, _ line: String) -> some Element {
-        Icon(path: sign, color: Paper.ink, width: 3.5, side: 38).at(View.printed(Point(x: 150, y: 104), Point(x: 150, y: 120)))
-        look.set(value, .value, Being.points, being.ink).at(View.printed(Point(x: 154, y: 156), Point(x: 154, y: 172)))
-        look.set(line, .text, Being.nearPoints, being.ink).opacity(View.prints).at(Point(x: 150, y: 200))
+        Icon(path: sign, color: Paper.ink, width: 3.5, side: 38).at(View.printed(Point(x: 150, y: 104), Point(x: 150, y: 120), on: clock))
+        look.set(value, .value, Being.points, being.ink).at(View.printed(Point(x: 154, y: 156), Point(x: 154, y: 172), on: clock))
+        look.set(line, .text, Being.nearPoints, being.ink).opacity(View.prints(on: clock)).at(Point(x: 150, y: 210))
     }
     /// The plan's sign, what's on today, and from near what that is.
     @ElementBuilder private func training(_ value: String, _ line: String) -> some Element {
         Icon(path: Icon.dumbbell, color: .white, width: 3.5, side: 38).at(Point(x: 61, y: 68))
         look.set(value, .value, Being.points, .white).at(Point(x: 42, y: 118), anchor: .leading)
-        look.set(line, .text, Being.nearPoints, .white).opacity(View.prints).at(Point(x: 42, y: 162), anchor: .leading)
+        look.set(line, .text, Being.nearPoints, .white).opacity(View.prints(on: clock)).at(Point(x: 42, y: 172), anchor: .leading)
     }
 }
 
@@ -962,12 +1055,13 @@ private struct Models: Element {
     private static let goes = View.all.time - 0.3
     private static let height = 68.0
     let look: Look
+    let clock: Clock
     let logos: [String: String]
 
     /// When one of them is used, from its name to the next one's.
     private func used(_ place: Int) -> Track<Double> {
         let next = place + 1 < Self.all.count ? [(at: Self.uses(place + 1), to: 0.0, over: 0.15)] : []
-        return .steps(0, [(at: Self.uses(place), to: 1.0, over: 0.15)] + next)
+        return .steps(on: clock, 0, [(at: Self.uses(place), to: 1.0, over: 0.15)] + next)
     }
 
     var body: some Element {
@@ -977,18 +1071,18 @@ private struct Models: Element {
                 for (place, model) in Self.all.enumerated() { choice(place, model.name, model.logo) }
             }
             // In the room between the two rows.
-            .at(Being.agent.place + .offset(y: -Being.step * View.first.scale / 2))
+            .at(clock.place(.agent) + .offset(y: -Being.step * View.first.scale / 2))
             Ground(size: Canvas.box(side, side)) {
                 Rectangle().size(Canvas.box(side, side)).fill(Paper.ink).at(Point(x: side / 2, y: side / 2))
-                    .opacity(Motion.seen(Self.uses(0) - 0.1, over: 0.1))
+                    .opacity(clock.seen(Self.uses(0) - 0.1, over: 0.1))
                 for (place, model) in Self.all.enumerated() {
                     sign(model.logo, Track(Color(sRGB: 0xffffff)), 72).opacity(used(place).map { Opacity(clamping: $0) })
                         .at(Point(x: side / 2, y: side / 2))
                 }
             }
-            .at(Being.agent.place)
+            .at(clock.place(.agent))
         }
-        .opacity(Motion.until(Self.goes, over: 0.25)).at(Canvas.middle)
+        .opacity(clock.until(Self.goes, over: 0.25)).at(Canvas.middle)
     }
 
     private func choice(_ place: Int, _ name: String, _ logo: String?) -> some Element {
@@ -1005,7 +1099,7 @@ private struct Models: Element {
             RoundedRectangle(cornerRadius: 20).fill(ground)
         )
         .effect(Shadow(color: Color(sRGB: 0x182c3b, alpha: 0.12), radius: 14, y: 7))
-        .offset(Motion.rises(from)).opacity(Motion.seen(from, over: 0.25))
+        .offset(clock.rises(from)).opacity(clock.seen(from, over: 0.25))
     }
 
     @ElementBuilder private func sign(_ logo: String?, _ color: Track<Color>, _ side: Double) -> some Element {
@@ -1024,21 +1118,22 @@ private struct Thinking: Element {
         "actor Training: Page {", "    var today: String?", "    func hears(_ weather: Weather) { … }", "    var layout: Layout { … }", "}",
     ]
     let look: Look
+    let clock: Clock
     let code: Typeface
 
     private func opens<Value>(_ closed: Value, _ open: Value) -> Track<Value> {
-        .steps(closed, [(Planning.hears + 0.55, open, 0.45), (Planning.closes, closed, 0.5)])
+        .steps(on: clock, closed, [(Planning.hears + 0.55, open, 0.45), (Planning.closes, closed, 0.5)])
     }
 
     var body: some Element {
         let side = Being.side * Being.grown * 20 / 26 * View.all.scale
         // Where the four are, as high as the phone beside it.
         let (width, height) = (847.0, Handheld.foot - Handheld.top)
-        let place = opens(Being.agent.place, Placement(Point(x: 96 + width / 2, y: 540)))
+        let place = opens(clock.place(.agent), Placement(Point(x: 96 + width / 2, y: 540)))
         Ground(size: Canvas.size) {
             Rectangle().size(opens(Canvas.box(side, side), Canvas.box(width, height))).fill(Paper.ink).at(place)
             look.set("Agent", .value, Points.film, .white)
-                .opacity(Track<Opacity>.steps(1, [(Planning.hears + 0.55, 0, 0.15), (Planning.closes + 0.25, 1, 0.25)])).at(place)
+                .opacity(Track<Opacity>.steps(on: clock, 1, [(Planning.hears + 0.55, 0, 0.15), (Planning.closes + 0.25, 1, 0.25)])).at(place)
             Ground(size: Canvas.size) {
                 Note(look: look, text: Making(.gym).asks, color: Paper.yellow, ink: Paper.ink)
                     .at(Point(x: 96 + width - 48, y: Handheld.top + 84), anchor: .trailing)
@@ -1046,14 +1141,14 @@ private struct Thinking: Element {
                     Text(line).font(.custom(code, size: 28)).color(Color(sRGB: 0xf2f5f7))
                         .reveal(
                             by: .words,
-                            Track(0.0).hold(until: Motion.at(Planning.writes + 0.18 * Double(place))).linear(to: 1, over: .seconds(0.18))
+                            Track(0.0).hold(until: clock.at(Planning.writes + 0.18 * Double(place))).linear(to: 1, over: .seconds(0.18))
                         )
                         .at(Point(x: 144, y: Handheld.top + 200 + 52 * Double(place)), anchor: .leading)
                 }
             }
-            .opacity(Motion.seen(Planning.hears + 0.85, Planning.closes - 0.05, over: 0.15)).at(Canvas.middle)
+            .opacity(clock.seen(Planning.hears + 0.85, Planning.closes - 0.05, over: 0.15)).at(Canvas.middle)
         }
-        .opacity(Track<Opacity>.steps(0, [(Planning.hears + 0.54, 1, 0.02), (Planning.closes + 0.55, 0, 0.05)])).at(Canvas.middle)
+        .opacity(Track<Opacity>.steps(on: clock, 0, [(Planning.hears + 0.54, 1, 0.02), (Planning.closes + 0.55, 0, 0.05)])).at(Canvas.middle)
     }
 }
 
@@ -1063,50 +1158,18 @@ private struct Lands: Element {
     let look: Look
 
     var body: some Element {
+        let says = [Being.weather: "4°", .plan: "Gym", .list: "2 left", .agent: "Agent"]
         Ground(size: Canvas.size) {
-            for (place, being) in [Being.weather, .plan, .list, .agent].enumerated() { goes(being, place) }
-        }
-        .opacity(Motion.seen(Landing.gathers, Landing.lands + 0.25, over: 0.1)).at(Canvas.middle)
-    }
-
-    private func goes(_ being: Being, _ place: Int) -> some Element {
-        let small = Being.side * Being.grown * View.among.scale * 22 / 26
-        let from = Point(
-            x: View.among.middle.x + View.among.scale * (being.middle.x - 960),
-            y: View.among.middle.y + View.among.scale * (being.middle.y - 540))
-        let big = Around.place(place - 1, 0)
-        let (to, size, corner) = Self.end(being)
-        let gathers = Landing.gathers + 0.1 * Double(place)
-        func way<Value>(_ start: Value, _ between: Value, _ end: Value) -> Track<Value> {
-            .steps(start, [(gathers, between, 0.9), (Landing.goes, end, 0.9)])
-        }
-        let at = way(from, big, to)
-        let says = [Being.weather: "4°", .plan: "Gym", .list: "2 left", .agent: "Agent"][being] ?? ""
-        return Ground(size: Canvas.size) {
-            RoundedRectangle(cornerRadius: way(being == .weather ? Distance(clamping: small / 2) : 0, being == .weather ? 125 : 0, corner))
-                .size(way(Canvas.box(small, being == .list ? small * 8 / 22 : small), Canvas.box(250, 250), size))
-                .fill(way(being.color, being.color, being == .agent ? Color(sRGB: 0x000000) : being.color)).at(at)
-            look.set(says, .value, Points.film, being.ink).opacity(Motion.seen(gathers + 0.6, Landing.goes, over: 0.3)).at(at)
+            for (place, being) in [Being.weather, .plan, .list, .agent].enumerated() {
+                let at = Around.place(place - 1, 0)
+                RoundedRectangle(cornerRadius: being == .weather ? 125 : 0).size(Canvas.box(250, 250)).fill(being.color)
+                    .at(at)
+                    .matchedGeometryEffect(id: being.name, in: Being.same, properties: [.geometry, .color])
+                look.set(says[being] ?? "", .value, Points.film, being.ink)
+                    .opacity(Clock.row.seen(Landing.gathers + 0.6, over: 0.3)).at(at)
+            }
         }
         .at(Canvas.middle)
-    }
-
-    private static func end(_ being: Being) -> (Point, Size, Distance) {
-        let scale = ConceptPhone.scale
-        func widget(_ thing: Thing) -> (Point, Size, Distance) {
-            let widget = BoardConcept.widget(thing)
-            return (
-                Landing.onScreen(widget.middle), Canvas.box(widget.size.width.points * scale, widget.size.height.points * scale),
-                Distance(clamping: 19 * scale)
-            )
-        }
-        return switch being {
-        case .weather: widget(.weather)
-        case .plan: widget(.gym)
-        case .list: widget(.todo)
-        // Under the screen, where the phone has its key: what's asked of it there, and what asks it by itself.
-        case .agent, .schedule: (Landing.onScreen(Point(x: 187.5, y: 739.5)), Canvas.box(172 * scale, 82 * scale), Distance(clamping: 14 * scale))
-        }
     }
 }
 
@@ -1114,6 +1177,7 @@ private struct Lands: Element {
 /// faster, and what's told between them. One of them, a product, is asked for something, and has it.
 private struct Beside: Element {
     let look: Look
+    let clock: Clock
 
     private struct World {
         var name: String?
@@ -1145,7 +1209,7 @@ private struct Beside: Element {
         Ground(size: Canvas.size) {
             for world in Self.far + [Self.site, Self.telegram, Self.gym] { goes(world) { drawn(world) } }
             goes(Self.app) { product(asks) }
-            look.set("Turgai", .text, Points.film, Paper.ink).at(Point(x: 960, y: 590 + 140)).opacity(Motion.seen(Self.there + 0.3))
+            look.set("Turgai", .text, Points.film, Paper.ink).at(Point(x: 960, y: 590 + 140)).opacity(clock.seen(Self.there + 0.3))
             passes(Self.site, true, Self.there + 0.4, Paper.signal)
             passes(Self.telegram, false, Self.there + 0.8, Paper.cobalt)
             passes(Self.gym, true, Self.there + 1.2, Paper.yellow)
@@ -1154,7 +1218,7 @@ private struct Beside: Element {
             passes(Self.site, false, asks + 1.5, Paper.cobalt)
             passes(Self.telegram, true, asks + 2.0, Paper.signal)
         }
-        .opacity(Motion.until(Told.screen + 0.1, over: 0.35)).at(Canvas.middle)
+        .opacity(clock.until(Told.screen + 0.1, over: 0.35)).at(Canvas.middle)
     }
 
     /// Where a world is then: up the picture.
@@ -1169,9 +1233,9 @@ private struct Beside: Element {
         let out = Point(x: 960 + 1.7 * (first.x - 960), y: 590 + 1.7 * (first.y - 590))
         let drawn = drawn()
         return Ground(size: Canvas.box(world.side, world.side)) { drawn }
-            .opacity(Motion.seen(Self.from, over: 0.5))
+            .opacity(clock.seen(Self.from, over: 0.5))
             .at(
-                Track(out).hold(until: Motion.at(Self.from)).slowOut(to: first, over: .seconds(Self.there - Self.from))
+                Track(out).hold(until: clock.at(Self.from)).slowOut(to: first, over: .seconds(Self.there - Self.from))
                     .linear(to: place(world, Self.ends), over: .seconds(Self.ends - Self.there)))
     }
 
@@ -1188,12 +1252,12 @@ private struct Beside: Element {
         let middle = Self.app.side / 2
         drawn(Self.app)
         Bubble(look: look, text: "Show the weather here", mine: true).scale(Scale(clamping: 4.0 / 3))
-            .offset(Motion.rises(asks)).opacity(Motion.seen(asks)).at(Point(x: middle, y: middle - 184))
+            .offset(clock.rises(asks)).opacity(clock.seen(asks)).at(Point(x: middle, y: middle - 184))
         Ground(size: Canvas.box(120, 120)) {
             RoundedRectangle(cornerRadius: 60).size(Canvas.box(120, 120)).fill(Paper.ground).at(Point(x: 60, y: 60))
             RainMark().at(Point(x: 60, y: 60))
         }
-        .scale(Settling.grows(asks + 1.45)).at(Point(x: middle, y: middle))
+        .scale(Settling.grows(asks + 1.45, on: clock)).at(Point(x: middle, y: middle))
     }
 
     /// A message between Turgai and a world, one way or the other.
@@ -1203,8 +1267,8 @@ private struct Beside: Element {
             return Point(x: 960 + (there.x - 960) * share, y: 590 + (there.y - 590) * share)
         }
         let (start, end) = isIncoming ? (0.76, 0.2) : (0.2, 0.76)
-        return Circle().size(Canvas.box(24, 24)).fill(color).opacity(Motion.seen(time, time + 0.45, over: 0.1))
-            .at(Track(by(time, start)).hold(until: Motion.at(time)).slowInOut(to: by(time + 0.6, end), over: .seconds(0.6)))
+        return Circle().size(Canvas.box(24, 24)).fill(color).opacity(clock.seen(time, time + 0.45, over: 0.1))
+            .at(Track(by(time, start)).hold(until: clock.at(time)).slowInOut(to: by(time + 0.6, end), over: .seconds(0.6)))
     }
 }
 
@@ -1219,20 +1283,22 @@ private struct Screens: Element {
         let middle = Point(x: ConceptPhone.place.x + Landing.alone, y: ConceptPhone.place.y)
         let phone = Scale(clamping: ConceptPhone.scale)
         // The phone's there as the four get to it; the others come out of it, each to its place.
-        let forms: Track<Scale> = .steps(Scale(clamping: ConceptPhone.scale * 0.3), [(Landing.goes, phone, 0.7)])
+        let forms: Track<Scale> = .steps(on: .concept, Scale(clamping: ConceptPhone.scale * 0.3), [(Landing.goes, phone, 0.7)])
         Ground(size: Canvas.size) {
-            Tablet(look: look, clock: clock, photos: photos, from: next + 0.6)
-                .scale(leaves(Scale(clamping: 0.2), Scale(clamping: 0.66), next)).opacity(Motion.seen(next, over: 0.15)).at(leaves(middle, Point(x: 496, y: 709), next))
-            HomeScreen(look: look, from: Landing.small + 0.5)
-                .scale(leaves(Scale(clamping: 0.3), Scale(clamping: 1), Landing.small)).opacity(Motion.seen(Landing.small, over: 0.15))
+            Tablet(look: look, clock: clock, photos: photos, from: Clock.concept.local(next + 0.6)).named("concept-tablet")
+                .scale(leaves(Scale(clamping: 0.2), Scale(clamping: 0.66), next)).opacity(Clock.concept.seen(next, over: 0.15)).at(leaves(middle, Point(x: 496, y: 709), next))
+            HomeScreen(look: look, from: Clock.concept.local(Landing.small + 0.5)).named("concept-home")
+                .scale(leaves(Scale(clamping: 0.3), Scale(clamping: 1), Landing.small)).opacity(Clock.concept.seen(Landing.small, over: 0.15))
                 .at(leaves(ConceptPhone.place, Point(x: 1111, y: 817), Landing.small))
-            ConceptPhone(look: look, photos: photos, lands: Landing.lands, stays: Landing.lands + 0.5)
-                .scale(forms).opacity(Motion.seen(Landing.goes, over: 0.05))
-                .at(Track(middle).hold(until: Motion.at(next - 0.1)).slowInOut(to: ConceptPhone.place, over: .seconds(0.9)))
+            ConceptPhone(
+                look: look, photos: photos, lands: nil, stays: Clock.concept.local(Landing.lands + 0.5), carried: Being.same)
+                .named("concept-phone")
+                .scale(forms).opacity(Clock.concept.seen(Landing.goes, over: 0.05))
+                .at(Track(middle).hold(until: Clock.concept.at(next - 0.1)).slowInOut(to: ConceptPhone.place, over: .seconds(0.9)))
         }
     }
 
     private func leaves<Value>(_ from: Value, _ to: Value, _ time: Double) -> Track<Value> {
-        Track(from).hold(until: Motion.at(time)).slowOut(to: to, over: .seconds(0.9))
+        Track(from).hold(until: Clock.concept.at(time)).slowOut(to: to, over: .seconds(0.9))
     }
 }
