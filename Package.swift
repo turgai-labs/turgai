@@ -17,6 +17,8 @@ let package = Package(
         .library(name: "MacApp", targets: ["MacApp"]),
         .library(name: "MacServer", targets: ["MacServer"]),
         .library(name: "PhoneApp", targets: ["PhoneApp"]),
+        // What Turgai looks like, for what presents it elsewhere: its website is a package of its own.
+        .library(name: "TurgaiBrand", targets: ["TurgaiBrand"]),
     ],
     traits: [
         .trait(name: "Llama", description: "Local GGUF models run by llama.cpp, which builds only for Apple platforms.")
