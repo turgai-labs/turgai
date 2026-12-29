@@ -13,7 +13,6 @@ let package = Package(
         .library(name: "TurgaiTelegram", targets: ["TurgaiTelegram"]),
         .executable(name: "Turgai", targets: ["Turgai"]),
         .executable(name: "TurgaiWasmRunner", targets: ["TurgaiWasmRunner"]),
-        .executable(name: "TurgaiSite", targets: ["TurgaiSite"]),
         .library(name: "MacApp", targets: ["MacApp"]),
         .library(name: "MacServer", targets: ["MacServer"]),
         .library(name: "PhoneApp", targets: ["PhoneApp"]),
@@ -103,7 +102,6 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0"..<"5.0.0"),
         .package(url: "https://github.com/apple/swift-system.git", from: "1.5.0"),
         .package(url: "https://github.com/hummingbird-project/hummingbird-websocket.git", from: "2.2.0"),
-        .package(url: "https://github.com/turgai-labs/blink.git", exact: "0.1.0"),
         .package(url: "https://github.com/elementary-swift/elementary.git", from: "0.9.0"),
         .package(url: "https://github.com/elementary-swift/elementary-htmx.git", from: "0.7.0"),
         .package(url: "https://github.com/hummingbird-community/hummingbird-elementary.git", from: "0.6.0"),
@@ -289,18 +287,6 @@ let package = Package(
                 .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
                 .product(name: "Markdown", package: "swift-markdown"),
                 .product(name: "Crypto", package: "swift-crypto"),
-            ]
-        ),
-        .executableTarget(
-            name: "TurgaiSite",
-            dependencies: [
-                "TurgaiBrand",
-                "TurgaiDesign",
-                .product(name: "BlinkWeb", package: "blink"),
-                .product(name: "Elementary", package: "elementary"),
-            ],
-            resources: [
-                .process("Resources")
             ]
         ),
         .target(
