@@ -115,7 +115,7 @@ public enum Heard: Hashable, Sendable {
     /// integrated with says what it means.
     case command(name: String, argument: String?, in: ChatID, by: ChatUser)
     /// Someone answered an access request, as the platform let them, such as by a button.
-    case answered(AccessRequestID, AccessAnswer, in: ChatID, by: ChatUser)
+    case answered(Request.ID, Request.Answer, in: ChatID, by: ChatUser)
 }
 
 /// What an answer is at, while it's written.
@@ -157,9 +157,11 @@ public enum Showing: Hashable, Sendable {
     /// or of none.
     case notice(String, of: AnswerID?, buttons: [ChatButton])
     /// The chat is asked to answer an access request.
-    case asked(AccessRequest)
+    case asked(Request.Asked)
     /// An access request was answered.
-    case answered(AccessRequest, AccessAnswer)
+    case answered(Request.Asked, Request.Answer)
+    /// An access request closed with no answer.
+    case closed(Request.Asked, Request.Closing)
     /// What asked for the answer was read by whoever answers it.
     case seen(AnswerID)
     /// The chat's conversation was emptied: nothing of earlier answers is kept for it.
@@ -169,7 +171,7 @@ public enum Showing: Hashable, Sendable {
     public var mustArrive: Bool {
         switch self {
         case .finished, .notice, .posted: true
-        case .started, .phase, .working, .preview, .ended, .failed, .asked, .answered, .seen, .emptied:
+        case .started, .phase, .working, .preview, .ended, .failed, .asked, .answered, .closed, .seen, .emptied:
             false
         }
     }
@@ -181,7 +183,7 @@ public enum Showing: Hashable, Sendable {
             .finished(let answer, _), .ended(let answer), .seen(let answer):
             answer
         case .failed(let answer, _), .notice(_, let answer, _): answer
-        case .posted, .asked, .answered, .emptied: nil
+        case .posted, .asked, .answered, .closed, .emptied: nil
         }
     }
 }

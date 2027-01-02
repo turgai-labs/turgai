@@ -180,7 +180,7 @@ struct SpokenInAConversationTests {
             // Read on Ann's behalf, as whoever shows her the conversation reads it.
             let chain = CallChain.start(try await family.scope(of: .ann), in: nil)
             let doing = Task { () -> [ParticipantStatus.Doing] in
-                try await CallChain.$current.withValue(chain) {
+                try await chain.asking {
                     var seen: [ParticipantStatus.Doing] = []
                     for try await activity in agent {
                         guard let doing = ParticipantStatus.Doing(activity) else { continue }
@@ -217,7 +217,7 @@ struct SpokenInAConversationTests {
 
             let chain = CallChain.start(try await family.scope(of: .bob), in: nil)
             let doing = Task { () -> [ParticipantStatus.Doing] in
-                try await CallChain.$current.withValue(chain) {
+                try await chain.asking {
                     var seen: [ParticipantStatus.Doing] = []
                     for try await status in ann where status.place == address {
                         seen.append(status.doing)

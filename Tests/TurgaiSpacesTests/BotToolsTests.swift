@@ -13,30 +13,7 @@ import TurgaiTelegram
 /// The tools a bot is given: what each asks of the world, and what it gives back.
 struct BotToolsTests {
     @Test
-    func weatherCarriesGeocodingAndHorizon() throws {
-        let effect = try Weather.effect("London", nil, nil, .hourly)
-
-        #expect(effect.geocoding.query == "London")
-        #expect(effect.geocoding.network.host == "geocoding-api.open-meteo.com")
-        #expect(effect.geocoding.network.operation == "geocode")
-        #expect(effect.horizon == .hourly)
-    }
-
-    @Test
-    func weatherCarriesAdministrativeRegion() throws {
-        let effect = try Weather.effect("Haar", "Landkreis München", "Germany", .hourly)
-
-        #expect(effect.geocoding.query == "Haar")
-        #expect(effect.geocoding.region == "Landkreis München")
-        #expect(effect.geocoding.country == "Germany")
-    }
-
-    @Test
-    func searchAndHttpUseTheNetworkEffectAndValidateTargets() throws {
-        let searchEffect = try Search().web(WebSearch(query: "weather in Munich"))
-        #expect(searchEffect.request.host == "html.duckduckgo.com")
-        #expect(searchEffect.request.operation == "search")
-
+    func httpUsesTheNetworkEffectAndValidatesTargets() throws {
         let sendEffect = try Http().send(HttpRequest(method: .get, url: "https://example.com", headers: nil, body: nil))
         #expect(sendEffect.request.host == "example.com")
         #expect(sendEffect.request.operation == "http_get")

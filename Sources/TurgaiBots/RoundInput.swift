@@ -43,7 +43,7 @@ extension Round {
                 return try Hail.Input(id: InputID(id), about: about, text)
             case .answered(let request, let answer):
                 return try Hail.Input(
-                    id: InputID(id), try Content(answer: GeneratedContent(answer.said(about: request.request))))
+                    id: InputID(id), try Content(answer: GeneratedContent(answer.said(about: request))))
             }
         }
     }

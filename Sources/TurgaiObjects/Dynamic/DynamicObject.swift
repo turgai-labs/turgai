@@ -66,7 +66,7 @@ public distributed actor DynamicObject: DiscoverableActor, AccessControlled {
     private var denied: [String: ObjectReference] = [:]
     /// The calls its own work makes that wait on what they asked its space, each by its own id,
     /// with the request: each goes on as that request ends.
-    private var waitingCalls: [UUID: (request: AccessRequestID, answer: CheckedContinuation<RequestEnd, Never>)] =
+    private var waitingCalls: [UUID: (request: Request.ID, answer: CheckedContinuation<Bool, Never>)] =
         [:]
     /// The fields whose objects ended, as removed: it follows them no more, until a field holds
     /// another.
@@ -155,7 +155,7 @@ public distributed actor DynamicObject: DiscoverableActor, AccessControlled {
     public static let recovery = RunningActors.Recovery.of(
         DynamicObject.self, keptFor: VirtualActorID.self
     ) { object, id in
-        try await Call.asWork(of: id) {
+        try await CallChain.asWork(of: id) {
             try await object.recovered()
         }
     }
@@ -788,6 +788,11 @@ public distributed actor DynamicObject: DiscoverableActor, AccessControlled {
             // message did is undone, as for any message that doesn't finish.
             stop()
             throw refusal
+        } catch let asked as EffectAsked {
+            // Whoever decides was asked whether its code may: nothing failed. Undone, as above, for
+            // whoever's work it is to go on once they answer.
+            stop()
+            throw asked
         } catch let refusal as NotAllowed where refusal.pending != nil {
             // What it used may not be used yet, while whoever decides is asked: undone, as above,
             // for whoever's work it is to wait.
@@ -906,7 +911,7 @@ public distributed actor DynamicObject: DiscoverableActor, AccessControlled {
             for task in tasks.values { task.cancel() }
         }
         // What its stopped code waited for, it waits for no more.
-        for id in waitingCalls.keys { resume(id, with: .refused) }
+        for id in waitingCalls.keys { resume(id, asksAgain: false) }
         process = .stopped(generation: process.generation)
         // What it showed was worked out by the code that stopped, whose buttons do nothing now.
         rendering = nil
@@ -941,7 +946,7 @@ public distributed actor DynamicObject: DiscoverableActor, AccessControlled {
             if let changed { try await emit(event: changed) }
             try await announce(announced)
             refollow()
-        } catch is EffectDenied {
+        } catch where error is EffectDenied || error is EffectAsked {
             // Not its code failing: what the task did is undone.
             taskEnded(id, of: generation)
             guard case .running(_, generation, _) = process else { return }
@@ -1151,38 +1156,28 @@ public distributed actor DynamicObject: DiscoverableActor, AccessControlled {
         refollow()
     }
 
-    /// What it asked its space as `request` ended, as `ended` says: every call of its own waiting
-    /// on it goes on so.
-    /// - Returns: Whether calls waited on it.
-    distributed func answered(_ request: AccessRequestID, _ ended: RequestEnd) -> Bool {
-        let waiting = waitingCalls.filter { $0.value.request == request }.map(\.key)
-        for id in waiting { resume(id, with: ended) }
-        return !waiting.isEmpty
+    /// What its own work asked its space as `request` ended: every call of its own waiting on it
+    /// asks again, when `asksAgain`, and finds how it's decided now; or is refused.
+    distributed func ended(_ request: Request.ID, asksAgain: Bool) {
+        for id in waitingCalls.filter({ $0.value.request == request }).map(\.key) { resume(id, asksAgain: asksAgain) }
     }
 
-    /// `call`, which work makes: refused while whoever decides is asked, work that's its own waits
-    /// on that request, for as long as it takes, here, and makes the call again as it ends; with
-    /// the allowance, when it's allowed once; refused, it's refused. Work on someone else's behalf,
-    /// as a person's turn, is refused at once: it waits its own way.
+    /// `call`, which work makes. When whoever decides is asked whether it may, work that's its own
+    /// waits here, for as long as they take, and makes the call again once what it asked ends: it's
+    /// decided again then, as things are; refused, it's refused. Work on someone
+    /// else's behalf, as a person's or a bot's turn is, doesn't wait here: it's told at once that
+    /// they were asked, and goes on its own way once they answer.
     static func untilAllowed<Value>(
         isolation: isolated (any Actor)? = #isolation, by itself: Party,
-        waiting: @Sendable (PendingRequest) async -> RequestEnd, _ call: () async throws -> Value
+        waiting: @Sendable (Request.ID) async -> Bool, _ call: () async throws -> Value
     ) async throws -> Value {
-        var once: Set<ExactRequest> = []
-        while true {
-            do {
-                guard !once.isEmpty, let chain = CallChain.current else { return try await call() }
-                return try await CallChain.$current.withValue(chain.settled(as: chain.scope.allowingOnce(once))) {
-                    try await call()
-                }
-            } catch {
-                guard CallChain.current?.scope.asker == itself, let pending = pending(in: error) else { throw error }
-                switch await waiting(pending) {
-                case .decideAgain: continue
-                case .granted: once.insert(pending.request)
-                case .refused: throw error
-                }
-            }
+        do {
+            return try await call()
+        } catch {
+            guard Party.asking == itself, let pending = pending(in: error) else { throw error }
+            // Whether it asks again, as its request ended.
+            guard await waiting(pending) else { throw refused(error) }
+            return try await untilAllowed(isolation: isolation, by: itself, waiting: waiting, call)
         }
     }
 
@@ -1210,46 +1205,55 @@ public distributed actor DynamicObject: DiscoverableActor, AccessControlled {
         }
     }
 
-    /// The request a refusal waits on, while whoever decides is asked.
-    private static func pending(in error: any Error) -> PendingRequest? {
+    /// The request that waits for whoever decides, when `error` says they were asked.
+    public static func pending(in error: any Error) -> Request.ID? {
         switch error {
         case let refusal as NotAllowed:
             return refusal.pending
-        case let denied as EffectDenied:
-            do {
-                return try PendingRequest(refusal: denied.refusal)
-            } catch {
-                return nil
-            }
+        case let asked as EffectAsked:
+            return Request.ID(asked: asked.question)
         default:
             return nil
         }
     }
 
+    /// What the call that asked, which ended with `asked`, ends with once whoever decides refused
+    /// it.
+    private static func refused(_ asked: any Error) -> any Error {
+        switch asked {
+        case let refusal as NotAllowed:
+            NotAllowed(refusal.level)
+        case let asked as EffectAsked:
+            EffectDenied(effect: asked.effect, refusal: "whoever decides didn't allow it")
+        default:
+            asked
+        }
+    }
+
     /// How its own work waits on what it asked: here, as it's told how it ended.
-    private nonisolated var waits: @Sendable (PendingRequest) async -> RequestEnd {
-        { [weak self] pending in await self?.whenLocal { await $0.wait(on: pending) } ?? .refused }
+    private nonisolated var waits: @Sendable (Request.ID) async -> Bool {
+        { [weak self] pending in await self?.whenLocal { await $0.wait(on: pending) } ?? false }
     }
 
     /// Waits until `pending`, which a call of its own work asked, ends: how it ended. It waits
     /// first, then asks its space whether it still waits, so an end in between isn't missed. A
     /// call that's cancelled stops waiting, refused.
-    private func wait(on pending: PendingRequest) async -> RequestEnd {
+    private func wait(on pending: Request.ID) async -> Bool {
         let id = UUID()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { answer in
-                guard !Task.isCancelled else { return answer.resume(returning: .refused) }
-                waitingCalls[id] = (pending.id, answer)
-                askIfStillWaiting(pending.id, for: id)
+                guard !Task.isCancelled else { return answer.resume(returning: false) }
+                waitingCalls[id] = (pending, answer)
+                askIfStillWaiting(pending, for: id)
             }
         } onCancel: { [weak self] in
-            Task { await self?.whenLocal { $0.resume(id, with: .refused) } }
+            Task { await self?.whenLocal { $0.resume(id, asksAgain: false) } }
         }
     }
 
     /// Asks its space whether `request` still waits for whoever decides: when it doesn't, the call
     /// waiting as `id` decides again.
-    private func askIfStillWaiting(_ request: AccessRequestID, for id: UUID) {
+    private func askIfStillWaiting(_ request: Request.ID, for id: UUID) {
         let (space, system) = (spaceReference, actorSystem)
         Task { [weak self] in
             let waits: Bool
@@ -1263,13 +1267,13 @@ public distributed actor DynamicObject: DiscoverableActor, AccessControlled {
                 waits = false
             }
             guard !waits else { return }
-            await self?.whenLocal { $0.resume(id, with: .decideAgain) }
+            await self?.whenLocal { $0.resume(id, asksAgain: true) }
         }
     }
 
-    /// The call waiting as `id` goes on, as `ended` says.
-    private func resume(_ id: UUID, with ended: RequestEnd) {
-        waitingCalls.removeValue(forKey: id)?.answer.resume(returning: ended)
+    /// The call waiting as `id` goes on: it asks again, or it's refused.
+    private func resume(_ id: UUID, asksAgain: Bool) {
+        waitingCalls.removeValue(forKey: id)?.answer.resume(returning: asksAgain)
     }
 
     /// Whether the object `source` is was removed: what it waited for is gone.
@@ -1316,7 +1320,7 @@ public distributed actor DynamicObject: DiscoverableActor, AccessControlled {
             for identity in identities {
                 do {
                     try await CallChain.$current.withValue(nil) {
-                        try await Call.asWork(of: me) {
+                        try await CallChain.asWork(of: me) {
                             let scope = try await system.objectCallDecisions.opening(try Party(me), home, system)
                             try await CallChain.$current.withValue(.start(scope, in: nil)) {
                                 try await $SpaceReference.resolve(id: try space.id(on: system), using: system)
@@ -1333,26 +1337,17 @@ public distributed actor DynamicObject: DiscoverableActor, AccessControlled {
         }
     }
 
-    /// Tells the made object `asker` is, when it's one, that what it asked its space as `request`
-    /// ended, as `ended` says: as its own work, as anything that comes back to it is.
-    /// - Returns: Whether calls of its waited on it.
-    public static func answered(
-        _ asker: Party, _ request: AccessRequestID, _ ended: RequestEnd,
+    /// Tells the made object `actor` is, when it's one, that what its own work asked its space as
+    /// `request` ended, and whether its calls ask again: as its own work, as anything that comes
+    /// back to it is.
+    public static func ended(
+        _ request: Request.ID, asksAgain: Bool, for actor: VirtualActorID,
         reachedBy spaceReference: StoredReference, on system: ClusterSystem
-    ) async -> Bool {
-        guard let (space, identity) = made(asker.actorID) else { return false }
-        do {
-            let object = try await identified(by: identity, reachedBy: spaceReference, on: system)
-            return try await CallChain.$current.withValue(nil) {
-                try await Call.asWork(of: actorID(for: identity, in: space)) {
-                    try await object.answered(request, ended)
-                }
-            }
-        } catch {
-            system.log.debug(
-                "An object wasn't told how what it asked ended",
-                metadata: ["object": "\(identity)", "error": "\(error)"])
-            return false
+    ) async throws {
+        guard let (space, identity) = made(actor) else { return }
+        let object = try await identified(by: identity, reachedBy: spaceReference, on: system)
+        try await CallChain.$current.withValue(nil) {
+            try await CallChain.asWork(of: actorID(for: identity, in: space)) { try await object.ended(request, asksAgain: asksAgain) }
         }
     }
 
@@ -1366,7 +1361,7 @@ public distributed actor DynamicObject: DiscoverableActor, AccessControlled {
             let object = try await identified(by: identity, reachedBy: spaceReference, on: system)
             // Its own work, with nothing of whoever allowed it.
             try await CallChain.$current.withValue(nil) {
-                try await Call.asWork(of: actorID(for: identity, in: space)) { try await object.allowed() }
+                try await CallChain.asWork(of: actorID(for: identity, in: space)) { try await object.allowed() }
             }
         } catch {
             system.log.debug(

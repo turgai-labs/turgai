@@ -38,12 +38,12 @@ public struct TimersInChat: Codable, Sendable, Equatable {
     public let objects: [ObjectTimerInChat]
 }
 
-/// The chats' timers: each due once, at its date, by the name it's given in its chat, saying text
-/// there or asking the chat's agent. It's told when one is due, as their owner. What an object's own
-/// timers are, it lists.
+/// One-time timers in this chat: says something or asks the agent when one is due.
 @Discoverable
 @VirtualActor
 public distributed actor Timers {
+    // Each timer goes by the name it's given in its chat. It's told when one is due, as their owner.
+    // What an object's own timers are, it lists.
     public typealias ActorSystem = ClusterSystem
     /// The space whose it is.
     private let space: SpaceID

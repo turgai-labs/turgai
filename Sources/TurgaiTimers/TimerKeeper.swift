@@ -246,7 +246,7 @@ public struct FiringActivities {
     @Activity
     public func fire(input: Firing, context: ActivityContext) async throws -> DurableVoid {
         let owner = try $TimerOwner.resolve(id: try input.reached.id(on: context.system), using: context.system)
-        try await Call.asWork(of: input.owner) {
+        try await CallChain.asWork(of: input.owner) {
             try await owner.timerFired(input, run: context.workflowID)
         }
         return DurableVoid()

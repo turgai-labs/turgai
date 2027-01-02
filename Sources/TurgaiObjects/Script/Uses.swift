@@ -41,6 +41,11 @@ public struct Uses: Codable, Sendable, Equatable {
     /// The namespace of the tools object code calls: `Tools.Http.send`.
     public static let tools = "Tools"
 
+    /// The types that are the one of their kind: each answers on its type, with no id.
+    public var only: Set<String> {
+        Set(interface.actors(events: []).filter(\.answersOnType).map(\.name))
+    }
+
     /// The types whose values are other objects: the actors the module declares, and any object.
     public var objectTypes: Set<String> {
         Set(interface.actors(events: []).map(\.name)).union([Self.anyObject])
@@ -55,13 +60,17 @@ extension Uses {
     public struct Object: Sendable {
         public let description: ObjectDescription
         public let publishes: Bool
+        /// Whether it's the one of its kind where it is, as a built-in object is: code names no id
+        /// for it, and calls what it does on its type, `Search.web(query:)`.
+        public let only: Bool
 
         /// The type code reaches it as: the one it says it is.
         public var type: String { description.type }
 
-        public init(description: ObjectDescription, publishes: Bool) {
+        public init(description: ObjectDescription, publishes: Bool, only: Bool = false) {
             self.description = description
             self.publishes = publishes
+            self.only = only
         }
     }
 
@@ -103,6 +112,12 @@ extension Uses {
                 lines.append(
                     "    func \(ActionKeys.baseName(of: name))(\(written(parameters))) async throws"
                         + (output.flatMap { $0 }.map { " -> \($0)" } ?? ""))
+                // The one of its kind answers on its type too, with no object to name: `Search.web(query:)`.
+                if object.only {
+                    lines.append(
+                        "    static func \(ActionKeys.baseName(of: name))(\(written(parameters))) async throws"
+                            + (output.flatMap { $0 }.map { " -> \($0)" } ?? ""))
+                }
                 if let input = action.input { schemas.append(input) }
                 if let output = action.output { schemas.append(output) }
             }

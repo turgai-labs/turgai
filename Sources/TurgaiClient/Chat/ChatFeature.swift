@@ -222,7 +222,8 @@ package struct ChatFeature {
                     turn: posted || message.asking != nil ? Turn.Link.none : nil,
                     // What it asks waits while it has its buttons.
                     asks: message.buttons.isEmpty ? nil : message.asking?.id,
-                    answered: message.answered.map(words))
+                    // How what it asked ended: answered, or closed with no answer.
+                    answered: message.answered.map(words) ?? message.closed?.words)
             }
         }
 
@@ -268,6 +269,7 @@ package struct ChatFeature {
                 case .always: "Always allowed"
                 case .everyone: "Allowed for everyone"
                 case .no: "Denied"
+                case .never: "Never allowed"
                 }
             let who =
                 answered.by.id == you
@@ -937,6 +939,17 @@ package struct ChatFeature {
                 id: asked.id, text: asked.text, author: asked.author, to: asked.to, replyingTo: asked.replyingTo,
                 asking: asked.asking, answered: RequestAnswer(answer, by: by), seenBy: asked.seenBy, at: asked.at)
             open.history = .loaded(history)
+        case .closed(_, let request, let closing):
+            // Closed with no answer, as when what it was for is gone: the message that asked it has
+            // no buttons any more, and says why.
+            guard case .loaded(var history) = open.history,
+                let index = history.messages.firstIndex(where: { $0.asking?.id == request })
+            else { break }
+            let asked = history.messages[index]
+            history.messages[index] = Message(
+                id: asked.id, text: asked.text, author: asked.author, to: asked.to, replyingTo: asked.replyingTo,
+                asking: asked.asking, closed: closing, seenBy: asked.seenBy, at: asked.at)
+            open.history = .loaded(history)
         case .status, .seen:
             break
         case .notice(_, let error):
@@ -1146,7 +1159,7 @@ extension LiveEvent {
     package var conversationID: ConversationID? {
         switch payload {
         case .message(let id, _), .frame(let id, _, _, _), .status(let id, _, _),
-            .withdrawn(let id, _), .seen(let id, _, _), .settled(let id, _, _, _),
+            .withdrawn(let id, _), .seen(let id, _, _), .settled(let id, _, _, _), .closed(let id, _, _),
             .conversationLeft(let id), .conversationDeleted(let id):
             id
         case .notice(let id, _):

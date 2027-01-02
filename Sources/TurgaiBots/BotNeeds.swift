@@ -23,9 +23,6 @@ public protocol BotRoom: DistributedActor, Codable where ActorSystem == ClusterS
 public protocol BotAccess: DistributedActor where ActorSystem == ClusterSystem {
     /// The scope of work that starts for `asker`, as it starts.
     distributed func opening(scopeOf asker: Party) async throws -> CallScope
-    /// Whoever the current chain is on behalf of needing exactly `request`, which their scope didn't
-    /// allow: the request it opens, when it opens one.
-    distributed func needed(_ request: ExactRequest) async throws -> AccessRequest?
     /// Whether `bot` is its main bot, who answers what's said to no one in particular.
     distributed func isMain(_ bot: Role) async throws -> Bool
 }

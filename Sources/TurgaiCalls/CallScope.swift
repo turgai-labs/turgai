@@ -113,55 +113,43 @@ public struct Permissions: Hashable, Codable, Sendable {
 }
 
 /// Who a piece of work is for, and what they may do: whoever asked, one of a space's people or one
-/// of its own actors, in that space, with what they may do there, the groups they're in, and the
-/// exact requests it shares with them, as the space says when the work starts. Everything the work
-/// calls has them, and nothing keeps them after it.
+/// of its own actors, in that space, with what they may do there, the groups they're in, and what
+/// the space allows them whatever the work goes through, as the space says when the work starts.
+/// Everything the work calls has them, and nothing keeps them after it.
 public struct CallScope: Hashable, Codable, Sendable {
     public let asker: Party
     public let space: SpaceAddress
     public let permissions: Permissions
     /// The groups they're in, whom what's shared with a group reaches: an admin is in every one.
     public let groups: Set<GroupID>
-    /// What's shared with them besides what they may do: each grant, whatever request it covers.
+    /// What's allowed them besides what they may do, whatever their work goes through: each grant,
+    /// whatever request it covers.
     public let granted: Set<Grant>
-    /// The exact requests allowed them once, for this scope.
-    public let allowedOnce: Set<ExactRequest>
 
     /// The person who asked, when a person did.
     public var person: UserAddress? { asker.person }
 
     public init(
         _ person: UserAddress, in space: SpaceAddress, may permissions: Permissions, groups: Set<GroupID>,
-        granted: Set<Grant>, allowedOnce: Set<ExactRequest>
+        granted: Set<Grant>
     ) {
-        self.init(
-            .person(person), in: space, may: permissions, groups: groups, granted: granted, allowedOnce: allowedOnce)
+        self.init(.person(person), in: space, may: permissions, groups: groups, granted: granted)
     }
 
     public init(
         _ asker: Party, in space: SpaceAddress, may permissions: Permissions, groups: Set<GroupID>,
-        granted: Set<Grant>, allowedOnce: Set<ExactRequest>
+        granted: Set<Grant>
     ) {
         self.asker = asker
         self.space = space
         self.permissions = permissions
         self.groups = groups
         self.granted = granted
-        self.allowedOnce = allowedOnce
     }
 
-    /// Whether exactly `request` runs in this scope: anyone's who may run any, anyone's a grant
-    /// shared with them covers, and anyone's allowed it once.
-    /// The same, with `requests` allowed once besides: what a call that waited for them has when
-    /// they're allowed once.
-    public func allowingOnce(_ requests: Set<ExactRequest>) -> CallScope {
-        CallScope(
-            asker, in: space, may: permissions, groups: groups, granted: granted,
-            allowedOnce: allowedOnce.union(requests))
-    }
-
-    public func allows(_ request: ExactRequest) -> Bool {
-        permissions.requests == .runAny || granted.contains(Grant(covering: request))
-            || allowedOnce.contains(request)
+    /// Whether exactly `request` runs in this scope, whatever the work goes through: anyone's who
+    /// may run any, and anyone's a grant allowed them covers.
+    public func allows(_ request: Action) -> Bool {
+        permissions.requests == .runAny || granted.contains { $0.covers(request) }
     }
 }

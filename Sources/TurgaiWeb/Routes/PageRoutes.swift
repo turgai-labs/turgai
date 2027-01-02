@@ -81,7 +81,7 @@ extension TurgaiMainWebApp {
         ) async throws -> Answer? {
             guard let chain = try await chain(of: asking) else { return nil }
             do {
-                return try await CallChain.$current.withValue(chain) { try await ask(asking.page) }
+                return try await chain.asking { try await ask(asking.page) }
             } catch is NotAPage { return nil } catch is NotAllowed { return nil } catch is DynamicObjectError {
                 return nil
             }
@@ -123,7 +123,7 @@ extension TurgaiMainWebApp {
                 headers: [.contentType: "text/event-stream", .cacheControl: "no-cache"],
                 body: ResponseBody { writer in
                     // Read for whoever opened it, as their space said they may then.
-                    try await CallChain.$current.withValue(chain) {
+                    try await chain.asking {
                         // The layout as it is now, then each other one it shows after a change,
                         // until it's removed or the browser goes away. Observed before it was
                         // first read, so no change after that is missed.
@@ -162,11 +162,17 @@ extension TurgaiMainWebApp {
             } catch {
                 return Response(status: .badRequest)
             }
-            guard let taken = try await answer(asking, { try await Page.act(event, at: path, on: version, of: $0) })
-            else {
-                return Response(status: .notFound)
+            do {
+                guard
+                    let taken = try await answer(asking, { try await Page.act(event, at: path, on: version, of: $0) })
+                else {
+                    return Response(status: .notFound)
+                }
+                return Response(status: taken ? .noContent : .conflict)
+            } catch where DynamicObject.pending(in: error) != nil {
+                // Whoever decides was asked whether it may be done: neither done nor refused.
+                return Response(status: .accepted)
             }
-            return Response(status: taken ? .noContent : .conflict)
         }
     }
 

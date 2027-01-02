@@ -232,11 +232,14 @@ public struct Message: Hashable, Codable, Sendable {
     /// What it answers: none for something new.
     public let replyingTo: [MessageID]
     /// What it asks its space's admins for, which they answer with buttons: none for most.
-    public let asking: AccessRequest?
+    public let asking: Request.Asked?
     /// Its buttons: none for most.
     public let actions: [MessageAction]
     /// How what it asks was answered, and by whom: none while it waits, or asks nothing.
     public let answered: MessageAnswer?
+    /// Why what it asks closed with no answer: none while it waits, once it's answered, or when
+    /// it asks nothing.
+    public let closed: Request.Closing?
     /// The follower it came through, which shows it already: none from its writer's own apps.
     public let through: VirtualActorID?
     /// What was so when it was said.
@@ -246,12 +249,13 @@ public struct Message: Hashable, Codable, Sendable {
     public init(
         id: MessageID = MessageID(), channelMessageID: ChannelMessageID? = nil, conversationID: ConversationID,
         by speaker: Speaker, author: MessageAuthor? = nil, text: String, attachments: [Attachment] = [], at: Date,
-        to: Set<Participant> = [], replyingTo: [MessageID] = [], asking: AccessRequest? = nil,
-        actions: [MessageAction] = [], answered: MessageAnswer? = nil, through: VirtualActorID? = nil,
-        context: [MessageFact] = [], kind: MessageKind = .written
+        to: Set<Participant> = [], replyingTo: [MessageID] = [], asking: Request.Asked? = nil,
+        actions: [MessageAction] = [], answered: MessageAnswer? = nil, closed: Request.Closing? = nil,
+        through: VirtualActorID? = nil, context: [MessageFact] = [], kind: MessageKind = .written
     ) {
         self.kind = kind
         self.answered = answered
+        self.closed = closed
         self.id = id
         self.channelMessageID = channelMessageID
         self.conversationID = conversationID
@@ -386,7 +390,9 @@ public enum ConversationEvent: Codable, Sendable, Equatable {
     /// `participant` read the message `message`.
     case seen(MessageID, by: Participant, at: Date)
     /// An admin answered what a message in it asked: its buttons go, and whoever asked goes on.
-    case settled(AccessRequest, AccessAnswer, by: Person)
+    case settled(Request.Asked, Request.Answer, by: Person)
+    /// What a message in it asked closed with no answer: its buttons go.
+    case closed(Request.ID, Request.Closing)
     /// One of those following it took the message `message`.
     case delivered(MessageID)
     case reset
@@ -466,6 +472,11 @@ public struct ConversationState: Hashable, Codable, Sendable {
             guard let index = messages.firstIndex(where: { $0.asking?.id == request.id }) else { return }
             messages[index] = messages[index].settled(MessageAnswer(answer, by: person))
 
+        case .closed(let request, let closing):
+            // What asked for it has no buttons any more, and says why.
+            guard let index = messages.firstIndex(where: { $0.asking?.id == request }) else { return }
+            messages[index] = messages[index].closed(closing)
+
         case .delivered(let message):
             undelivered.removeAll { $0 == message }
 
@@ -542,9 +553,15 @@ public struct ConversationState: Hashable, Codable, Sendable {
 
     /// `answer`, an admin's to `request`, which a message in it asked: none when it's not one of
     /// its messages' asks, or was answered already.
-    public func settling(_ request: AccessRequest, _ answer: AccessAnswer, by person: Person) -> [ConversationEvent] {
+    public func settling(_ request: Request.Asked, _ answer: Request.Answer, by person: Person) -> [ConversationEvent] {
         messages.contains { $0.asking?.id == request.id && !$0.actions.isEmpty }
             ? [.settled(request, answer, by: person)] : []
+    }
+
+    /// `request`, which a message in it asked, closed with no answer, as `closing` says: none when
+    /// it's not one of its messages' asks, or has no buttons any more.
+    public func closing(_ request: Request.ID, as closing: Request.Closing) -> [ConversationEvent] {
+        messages.contains { $0.asking?.id == request && !$0.actions.isEmpty } ? [.closed(request, closing)] : []
     }
 
     /// It deleted by `person`, one of its people: by the only one in it, or by someone its space
@@ -626,14 +643,22 @@ extension Message {
             text: text, attachments: attachments, at: at, to: to, replyingTo: replyingTo, asking: asking,
             actions: [], answered: answered, through: through, context: context, kind: kind)
     }
+
+    /// It, its ask closed with no answer, as `closing` says: no buttons any more.
+    func closed(_ closing: Request.Closing) -> Message {
+        Message(
+            id: id, channelMessageID: channelMessageID, conversationID: conversationID, by: by, author: author,
+            text: text, attachments: attachments, at: at, to: to, replyingTo: replyingTo, asking: asking,
+            actions: [], closed: closing, through: through, context: context, kind: kind)
+    }
 }
 
 /// How what a message asks was answered, and by whom.
 public struct MessageAnswer: Hashable, Codable, Sendable {
-    public let answer: AccessAnswer
+    public let answer: Request.Answer
     public let by: Person
 
-    public init(_ answer: AccessAnswer, by person: Person) {
+    public init(_ answer: Request.Answer, by person: Person) {
         self.answer = answer
         self.by = person
     }
@@ -649,7 +674,9 @@ public enum OutboundEvent: Hashable, Codable, Sendable {
     /// `participant` read the message `message`.
     case seen(conversationID: ConversationID, MessageID, by: Participant)
     /// An admin answered what a message in it asked: its buttons go, and whoever asked goes on.
-    case settled(conversationID: ConversationID, AccessRequest, AccessAnswer, by: Person)
+    case settled(conversationID: ConversationID, Request.Asked, Request.Answer, by: Person)
+    /// What a message in it asked closed with no answer: its buttons go.
+    case closed(conversationID: ConversationID, Request.Asked, Request.Closing)
     /// One of its people asked everyone in it to stop what they're doing.
     case stopped(conversationID: ConversationID, by: Person)
     /// Someone is in it now.
@@ -668,7 +695,7 @@ extension OutboundEvent {
         switch self {
         case .said(let message): message.conversationID
         case .frame(let conversation, _, _, _, _), .withdrawn(let conversation, _, _, _), .seen(let conversation, _, _),
-            .settled(let conversation, _, _, _), .stopped(let conversation, _),
+            .settled(let conversation, _, _, _), .closed(let conversation, _, _), .stopped(let conversation, _),
             .joined(let conversation, _), .left(let conversation, _), .reset(let conversation),
             .deleted(let conversation):
             conversation

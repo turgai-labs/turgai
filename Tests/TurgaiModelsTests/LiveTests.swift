@@ -124,7 +124,7 @@ struct LiveTests {
         // A join answers with what its topic is now.
         let remembered = LiveEvent(payload: .memory(memory))
         for reply in [
-            LiveResponse.ok, .memory(memory), .joined(remembered), .failed(ChatError(code: "push_failed", message: "No")),
+            LiveResponse.ok, .memory(memory), .joined(remembered), .asked(UUID()), .failed(ChatError(code: "push_failed", message: "No")),
             .messages(
                 MessagePage(
                     messages: [Message(id: MessageID(), text: "hi", at: Date(timeIntervalSince1970: 1))],
@@ -216,6 +216,10 @@ struct LiveTests {
             ),
             (.pageFailed(space: family, page: menu, reason: "two pieces are called order"), "page.failed"),
             (.pageRemoved(space: family, page: menu), "page.removed"),
+            (
+                .closed(conversationID: ConversationID(rawValue: "c"), requestID: UUID(), closing: .withdrawn),
+                "closed"
+            ),
         ] {
             let event = LiveEvent(payload: payload)
             #expect(try JSONDecoder().decode(LiveEvent.self, from: JSONEncoder().encode(event)) == event)

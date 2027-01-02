@@ -73,7 +73,8 @@ extension WebSocketClient {
     /// `request` done: throws when it wasn't.
     package func perform(_ request: LiveRequest) async throws {
         switch try await self.request(request) {
-        case .ok, .joined: return
+        // Asked of whoever decides, it shows among what's asked: nothing failed.
+        case .ok, .joined, .asked: return
         case .failed(let error): throw LiveSocketError.failed(error)
         case .memory, .messages: throw LiveSocketError.refused
         }
@@ -86,7 +87,7 @@ extension WebSocketClient {
         switch try await request(.messages(in: conversation, of: space, before: before)) {
         case .messages(let page): return page
         case .failed(let error): throw LiveSocketError.failed(error)
-        case .ok, .joined, .memory: throw LiveSocketError.refused
+        case .ok, .joined, .memory, .asked: throw LiveSocketError.refused
         }
     }
 
@@ -97,7 +98,7 @@ extension WebSocketClient {
         case .joined(let now): return now
         case .ok: return nil
         case .failed(let error): throw LiveSocketError.failed(error)
-        case .memory, .messages: throw LiveSocketError.refused
+        case .memory, .messages, .asked: throw LiveSocketError.refused
         }
     }
 

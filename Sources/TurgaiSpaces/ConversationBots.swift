@@ -158,10 +158,6 @@ extension Conversation: BotRoom {
             return
         case .read(let message):
             said = .seen(MessageID(rawValue: message))
-        case .asked(let request):
-            // Named after the request, so what it goes on from once it's answered replies to it.
-            said = .message(
-                Said(id: MessageID(rawValue: request.id.rawValue), text: Self.words(asking: request), asking: request))
         case .notice(let text):
             said = .message(Said(text: text))
         case .replied(let reply):
@@ -188,11 +184,6 @@ extension Conversation: BotRoom {
     /// it's said, each time it gives it.
     private static func answer(to round: Round.ID, by bot: ConversationBot) async throws -> MessageID {
         MessageID(rawValue: turgaiDeterministicUUID("answer:\(try await bot.participant):\(round.rawValue)"))
-    }
-
-    /// What a bot asking for `request` says.
-    private static func words(asking request: AccessRequest) -> String {
-        request.words
     }
 
     /// What a bot that couldn't answer, as `reason` says, says: nothing when it was stopped.
@@ -235,13 +226,6 @@ extension ConversationBot: ConversationParticipant {
                 Round(
                     id: Round.ID(rawValue: message.id.rawValue), opening: .said(Round.Message(message)),
                     behalf: .person(UserAddress(person.id))))
-        case .settled(_, let request, let answer, _):
-            // Its own when it asked for it: it goes on from the answer, replying to what asked.
-            guard asked(request.id) else { break }
-            try await take(
-                Round(
-                    id: Round.ID(rawValue: request.id.rawValue), opening: .answered(request, answer),
-                    behalf: request.by))
         case .reset:
             try await stop(.emptied)
         case .stopped:
@@ -266,7 +250,8 @@ extension ConversationBot: ConversationParticipant {
             }
         case .withdrawn(_, _, _, .person(let person)):
             try await heardAll(by: .person(UserAddress(person.id)))
-        case .said, .frame, .withdrawn, .seen, .joined, .left:
+        case .said, .frame, .withdrawn, .seen, .joined, .left, .settled, .closed:
+            // An answer to what its turn asked for, its space's requests tell it themselves.
             break
         }
         return .read

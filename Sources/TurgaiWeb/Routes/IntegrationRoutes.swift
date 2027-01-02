@@ -62,7 +62,7 @@ extension TurgaiMainWebApp {
             var items: [IntegrationListItem] = []
             let scope = try await space.scope(of: .account(user.id))
             for integration in try await space.integrations(for: .account(user.id)) {
-                let status = try await CallChain.$current.withValue(.start(scope, in: nil)) {
+                let status = try await CallChain.asking(scope, in: nil) {
                     try await IntegrationRun.of(integration.id, in: listing.id, on: system).status
                 }
                 items.append(

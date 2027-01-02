@@ -134,6 +134,7 @@ let package = Package(
             name: "TurgaiCalls",
             dependencies: [
                 "TurgaiEssentials",
+                .product(name: "ScopedEffect", package: "hail"),
                 .product(name: "AttributedCalls", package: "cluster-attributed-calls"),
                 .product(name: "DistributedCluster", package: "swift-distributed-actors"),
                 .product(name: "VirtualActors", package: "cluster-virtual-actors"),

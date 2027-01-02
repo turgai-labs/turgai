@@ -8,14 +8,18 @@ public struct BuiltIn: Sendable {
     /// Its objects in a space, started there.
     let objects: @Sendable (SpaceID, DynamicObjects, ClusterSystem) async throws -> [DiscoverableObject]
 
-    /// Every built-in there is, in the order they're offered. Weather is left out for now, so an
-    /// object wrapping a weather API can be written without the built-in answering instead.
+    /// Every built-in there is, in the order they're offered.
     public static let all: [BuiltIn] = [
         BuiltIn { space, _, system in
             [try DiscoverableObject.resolve(id: try await Scheduler.of(space, on: system).id, using: system)]
         },
         BuiltIn { space, _, system in
             [try DiscoverableObject.resolve(id: try await Timers.of(space, on: system).id, using: system)]
+        },
+        // Only where the node has a search to go through.
+        BuiltIn { space, _, system in
+            guard system.searchBackend != nil else { return [] }
+            return [try DiscoverableObject.resolve(id: try await Search.of(space, on: system).id, using: system)]
         },
     ]
 
@@ -27,6 +31,8 @@ public struct BuiltIn: Sendable {
         for builtIn in all {
             for object in try await builtIn.objects(space, objects, system) {
                 guard let virtual = object.id.virtualActorID else { continue }
+                // Checked in where made objects are, where code finds it by its name, as agents are.
+                await system.receptionist.checkIn(object, with: .virtualObjects(in: space.address))
                 let description = try await object.describe()
                 entries.append(
                     ObjectEntry(

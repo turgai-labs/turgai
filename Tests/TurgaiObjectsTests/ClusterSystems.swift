@@ -1,5 +1,6 @@
 import DiscoverableActors
 import DistributedCluster
+import DurableWorkflows
 import EventSourcing
 import Foundation
 import Hail
@@ -33,8 +34,17 @@ func withClusterSystem<Result>(
         if settings.plugins[RunningActors.pluginKey] == nil {
             settings.plugins.install(plugin: RunningActors(recovering: []))
         }
+        // Whoever's work stopped for a request is told how it ended by a workflow, as on the server.
+        if settings.plugins[DurableWorkflowsPlugin.pluginKey] == nil {
+            settings.plugins.install(plugin: DurableWorkflowsPlugin())
+        }
     }
     let virtualNode = hostsVirtualActors ? await VirtualNode(actorSystem: system, tags: HailNodeTags.current) : nil
+    let telling =
+        hostsVirtualActors
+        ? await DurableActivityDispatchWorker<TellOutcomeWorkflow>(actorSystem: system, activities: TellOutcomeActivities())
+        : nil
+    defer { _ = telling }
     let result: Result
     do {
         if let other {

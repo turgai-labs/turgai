@@ -28,8 +28,6 @@ struct Answering: Equatable, Sendable {
         case remember(Round.Message, by: Party, answered: String)
         /// Names its room from what was said and answered, if it has no title.
         case name(after: Round.Message, answered: String)
-        /// Asks for exactly what a turn's scope didn't allow.
-        case ask(ExactRequest)
         /// Gives its agent nothing more: every round has ended, and the agent is idle.
         case finish
     }
@@ -121,8 +119,7 @@ struct Answering: Equatable, Sendable {
     /// What the bot does about `update`, one thing its agent did. What the agent was given says
     /// which rounds a turn answers; its reply, or its failure, ends them all; the rest is shown
     /// under the turn's first round. Once the agent is idle and no round is open, it's finished.
-    /// Refused when a call's refusal carries a request that doesn't read.
-    mutating func saw<Answer: BotAnswer>(_ update: AgentRunUpdate<Answer>) throws -> [Effect] {
+    mutating func saw<Answer: BotAnswer>(_ update: AgentRunUpdate<Answer>) -> [Effect] {
         switch update.event {
         case .received(let input, let at):
             guard let round = input.id.flatMap(Round.ID.init) else { return [] }
@@ -195,7 +192,7 @@ struct Answering: Equatable, Sendable {
             .toolRequested, .toolCompleted, .status, .reasoning:
             guard let round = turns[update.turn]?.rounds.first else { return [] }
             showing = update.turn
-            return try HailRunMapper.map(update).flatMap { follow($0, of: update.turn, as: round) }
+            return HailRunMapper.map(update).flatMap { follow($0, of: update.turn, as: round) }
         }
     }
 
@@ -223,8 +220,6 @@ struct Answering: Equatable, Sendable {
         case .replyWithdrawn:
             // What it was writing goes, and its next reply starts again, as its first did.
             return [.tell(.progress(round, .withdrawn))] + phase(.thinking, of: turn, as: round)
-        case .needed(let request):
-            return [.ask(request)]
         case .started, .completed:
             return []
         }

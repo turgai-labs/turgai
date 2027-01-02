@@ -28,95 +28,103 @@ public struct WebSearchResult: Sendable, Hashable, Codable {
     }
 }
 
-/// The search backend behind ``Search``. The choice is made at
-/// composition time — from Turgai's environment configuration — never by the
-/// model: the tool's model-facing schema is identical for every backend.
+/// A page of the web, read for someone: where it is, its title, and what it says.
+@Describable
+public struct WebPage: Sendable, Hashable, Codable {
+    /// Where it is.
+    public let url: URL
+    /// Its title, when it has one.
+    public let title: String
+    /// What it says, as text.
+    public let text: String
+
+    public init(url: URL, title: String, text: String) {
+        self.url = url
+        self.title = title
+        self.text = text
+    }
+}
+
+/// What searches the web for ``Search``, and reads its pages: an engine of one's own, or a
+/// search API. The choice is the node's, from Turgai's configuration: with none, a node has no
+/// search.
 public enum WebSearchBackend: Sendable, Hashable {
-    /// DuckDuckGo's HTML endpoint: keyless and zero-config, but fragile —
-    /// it rate-limits and drops programmatic clients.
-    case duckDuckGo
-    /// A self-hosted SearXNG metasearch instance, queried through its JSON API.
+    /// A self-hosted SearXNG metasearch instance, queried through its JSON API. It finds pages;
+    /// reading one is fetching it.
     case searxng(baseURL: URL)
-    /// Ollama's hosted web search API.
+    /// Ollama's hosted web search API, which both searches and reads a page.
     case ollama(baseURL: URL, apiKey: String)
 
     private static let userAgent = "Turgai/1.0 (+https://github.com/akbashev/turgai)"
 
     func searchEffect(for query: String) throws -> NetworkEffect {
         switch self {
-        case .duckDuckGo:
-            var components = URLComponents(string: "https://html.duckduckgo.com/html/")!
-            components.queryItems = [
-                URLQueryItem(name: "q", value: query),
-                URLQueryItem(name: "kl", value: "wt-wt"),
-            ]
-            guard let url = components.url else {
-                throw Search.Error.invalidURL
-            }
-            return NetworkEffect(
-                host: "html.duckduckgo.com",
-                operation: "search",
-                request: NetworkRequest(
-                    url: url.absoluteString,
-                    headers: [
-                        "User-Agent": Self.userAgent,
-                        "Accept": "text/html",
-                    ],
-                    maximumResponseBytes: maximumSearchResponseBytes
-                )
-            )
         case .searxng(let baseURL):
             var components = try Self.components(appendingPath: "search", to: baseURL)
             components.queryItems = [
                 URLQueryItem(name: "q", value: query),
                 URLQueryItem(name: "format", value: "json"),
             ]
-            guard let url = components.url else {
-                throw Search.Error.invalidURL
-            }
+            guard let url = components.url else { throw SearchError.invalidURL }
             return NetworkEffect(
-                host: components.host ?? "searxng",
-                operation: "search",
+                host: components.host ?? "searxng", operation: "search",
                 request: NetworkRequest(
-                    url: url.absoluteString,
-                    headers: [
-                        "User-Agent": Self.userAgent,
-                        "Accept": "application/json",
-                    ],
-                    maximumResponseBytes: maximumSearchResponseBytes
-                )
-            )
+                    url: url.absoluteString, headers: ["User-Agent": Self.userAgent, "Accept": "application/json"],
+                    maximumResponseBytes: maximumSearchResponseBytes))
         case .ollama(let baseURL, let apiKey):
-            let components = try Self.components(appendingPath: "api/web_search", to: baseURL)
-            guard let url = components.url else {
-                throw Search.Error.invalidURL
-            }
-            let body = try JSONEncoder().encode(["query": query])
-            return NetworkEffect(
-                host: components.host ?? "ollama",
-                operation: "search",
-                request: NetworkRequest(
-                    url: url.absoluteString,
-                    method: "POST",
-                    headers: [
-                        "User-Agent": Self.userAgent,
-                        "Authorization": "Bearer \(apiKey)",
-                        "Content-Type": "application/json",
-                        "Accept": "application/json",
-                    ],
-                    body: body,
-                    maximumResponseBytes: maximumSearchResponseBytes
-                )
-            )
+            return try Self.asking(baseURL, "api/web_search", ["query": query], key: apiKey, operation: "search")
         }
     }
 
-    func parseSearchResults(_ body: String) throws -> [WebSearchResult] {
+    /// The request that reads the page at `url`: asked of the API, when it reads pages, or else
+    /// made of the page itself.
+    func readEffect(for url: URL) throws -> NetworkEffect {
         switch self {
-        case .duckDuckGo:
-            return try parseDuckDuckGoResults(body)
-        case .searxng, .ollama:
-            return try parseJSONResults(body)
+        case .searxng:
+            NetworkEffect(
+                host: url.host ?? "", operation: "read",
+                request: NetworkRequest(
+                    url: url.absoluteString, headers: ["User-Agent": Self.userAgent, "Accept": "text/html,*/*"],
+                    maximumResponseBytes: maximumSearchResponseBytes))
+        case .ollama(let baseURL, let apiKey):
+            try Self.asking(baseURL, "api/web_fetch", ["url": url.absoluteString], key: apiKey, operation: "read")
+        }
+    }
+
+    /// A request to Ollama's API at `path`, with `body` as JSON and its key.
+    private static func asking(
+        _ baseURL: URL, _ path: String, _ body: [String: String], key: String, operation: String
+    ) throws -> NetworkEffect {
+        let components = try Self.components(appendingPath: path, to: baseURL)
+        guard let url = components.url else { throw SearchError.invalidURL }
+        return NetworkEffect(
+            host: components.host ?? "ollama", operation: operation,
+            request: NetworkRequest(
+                url: url.absoluteString, method: "POST",
+                headers: [
+                    "User-Agent": Self.userAgent, "Authorization": "Bearer \(key)",
+                    "Content-Type": "application/json", "Accept": "application/json",
+                ],
+                body: try JSONEncoder().encode(body), maximumResponseBytes: maximumSearchResponseBytes))
+    }
+
+    func parseSearchResults(_ body: String) throws -> [WebSearchResult] {
+        try parseJSONResults(body)
+    }
+
+    /// The page at `url`, from what reading it answered: as the API writes a page, or as HTML.
+    func parsePage(_ body: String, at url: URL) throws -> WebPage {
+        switch self {
+        case .searxng:
+            return WebPage(url: url, title: SearchHTML.title(body) ?? "", text: SearchHTML.text(body))
+        case .ollama:
+            struct Read: Decodable {
+                let title: String?
+                let content: String?
+            }
+            guard let data = body.data(using: .utf8), let read = try? JSONDecoder().decode(Read.self, from: data)
+            else { throw SearchError.invalidResponse }
+            return WebPage(url: url, title: read.title ?? "", text: read.content ?? "")
         }
     }
 
@@ -125,7 +133,7 @@ public enum WebSearchBackend: Sendable, Hashable {
         to baseURL: URL
     ) throws -> URLComponents {
         guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
-            throw Search.Error.invalidURL
+            throw SearchError.invalidURL
         }
         let basePath = components.path.trimmed(while: { $0 == "/" })
         components.path =
@@ -134,51 +142,6 @@ public enum WebSearchBackend: Sendable, Hashable {
             .filter { !$0.isEmpty }
             .joined(separator: "/")
         return components
-    }
-
-    // MARK: - DuckDuckGo (HTML scraping)
-
-    /// The results on DuckDuckGo's page. Its puzzle asking to prove a person searched, in place
-    /// of results, is a refusal: never no results.
-    private func parseDuckDuckGoResults(_ html: String) throws -> [WebSearchResult] {
-        guard !html.contains("anomaly-modal") else { throw Search.Error.refused }
-        let links = SearchHTML.captures(
-            in: html,
-            matching: #/(?is)<a[^>]*class=["'][^"']*result__a[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>(.*?)</a>/#)
-        let snippets = SearchHTML.captures(
-            in: html, matching: #/(?is)<a[^>]*class=["'][^"']*result__snippet[^"']*["'][^>]*>(.*?)</a>/#)
-
-        return links.enumerated().compactMap { index, capture in
-            // Each capture is [whole match, href, inner text]; the whole
-            // match is not part of the result. Snippets pair positionally:
-            // DuckDuckGo emits one snippet anchor per result anchor.
-            guard capture.count >= 3,
-                let url = URL(string: duckDuckGoResultURL(from: capture[1]))
-            else {
-                return nil
-            }
-            let title = SearchHTML.text(capture[2])
-            let snippet =
-                index < snippets.count && snippets[index].count >= 2
-                ? SearchHTML.text(snippets[index][1])
-                : ""
-            return WebSearchResult(title: title, url: url, snippet: snippet)
-        }
-    }
-
-    private func duckDuckGoResultURL(from href: String) -> String {
-        guard let url = URL(string: href), href.hasPrefix("/") else {
-            return SearchHTML.decodeEntities(href)
-        }
-        if let encoded = URLComponents(url: url, resolvingAgainstBaseURL: true)?
-            .queryItems?
-            .first(where: { $0.name == "uddg" })?
-            .value,
-            let decoded = encoded.percentDecoded
-        {
-            return decoded
-        }
-        return "https://html.duckduckgo.com\(href)"
     }
 
     // MARK: - JSON backends (SearXNG, Ollama)
@@ -195,13 +158,13 @@ public enum WebSearchBackend: Sendable, Hashable {
 
     private func parseJSONResults(_ body: String) throws -> [WebSearchResult] {
         guard let data = body.data(using: .utf8) else {
-            throw Search.Error.invalidUTF8
+            throw SearchError.invalidUTF8
         }
         let envelope: JSONResultEnvelope
         do {
             envelope = try JSONDecoder().decode(JSONResultEnvelope.self, from: data)
         } catch {
-            throw Search.Error.invalidResponse
+            throw SearchError.invalidResponse
         }
         return envelope.results.compactMap { entry in
             guard let url = entry.url.flatMap(URL.init(string:)) else { return nil }
@@ -472,82 +435,24 @@ enum SearchHTML {
     }
 }
 
-/// Searching: the public web, for now. Each search is a ``SearchWebEffect``, whose network request
-/// the authority decides on, with the results it found, bounded and in plain text.
-@Tool(
-    "search",
-    description: "Search the public web."
-)
-public struct Search: Sendable {
-    public enum Error: Swift.Error, Equatable, Sendable {
-        case invalidURL
-        case invalidResponse
-        case httpStatus(Int)
-        case invalidUTF8
-        /// The search engine wouldn't search: it asked to prove a person is searching.
-        case refused
-    }
-
-    private static let maximumSearchResults = 5
-    private static let maximumSnippetCharacters = 320
-    private static let maximumSearchOutputCharacters = 1_200
-
-    private let backend: WebSearchBackend
-
-    public init(backend: WebSearchBackend = .duckDuckGo) {
-        self.backend = backend
-    }
-
-    @Command(
-        "web",
-        description: "Search the public web."
-    )
-    public func web(_ search: WebSearch) throws -> SearchWebEffect {
-        try SearchWebEffect(query: search.query, backend: backend)
-    }
-
-    /// The results, each with its title, its URL and its snippet.
-    public func render(_ found: WebSearchFound) -> ToolOutput {
-        .text(Self.searchResult(query: found.query, results: found.results))
-    }
-
-    static func searchResult(query: String, results: [WebSearchResult]) -> String {
-        guard !results.isEmpty else {
-            return "No web results found for: \(query)"
-        }
-
-        let output =
-            ([
-                "Web results for \"\(query)\":",
-                "Choose a result and get its page with http_send if the snippets are insufficient.",
-            ]
-            + results.prefix(Self.maximumSearchResults).enumerated().map { index, result in
-                "\(index + 1). \(bounded(result.title, to: 160))\nURL: \(bounded(result.url.absoluteString, to: 512))\n\(bounded(result.snippet, to: Self.maximumSnippetCharacters))"
-            }).joined(separator: "\n\n")
-        return bounded(output, to: Self.maximumSearchOutputCharacters)
-    }
-
-    private static func bounded(_ value: String, to maximumCharacters: Int) -> String {
-        let normalized = value.trimmed()
-        guard normalized.count > maximumCharacters else { return normalized }
-        guard maximumCharacters > 1 else { return String(normalized.prefix(maximumCharacters)) }
-        return String(normalized.prefix(maximumCharacters - 1)) + "…"
-    }
+/// Why searching, or reading a page, failed.
+public enum SearchError: Swift.Error, Equatable, Sendable {
+    case invalidURL
+    case invalidResponse
+    case httpStatus(Int)
+    case invalidUTF8
+    /// The node has no search configured.
+    case notConfigured
 }
 
-/// A search of the public web: what it's for.
-@Generable(description: "A search of the public web: what it's for.")
-@Describable
-public struct WebSearch: Sendable {
-    /// What to search for.
-    @Guide(description: "What to search for.")
-    public var query: String
-}
+/// One web search, asked for as itself: searching, wherever its backend is. What came back is read
+/// as the backend writes its results.
+public struct SearchWebEffect: CompositeScopedEffect, PlacedEffect, Sendable {
+    /// What it's asked for by: searching the web.
+    public static let asked = CommandName(tool: "search", command: "web")
 
-/// One web search: its one child is the backend's network request, which the authority decides
-/// on. What came back is read as the backend writes its results.
-public struct SearchWebEffect: CompositeScopedEffect, Sendable {
-    public let name = "search_web"
+    public let name = Self.asked.tool
+    public let does = Self.asked.command
     public let query: String
     public let backend: WebSearchBackend
     public let request: NetworkEffect
@@ -561,17 +466,56 @@ public struct SearchWebEffect: CompositeScopedEffect, Sendable {
         self.request = try backend.searchEffect(for: query)
     }
 
+    /// Nowhere in particular: what's searched is the web, wherever its backend is.
+    public var place: EffectPlace { EffectPlace(words: "search the web for \(query)") }
+
     public var childEffects: [any ScopedEffect] { [request] }
 
     public static func run(in token: borrowing EffectToken<SearchWebEffect>) async throws -> WebSearchFound {
         let configuration = token.withConfiguration { $0 }
-        let response = try await token.withChild(configuration.request) { networkToken in
+        let text = try await Self.answer(to: configuration.request, in: token)
+        return WebSearchFound(query: configuration.query, results: try configuration.backend.parseSearchResults(text))
+    }
+
+    /// What `request` answered, as text: refused for an answer that isn't a success, or is empty.
+    static func answer<Effect: ScopedEffect>(to request: NetworkEffect, in token: borrowing EffectToken<Effect>) async throws -> String {
+        let response = try await token.withChild(request) { networkToken in
             try await NetworkEffect.run(in: networkToken)
         }
-        guard (200..<300).contains(response.statusCode) else { throw Search.Error.httpStatus(response.statusCode) }
+        guard (200..<300).contains(response.statusCode) else { throw SearchError.httpStatus(response.statusCode) }
         let text = String(decoding: response.body, as: UTF8.self)
-        guard !text.isEmpty else { throw Search.Error.invalidUTF8 }
-        return WebSearchFound(query: configuration.query, results: try configuration.backend.parseSearchResults(text))
+        guard !text.isEmpty else { throw SearchError.invalidUTF8 }
+        return text
+    }
+}
+
+/// One page of the web read: it's asked for as a request to where the page is, whoever fetches it,
+/// so what a space says of that place is what's said of reading it.
+public struct WebReadEffect: CompositeScopedEffect, PlacedEffect, Sendable {
+    public let name = "search"
+    public let does = "read"
+    public let url: URL
+    public let backend: WebSearchBackend
+    public let request: NetworkEffect
+
+    public init(url written: String, backend: WebSearchBackend) throws {
+        guard let url = URL(string: written.trimmed()), let scheme = url.scheme?.lowercased(),
+            ["http", "https"].contains(scheme), url.host != nil
+        else { throw ToolError.invalidArgument("url", value: written) }
+        self.url = url
+        self.backend = backend
+        self.request = try backend.readEffect(for: url)
+    }
+
+    /// Where the page is: its host, with leave for good being for the host.
+    public var place: EffectPlace { NetworkRequest(url: url.absoluteString).place }
+
+    public var childEffects: [any ScopedEffect] { [request] }
+
+    public static func run(in token: borrowing EffectToken<WebReadEffect>) async throws -> WebPage {
+        let configuration = token.withConfiguration { $0 }
+        let text = try await SearchWebEffect.answer(to: configuration.request, in: token)
+        return try configuration.backend.parsePage(text, at: configuration.url)
     }
 }
 
@@ -584,15 +528,16 @@ public struct WebSearchFound: Sendable, Codable {
     public let results: [WebSearchResult]
 }
 
-extension Search.Error: CustomStringConvertible {
-    /// Why searching failed, as whoever searched reads it.
+extension SearchError: CustomStringConvertible {
+    /// Why it failed, as whoever searched reads it.
     public var description: String {
         switch self {
         case .invalidURL: "The search couldn't be asked for: its address isn't one."
-        case .invalidResponse: "The search engine answered with something that isn't results."
+        case .invalidResponse: "The search engine answered with something that isn't what was asked for."
         case .httpStatus(let status): "The search engine answered with HTTP \(status)."
         case .invalidUTF8: "The search engine's answer is empty or isn't text."
-        case .refused: "The search engine refused to search: it asked to prove a person is searching. Nothing was searched."
+        case .notConfigured: "This Turgai has no web search set up."
         }
     }
+
 }

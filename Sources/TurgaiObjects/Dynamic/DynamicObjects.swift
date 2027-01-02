@@ -210,6 +210,12 @@ public distributed actor DynamicObjects {
         return held
     }
 
+    /// Who may read and write the object `identity`, as its listing has it: none for one it doesn't
+    /// have.
+    public distributed func access(of identity: ObjectIdentity) -> Access? {
+        state.entries.first { $0.identity == identity }?.access
+    }
+
     /// The object `identity` changed who may read and write it: its listing follows, read from the
     /// object itself, which is what's true.
     distributed func accessChanged(_ identity: ObjectIdentity) async throws {

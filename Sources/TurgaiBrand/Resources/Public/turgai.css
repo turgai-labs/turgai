@@ -1007,9 +1007,30 @@ html[data-theme="dark"] .button-accent:hover {
     padding: .7rem 0;
     transform: none;
 }
+.chat-access-request {
+    list-style: none;
+    margin: .4rem 0;
+    padding: 0;
+    display: grid;
+    gap: .25rem;
+}
 .chat-access-request code {
     font-size: .85em;
     word-break: break-all;
+}
+/* On the bubble's own colour: what's said under what's asked, and its answers, in its ink. */
+.chat-access-lasting,
+.chat-access-ended {
+    color: inherit;
+    font-size: .85em;
+    margin: 0;
+}
+.chat-access-lasting { opacity: .8; }
+.chat-access-ended { font-weight: 600; }
+.chat-access .button:not(.button-accent) {
+    color: inherit;
+    border: 1px solid currentColor;
+    background: transparent;
 }
 .chat-access-actions {
     display: flex;

@@ -31,7 +31,7 @@ extension Space {
             ConversationBot.place(ofAgent: $0.agentID)?.space == space.address
                 || Agent.asked($0.agentID)?.space == space
         }
-        return await CallChain.$current.withValue(.start(scope, in: nil)) {
+        return await CallChain.asking(scope, in: nil) {
             await withTaskGroup(of: BotAgentSnapshot?.self) { group in
                 for entry in entries {
                     // A bot's agents only, each as its bot: not a user's tool thinking.

@@ -26,7 +26,7 @@ extension Space {
         let scope = try space.scope(of: person)
         let made = try await DynamicObjects.of(
             reachedBy: try await state.id.reference(on: actorSystem), on: actorSystem)
-        let entries = try await CallChain.$current.withValue(.start(scope, in: nil)) {
+        let entries = try await CallChain.asking(scope, in: nil) {
             try await BuiltIn.entries(in: state.id, made, on: actorSystem) + (try await made.held())
         }
         // One whose node is gone can't be reached until it starts again.
@@ -51,18 +51,20 @@ extension Space {
     /// Whether a call through `chain` may go as far as `level` with `object`, shared as `access`
     /// says, as its space has whoever asked now. One of the space's own objects, working by
     /// itself, that may not use another asks its space, as it asks for a tool: allowed once or
-    /// always, it's let in; refused, with the request that waits for the space's deciders.
+    /// from now on, it's let in; else whoever decides for the space is asked, with the request that
+    /// waits for them.
     public static let decides:
         @Sendable (Access, AccessLevel, ObjectID, CallChain, CallActor?, ClusterSystem) async throws -> CallDecision = {
             access, level, object, chain, caller, system in
             let space = try await Space.identified(by: chain.scope.space, on: system)
             if try await space.decide(access, level, for: chain, calledBy: caller) { return .allowed }
-            guard level == .read, chain.scope.person == nil, case .virtual(let id) = object,
+            guard level == .read, let asking = Party.asking, asking.person == nil, case .virtual(let id) = object,
                 let wanted = id.spaceActor, wanted.space == chain.scope.space
-            else { return .refused(pending: nil) }
-            switch try await space.decide(.use(wanted), for: chain) {
-            case .granted: return .allowed
-            case .refused(let open): return .refused(pending: open.map { PendingRequest($0.id, $0.request) })
+            else { return .refused }
+            switch try await space.decide(using: wanted, for: chain) {
+            case .allowed: return .allowed
+            case .refused: return .refused
+            case .asked(let asked): return .asked(asked.id)
             }
         }
 
@@ -167,31 +169,30 @@ extension Space {
     public distributed func accessChanged(of identity: ObjectIdentity, to access: Access) async throws {
         guard let used = DynamicObject.actorID(for: identity, in: state.id.address).spaceActor else { return }
         let space = try made()
-        let requests = try await requests()
-        let satisfied = try await requests.waiting().filter { open in
-            guard open.request == .use(used) else { return false }
+        let satisfied = try await requests().waiting().filter { asked in
+            guard asked.actions == [.use(used)] else { return false }
             do {
-                return access.allows(try space.scope(of: open.by), .read)
+                return access.allows(try space.scope(of: asked.by), .read)
             } catch {
                 return false
             }
         }
-        guard try await requests.close(Set(satisfied.map(\.id)), as: .satisfied) else { return }
-        try await changed(.requests)
+        try await close(satisfied, as: .satisfied)
     }
 
-    /// The object `identity` was removed: each request waiting to use it closes, as withdrawn, and
-    /// what waited on it is refused: what it was for is gone.
+    /// The object `identity` was removed: the space's rules for what goes through it, and for its
+    /// own work, go with it, so one made later under its name starts with none; and what was asked
+    /// through it, by it, or to use it, closes, as withdrawn.
     public distributed func removed(_ identity: ObjectIdentity) async throws {
-        guard let used = DynamicObject.actorID(for: identity, in: state.id.address).spaceActor else { return }
-        guard try await requests().usedRemoved(used) else { return }
-        try await changed(.requests)
+        guard let object = DynamicObject.actorID(for: identity, in: state.id.address).spaceActor else { return }
+        try await run(.dropRules(through: .object(object)))
+        try await close(try await requests().waiting().filter { $0.isGone(with: object) }, as: .withdrawn)
     }
 
     /// Whether `request` still waits for whoever decides: a call that waits on it asks, once it
     /// waits, so an answer given before then isn't missed.
-    public distributed func isWaiting(_ request: AccessRequestID) async throws -> Bool {
-        try await requests().isWaiting(request)
+    public distributed func isWaiting(_ request: Request.ID) async throws -> Bool {
+        try await requests().waiting(request) != nil
     }
 
     /// The object asking, as its own work, no longer needs to use the object `identity`: what it
@@ -199,8 +200,11 @@ extension Space {
     public distributed func withdrawn(using identity: ObjectIdentity) async throws {
         guard let chain = CallChain.current else { throw CallOnBehalfOfNoOne(actor: .actor(self.id)) }
         guard let used = DynamicObject.actorID(for: identity, in: state.id.address).spaceActor else { return }
-        guard try await requests().withdraw(.use(used), by: chain.scope.asker) else { return }
-        try await changed(.requests)
+        guard let asker = Party.asking, asker == chain.scope.asker, case .actor(let using) = asker else { return }
+        let asked = try await requests().waiting().filter {
+            $0.asks([.use(used)], for: asker, through: .object(using), stopped: using)
+        }
+        try await close(asked, as: .withdrawn)
     }
 }
 

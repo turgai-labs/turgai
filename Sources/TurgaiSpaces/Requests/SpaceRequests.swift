@@ -1,10 +1,10 @@
 import AttributedCalls
 import Distributed
 import DistributedCluster
+import DurableWorkflows
 import EventSourcing
 import RunningActors
 import TurgaiCalls
-import TurgaiObjects
 import VirtualActors
 
 #if canImport(FoundationEssentials)
@@ -13,43 +13,37 @@ import VirtualActors
     import Foundation
 #endif
 
-/// What's asked of a space, as its own actor with a journal of its own: each request, from asked
-/// to answered, spent or closed; what the space agrees to without asking; and what an answer
-/// still has to change, the space's sharing and whoever of its own actors asked, which it does in
-/// order, again after a restart, until it's done. Only its space calls it, having decided who may.
+/// A space's requests, kept by an actor with a journal of its own: those that wait for an answer,
+/// and those that ended whose work that stopped for them isn't told yet. What a request is and
+/// does is ``Request``'s: this holds them, and sees that whoever's work stopped is told, again
+/// after a restart, until they are. Only its space calls it, having decided who may.
 @EventSourced
 @VirtualActor
 public distributed actor SpaceRequests {
-    public typealias Event = RequestsEvent
+    public typealias Event = Request.Event
     public typealias ActorSystem = ClusterSystem
-    public typealias State = RequestsState
-    public var state: RequestsState
+    public typealias State = [Request]
+    public var state: [Request] = []
 
-    public let snapshotting: Snapshotting<RequestsEvent, RequestsState> = .every(
-        numberOfEvents: 50,
-        retention: .keepLast(2)
-    )
+    public let snapshotting: Snapshotting<Request.Event, [Request]> = .every(numberOfEvents: 50, retention: .keepLast(2))
 
-    /// It sleeps once nothing an answer changes is still to be done: what's asked and answered is
+    private let space: SpaceID
+
+    /// It sleeps once everyone whose work stopped for a request that ended is told: what waits is
     /// in its journal.
     public func shouldDeactivate() async -> Bool {
-        !state.hasNotices
+        state.untold.isEmpty
     }
 
     /// Its space's, as its id says: the space that owns it.
     public init(actorSystem: ClusterSystem, id: VirtualActorID) async throws {
-        let space = try SpaceID(of: id)
         self.actorSystem = actorSystem
-        self.state = RequestsDecider.initial(space)
-        try await actorSystem.journal.register(actor: self, with: Self.persistenceID(for: space))
+        self.space = try SpaceID(of: id)
+        try await actorSystem.journal.register(actor: self, with: "turgai-requests-\(space.rawValue.uuidString)")
     }
 
     public static func actorID(for space: SpaceID) -> VirtualActorID {
         .owned(by: space.address, "requests", "requests")
-    }
-
-    public static func persistenceID(for space: SpaceID) -> String {
-        "turgai-space-requests-\(space.rawValue.uuidString)"
     }
 
     /// The requests of the space `space`, wherever and whenever they run.
@@ -57,181 +51,109 @@ public distributed actor SpaceRequests {
         try await actorSystem.virtualActors.getActor(identifiedBy: actorID(for: space))
     }
 
-    // MARK: Deciding
+    /// The request that waits for what was asked, and whether it's new.
+    public struct Asking: Hashable, Codable, Sendable {
+        public let waits: Request.Asked
+        public let new: Bool
+    }
 
-    /// `asker` needs exactly `request`, which what they may and what's shared with them doesn't
-    /// allow: agreed to, or allowed once and spent, it's granted; otherwise it's refused, with the
-    /// request that waits for whoever decides, asked now, in `place`, or before.
-    distributed func decide(_ request: ExactRequest, by asker: Party, in place: ConversationAddress?) async throws
-        -> RequestsDecision
-    {
-        let events = try await run(.decide(request, by: asker, id: AccessRequestID(UUID()), in: place))
-        let asked = events.lazy.compactMap { if case .asked(let asked) = $0 { asked } else { nil } }.first
-        if state.policy.agrees(to: request) || events.contains(where: { if case .spent = $0 { true } else { false } }) {
-            return RequestsDecision(decision: .granted, asked: nil)
+    /// Someone's work asks for what `asked` says: the request that waits for it, the one that asks
+    /// the same already, or else this one, from now on.
+    distributed func ask(_ asked: Request.Asked) async throws -> Asking {
+        try await emit { state in
+            if let waits = state.waiting(for: asked) { return ([], Asking(waits: waits, new: false)) }
+            return (state.decide(.ask(asked)), Asking(waits: asked, new: true))
         }
-        let open = asked ?? state.request(for: request, by: asker).flatMap { $0.standing == .waiting ? $0 : nil }
-        return RequestsDecision(decision: .refused(open), asked: asked)
     }
 
-    /// What's allowed `asker` once, spent as their work starts.
-    distributed func spendOnce(for asker: Party) async throws -> Set<ExactRequest> {
-        let allowed = Set(
-            state.requests.values.filter { $0.by == asker && $0.standing == .allowedOnce }.map(\.request))
-        guard !allowed.isEmpty else { return [] }
-        try await run(.spendOnce(for: asker))
-        return allowed
-    }
-
-    // MARK: Answering and closing
-
-    /// The request `id`, while it's open.
-    distributed func open(_ id: AccessRequestID) -> AccessRequest? {
-        state.requests[id]
-    }
-
-    /// What waits for an answer, oldest asked first.
-    distributed func waiting() -> [AccessRequest] {
+    /// Those that wait, oldest asked first.
+    distributed func waiting() -> [Request.Asked] {
         state.waiting
     }
 
-    /// Whether `id` still waits for whoever decides.
-    distributed func isWaiting(_ id: AccessRequestID) -> Bool {
-        state.requests[id]?.standing == .waiting
+    /// The request `id`, while it waits.
+    distributed func waiting(_ id: Request.ID) -> Request.Asked? {
+        state.waiting.first { $0.id == id }
     }
 
-    /// The request `id` answered as `answer` says, by someone its space let decide, sharing what
-    /// `sharing` says: what that changes is done.
+    /// The request `id` answered as `answer` says, by someone its space let decide: whoever's work
+    /// stopped for it is told.
     /// - Returns: Whether it counted, as a request still waiting.
-    distributed func answer(_ id: AccessRequestID, _ answer: AccessAnswer, sharing: Sharing?) async throws -> Bool {
-        guard !(try await run(.answer(id, answer, sharing: sharing))).isEmpty else { return false }
-        await carryOut()
-        return true
+    distributed func answer(_ id: Request.ID, _ answer: Request.Answer) async throws -> Bool {
+        let counted = try await emit { state in
+            let events = state.decide(.answer(id, answer))
+            return (events, !events.isEmpty)
+        }
+        if counted { await tell() }
+        return counted
     }
 
-    /// The requests `ids`, each still waiting, closed as `closing` says: what that changes is done.
-    /// - Returns: Whether any closed.
-    distributed func close(_ ids: Set<AccessRequestID>, as closing: RequestClosing) async throws -> Bool {
-        try await ending(.close(ids, closing))
+    /// The requests `ids`, each still waiting, closed with no answer, as `closing` says: whoever's
+    /// work stopped for each is told.
+    /// - Returns: Those that closed.
+    distributed func close(_ ids: Set<Request.ID>, as closing: Request.Closing) async throws -> [Request.Asked] {
+        let closed = try await emit { state in
+            let events = state.decide(.close(ids, closing))
+            let closed = Set(events.compactMap { if case .closed(let id, _) = $0 { id } else { nil } })
+            return (events, state.waiting.filter { closed.contains($0.id) })
+        }
+        if !closed.isEmpty { await tell() }
+        return closed
     }
 
-    /// What `asker` asked to run, exactly `request`, isn't needed any more.
-    distributed func withdraw(_ request: ExactRequest, by asker: Party) async throws -> Bool {
-        try await ending(.withdraw(request, by: asker))
+    /// Whoever's work stopped for the request `id` was told how it ended.
+    distributed func told(_ id: Request.ID) async throws {
+        try await emit { state in (state.decide(.told(id)), ()) }
     }
 
-    /// `used` was removed: each request waiting to use it closes, as withdrawn.
-    distributed func usedRemoved(_ used: SpaceActor) async throws -> Bool {
-        try await ending(.usedRemoved(used))
-    }
+    // MARK: Telling
 
-    /// What the space agrees to without asking whoever decides.
-    distributed func policy() -> RequestPolicy {
-        state.policy
-    }
-
-    /// What the space agrees to without asking whoever decides is as `policy` says, as someone its
-    /// space let configure it says: what waits for an answer it now agrees to goes on.
-    /// - Returns: Whether it changed.
-    distributed func setPolicy(_ policy: RequestPolicy) async throws -> Bool {
-        try await ending(.setPolicy(policy))
-    }
-
-    private func ending(_ command: RequestsCommand) async throws -> Bool {
-        guard !(try await run(command)).isEmpty else { return false }
-        await carryOut()
-        return true
-    }
-
-    // MARK: Carrying out
-
-    /// What answers and closings still have to change, done as work its node keeps running: the
-    /// space shares what they share, then whoever of its own actors asked is told how each ended.
-    /// What isn't done when the node stops is done as it starts again.
-    private func carryOut() async {
-        guard state.hasNotices else { return }
-        let space = state.space
-        await actorSystem.runningActors.keep(
-            SpaceRequests.self, id: Self.actorID(for: space), for: space
-        ) {
-            [weak self] in
-            await self?.whenLocal { await $0.carryingOut() }
+    /// Whoever's work stopped for a request that ended is told, durably: each telling is handed to
+    /// a workflow of its own, which tells them, again when they can't be reached and across a
+    /// restart, and says here once they're told. Handing over is work its node keeps running.
+    private func tell() async {
+        guard !state.untold.isEmpty else { return }
+        let id = Self.actorID(for: space)
+        await actorSystem.runningActors.keep(SpaceRequests.self, id: id, for: space) { [weak self] in
+            await self?.whenLocal { await $0.handingOver() }
         }.value
     }
 
-    private func carryingOut() async {
-        let ordered = { (ids: [AccessRequestID]) in ids.sorted { $0.rawValue.uuidString < $1.rawValue.uuidString } }
-        // Shared first: whoever's told to decide again finds it so.
-        for id in ordered(Array(state.toShare.keys)) {
-            guard let sharing = state.toShare[id] else { continue }
-            do {
-                let started = ContinuousClock.now
-                try await Space.identified(by: state.space, on: actorSystem).share(sharing)
-                try await run(.shared(id))
-                actorSystem.log.info(
-                    "What an answer shares shared",
-                    metadata: ["request": "\(id)", "took": "\(ContinuousClock.now - started)"])
-            } catch {
-                actorSystem.log.warning(
-                    "A space didn't share what an answer shares", metadata: ["request": "\(id)", "error": "\(error)"])
-                return
-            }
-        }
-        let reference: StoredReference
-        do {
-            reference = try await state.space.reference(on: actorSystem)
-        } catch {
-            actorSystem.log.warning("A space's requests couldn't tell who asked", metadata: ["error": "\(error)"])
+    private func handingOver() async {
+        guard let workflows = actorSystem.settings.plugins[DurableWorkflowsPlugin.pluginKey] else {
+            actorSystem.log.error("A node with no workflows can't tell how a request ended")
             return
         }
-        for id in ordered(Array(state.untold.keys)) {
-            guard let untold = state.untold[id] else { continue }
-            // Once is for the calls that waited on it, which spend it; with none, the next work's.
-            let started = ContinuousClock.now
-            let waited = await DynamicObject.answered(
-                untold.asker, id, untold.ended, reachedBy: reference, on: actorSystem)
-            actorSystem.log.info(
-                "Who asked told how it ended", metadata: ["request": "\(id)", "took": "\(ContinuousClock.now - started)"])
+        for request in state.untold {
+            guard let ending = request.untold else { continue }
             do {
-                try await run(.told(id, spent: untold.ended == .granted && waited))
+                try await workflows.start(
+                    type: TellOutcomeWorkflow.self,
+                    options: WorkflowOptions(
+                        id: Request.Ended.telling(request.id), retryPolicy: Request.Ended.retryPolicy),
+                    input: Request.Ended(request.asked, ending, in: space))
             } catch {
                 actorSystem.log.warning(
-                    "A space's requests didn't keep that who asked was told",
-                    metadata: ["request": "\(id)", "error": "\(error)"])
+                    "The telling of how a request ended wasn't started",
+                    metadata: ["request": "\(request.id)", "error": "\(error)"])
             }
         }
     }
 
-    /// How requests that were carrying out what answers change are brought back as a node starts:
-    /// they finish it.
+    /// How requests that were telling how they ended are brought back as a node starts: they
+    /// finish it.
     public static let recovery = RunningActors.Recovery.of(
         SpaceRequests.self, keptFor: SpaceID.self
     ) { requests, space in
-        try await Call.asWork(of: actorID(for: space)) { try await requests.recovered() }
+        try await CallChain.asWork(of: actorID(for: space)) { try await requests.recovered() }
     }
 
-    /// Brought back after a restart: what answers still have to change is done.
+    /// Brought back after a restart: whoever is still to be told is.
     public distributed func recovered() async {
-        await carryOut()
+        await tell()
     }
 
-    // MARK: Journal
-
-    @discardableResult
-    private func run(_ command: RequestsCommand) async throws -> [RequestsEvent] {
-        try await emit { state in
-            let events = RequestsDecider.decide(command, state)
-            return (events, events)
-        }
+    public func handleEvent(_ event: Request.Event) {
+        state = state.evolve(event)
     }
-
-    public func handleEvent(_ event: RequestsEvent) {
-        state = RequestsDecider.evolve(state, event)
-    }
-}
-
-/// How exactly a request was decided by a space's requests: with the request asked now, when one is.
-public struct RequestsDecision: Codable, Hashable, Sendable {
-    public let decision: RequestDecision
-    public let asked: AccessRequest?
 }

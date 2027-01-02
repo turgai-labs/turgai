@@ -405,10 +405,15 @@ extension PersonListsTests {
             _ = try await ann.follow(topic, from: connection)
             try await family.join(.requests, by: .ann)
 
-            let forecast = ExactRequest.http(method: "GET", url: "https://example.com/forecast", body: Data())
+            let forecast = Actions.http("https://example.com/forecast")
             let scope = try await family.scope(of: .bob)
-            let asked = try #require(
-                try await CallChain.$current.withValue(.start(scope, in: nil)) { try await family.needed(forecast) })
+            let decided = try await CallChain.asking(scope, in: nil) {
+                try await family.decide([forecast], for: .start(scope, in: nil))
+            }
+            guard case .asked(let asked) = decided else {
+                Issue.record("what a member may not run wasn't asked")
+                return
+            }
             #expect(await heard.changes(1) == [.space(id.address, .requests)])
             #expect(try await family.waiting(answerableBy: .ann).map(\.id) == [asked.id])
             #expect(try await family.waiting(answerableBy: .bob).isEmpty)

@@ -161,10 +161,10 @@ public enum DynamicObjectState: Codable, Sendable {
             let holder = chain.caller.map(ObjectID.init).flatMap {
                 DynamicObject.identity(of: $0) == nil ? nil : $0
             }
-            return .adopted(type, code, starts: starts, by: chain.scope.asker, in: chain.place, heldBy: holder)
+            return .adopted(type, code, starts: starts, by: chain.asker, in: chain.place, heldBy: holder)
         case .live(let object):
             try object.changeable(by: chain)
-            return .adopted(type, code, starts: starts, by: chain.scope.asker, in: chain.place, heldBy: nil)
+            return .adopted(type, code, starts: starts, by: chain.asker, in: chain.place, heldBy: nil)
         }
     }
 

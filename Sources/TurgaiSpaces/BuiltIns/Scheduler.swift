@@ -80,12 +80,12 @@ public enum DueInChatError: Error, Codable, Sendable, Equatable, CustomStringCon
     }
 }
 
-/// The chats' schedules: each due as it says, by the name it's given in its chat, saying text
-/// there or asking the chat's agent each time. It's told when one is due, as their owner. What an
-/// object's own schedules are, it lists.
+/// Repeating schedules in this chat: says something or asks the agent each time one is due.
 @Discoverable
 @VirtualActor
 public distributed actor Scheduler {
+    // Each schedule goes by the name it's given in its chat. It's told when one is due, as their
+    // owner. What an object's own schedules are, it lists.
     public typealias ActorSystem = ClusterSystem
     /// The space whose it is.
     private let space: SpaceID

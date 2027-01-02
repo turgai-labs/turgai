@@ -4,6 +4,7 @@ import DistributedCluster
 import EventSourcing
 import RunningActors
 import TurgaiAgents
+import TurgaiBots
 import TurgaiCalls
 import TurgaiConversations
 import TurgaiObjects
@@ -208,32 +209,156 @@ public distributed actor Space {
         try await tellRuns()
     }
 
-    /// Exactly `request`, made through `chain`, decided now, as whoever decides for the space has
-    /// it: granted by what its person may do, or by what's shared with them; else its requests
-    /// decide: agreed to, allowed once and spent, or refused, with the request that waits for
-    /// whoever decides, asked now or before.
-    public distributed func decide(_ request: ExactRequest, for chain: CallChain) async throws -> RequestDecision {
-        // What was allowed once for the work the call is in, as it waited on it, the call has.
-        if chain.scope.allowedOnce.contains(request) { return .granted }
-        if try made().allows(request, for: chain.scope.asker) { return .granted }
-        let decided = try await requests().decide(request, by: chain.scope.asker, in: chain.place)
-        guard let asked = decided.asked else { return decided.decision }
-        // Its admins are asked, wherever they are, when it's asked now.
-        try await changed(.requests)
-        // What one of its own actors asks, working by itself, no turn shows: the chat it works in
-        // does too, where whoever decides in it answers it.
-        if chain.scope.person == nil, let place = chain.place {
-            do {
-                try await conversation(try ConversationID(place)).ask(asked)
-            } catch {
-                actorSystem.log.warning(
-                    "Request not shown in its chat", metadata: ["chat": "\(place)", "error": "\(error)"])
-            }
-        }
-        return decided.decision
+    /// The actions one piece of work through `chain` needs together, decided now, at once: they
+    /// may be done, as the space's rules say, a one-time rule used up by it; they may not, as a
+    /// rule says of one of them; or whoever decides is asked, now or before, for those no rule
+    /// decides, as one request, and it says the request that waits for them. No call waits for
+    /// their answer.
+    ///
+    /// Whom it's for, and what the work went through to do it, the actor system says: the object
+    /// whose code does it, or the bot whose turn does. A rule allows it through that one and no
+    /// other, so what someone may do themselves says nothing of what a page or a bot may do for
+    /// them.
+    public distributed func decide(_ actions: [Action], for chain: CallChain) async throws -> ActionDecision {
+        // The call reached it last: what came before is what the work went through.
+        let own = Self.actorID(for: state.id)
+        let path = Call.path.last == own ? Array(Call.path.dropLast()) : Call.path
+        let asker = try asking(chain)
+        return try await decide(
+            actions, for: asker, through: Self.through(path, in: state.id.address),
+            stopped: Self.stopped(path, for: asker), in: chain.place)
     }
 
-    /// What's asked of it: its requests, an actor of its own.
+    /// Whether `using`, one of its objects working by itself through `chain`, may use `used`,
+    /// another of them, which it may not read: decided as any action is, for its own work.
+    public distributed func decide(using used: SpaceActor, for chain: CallChain) async throws -> ActionDecision {
+        let asker = try asking(chain)
+        guard case .actor(let using) = asker else { return .refused(.use(used)) }
+        let decided = try await decide(
+            [.use(used)], for: asker, through: .object(using), stopped: using, in: chain.place)
+        // Shared with it while it asked, what it asked is allowed another way: whoever told the space
+        // so found nothing waiting yet, so it's looked at once more now that something does.
+        guard case .asked(let asked) = decided, try await isShared(used, with: asker) else {
+            return decided
+        }
+        try await close([asked], as: .satisfied)
+        return .allowed
+    }
+
+    /// Whether the space's object `used` is shared with `asker` to read, as its listing has it now.
+    private func isShared(_ used: SpaceActor, with asker: Party) async throws -> Bool {
+        guard let identity = DynamicObject.identity(of: VirtualActorID(used)) else { return false }
+        let objects = try await DynamicObjects.of(
+            reachedBy: try await state.id.reference(on: actorSystem), on: actorSystem)
+        guard let access = try await objects.access(of: identity) else { return false }
+        return access.allows(try made().scope(of: asker), .read)
+    }
+
+    private func decide(
+        _ actions: [Action], for asker: Party, through: Through?, stopped: SpaceActor?,
+        in place: ConversationAddress?
+    ) async throws -> ActionDecision {
+        let space = try made()
+        // What no rule decides is asked for, together.
+        var undecided: [Action] = []
+        var used: [Rule] = []
+        for action in actions where !undecided.contains(action) {
+            switch try space.decision(on: action, for: asker, through: through) {
+            case true?: if let once = try space.ruleUsed(by: action, for: asker, through: through) { used.append(once) }
+            case false?: return .refused(action)
+            case nil: undecided.append(action)
+            }
+        }
+        guard !undecided.isEmpty else {
+            // Done now, it uses up what allowed it one time. Used up meanwhile by something else
+            // that was done, it's decided again, as things are now.
+            for rule in used where try await run(.useUp(rule)).isEmpty {
+                return try await decide(actions, for: asker, through: through, stopped: stopped, in: place)
+            }
+            return .allowed
+        }
+        let asked = Request.Asked(
+            id: Request.ID(UUID()), actions: undecided, by: asker, through: through, named: try name(of: through),
+            stopped: stopped, place: place)
+        let asking = try await requests().ask(asked)
+        if asking.new { await show(asking.waits) }
+        return .asked(asking.waits)
+    }
+
+    /// What `through` is called, as people know it: a bot's name, or an object's.
+    private func name(of through: Through?) throws -> String? {
+        switch through {
+        case .bot(let role): try made().bots.all.first { $0.id.role == role }?.name.rawValue
+        case .object(let object): object.name
+        case nil: nil
+        }
+    }
+
+    /// `requests`, each waiting, close with no answer, as `closing` says: whoever's work stopped
+    /// for each is told, those following what's asked of the space are told, and each conversation
+    /// one was asked in shows it closed.
+    func close(_ requests: [Request.Asked], as closing: Request.Closing) async throws {
+        let closed = try await self.requests().close(Set(requests.map(\.id)), as: closing)
+        guard !closed.isEmpty else { return }
+        try await changed(.requests)
+        for asked in closed {
+            guard let place = asked.place else { continue }
+            try await conversation(try ConversationID(place)).closed(asked, as: closing)
+        }
+    }
+
+    /// `open`, asked just now, shown to whoever decides, wherever they are: those following what's
+    /// asked of it are told, and the conversation it was asked in shows it, with what answers it.
+    private func show(_ open: Request.Asked) async {
+        do {
+            try await changed(.requests)
+            if let place = open.place { try await conversation(try ConversationID(place)).ask(open) }
+        } catch {
+            actorSystem.log.warning(
+                "A request wasn't shown to whoever decides", metadata: ["request": "\(open.id)", "error": "\(error)"])
+        }
+    }
+
+    /// Whom the work through `chain` is for, as the actor system says: refused when it says no
+    /// one, and when the chain says someone else.
+    private func asking(_ chain: CallChain) throws -> Party {
+        let own = CallActor.virtual(Self.actorID(for: state.id))
+        let asker = try Party.asking(at: own)
+        guard asker == chain.scope.asker else { throw CallForSomeoneElse(actor: own, asker: asker) }
+        return asker
+    }
+
+    /// What work that went through `path` goes through to ask for something: the last of this
+    /// space's objects or bots it reached, whose code or whose turn makes the request. None for
+    /// work that went through neither.
+    static func through(_ path: [VirtualActorID], in space: SpaceAddress) -> Through? {
+        for id in path.reversed() {
+            guard let actor = id.spaceActor, actor.space == space else { continue }
+            if DynamicObject.identity(of: id) != nil { return .object(actor) }
+            // A built-in object, as search is: what's done through it is done through it.
+            if actor.first.kind == "builtin" { return .object(actor) }
+            if let role = ConversationBot.role(ofBot: id) { return .bot(role.rawValue) }
+            switch AgentPlace(id) {
+            case .answering(let role, _)?, .asked(let role, _)?: return .bot(role.rawValue)
+            case .toolRun(_, let caller, _, _)?: return .bot(caller.rawValue)
+            case nil: continue
+            }
+        }
+        return nil
+    }
+
+    /// Whose work stops for what work for `asker`, having gone through `path`, asks: the bot whose
+    /// answering it is part of; or, for one of the space's objects working by itself, that object.
+    /// No one's, for what a person does with no bot answering them.
+    static func stopped(_ path: [VirtualActorID], for asker: Party) -> SpaceActor? {
+        if let bot = path.first(where: { ConversationBot.role(ofBot: $0) != nil }) { return bot.spaceActor }
+        guard case .actor(let actor) = asker, DynamicObject.identity(of: VirtualActorID(actor)) != nil else {
+            return nil
+        }
+        return actor
+    }
+
+    /// Its requests: an actor of their own.
     func requests() async throws -> SpaceRequests {
         try await SpaceRequests.of(state.id, on: actorSystem)
     }
@@ -245,63 +370,48 @@ public distributed actor Space {
     public distributed func decide(
         _ access: Access, _ level: AccessLevel, for chain: CallChain, calledBy caller: CallActor?
     ) -> Bool {
-        guard let space = try? made(), let scope = try? space.scope(of: chain.scope.asker) else { return false }
+        guard let space = try? made(), let asker = try? asking(chain), let scope = try? space.scope(of: asker) else {
+            return false
+        }
         return access.allows(scope, calledBy: caller, level)
     }
 
-    /// Whoever this call is on behalf of needing exactly `request`, which their scope didn't allow:
-    /// it waits for whoever decides for it. The request that waits, asked now or before; none when
-    /// it's allowed after all.
-    public distributed func needed(_ request: ExactRequest) async throws -> AccessRequest? {
-        guard let chain = CallChain.current else { throw CallOnBehalfOfNoOne(actor: .actor(id)) }
-        let decided = try await requests().decide(request, by: chain.scope.asker, in: chain.place)
-        if decided.asked != nil { try await changed(.requests) }
-        guard case .refused(let open) = decided.decision else { return nil }
-        return open
-    }
-
-    /// `person`'s answer to the request `id`: only an answer by whoever may decide for what it asks
-    /// counts. Those following what it asks are told; the conversation it was asked in shows it,
-    /// and the turn that waited for it continues; an object that asked is told.
-    public distributed func answer(_ id: AccessRequestID, _ answer: AccessAnswer, by person: UserID) async throws {
-        // An answer by someone who isn't in it, or who may not decide for what it asks, doesn't count.
+    /// `person`'s answer to the request `id`: only an answer by someone who decides for the space
+    /// counts. It makes the space's rules: from now on, or for one time, for whoever asked, through
+    /// what they asked through. Whoever's work stopped for the request is told, and so is whoever's
+    /// stopped for another the rules decide now; those following what's asked of it are told; and
+    /// the conversation it was asked in shows the answer.
+    public distributed func answer(_ id: Request.ID, _ answer: Request.Answer, by person: UserID) async throws {
         let space = try made()
         let requests = try await requests()
-        guard let open = try await requests.open(id), open.standing == .waiting, space.mayAnswer(open.request, person),
-            try await requests.answer(id, answer, sharing: space.sharing(for: open, answer))
-        else { return }
+        guard let asked = try await requests.waiting(id), space.mayAnswer(person) else { return }
+        // Ruled first: whoever's told asks again, and finds it so.
+        let rules = space.rules(answering: asked, answer)
+        for rule in rules { try await run(.rule(rule)) }
+        guard try await requests.answer(id, answer) else { return }
+        var settled = [asked]
+        if rules.contains(where: { !$0.once }) {
+            // What else waits that the space's rules decide from now on is decided: it closes, and
+            // whoever's work stopped for it asks again.
+            let ruled = try made()
+            let decided = try await requests.waiting().filter { other in
+                other.actions.allSatisfy { action in
+                    (try? ruled.decision(on: action, for: other.by, through: other.through, lasting: true)) ?? nil != nil
+                }
+            }
+            settled += try await requests.close(Set(decided.map(\.id)), as: .satisfied)
+        }
         try await changed(.requests)
-        if let place = open.place {
-            try await conversation(try ConversationID(place)).answered(open, answer, by: Person(person))
+        for request in settled {
+            guard let place = request.place else { continue }
+            try await conversation(try ConversationID(place)).answered(request, answer, by: Person(person))
         }
     }
 
-    /// What it shares because a request was answered, as its requests say.
-    public distributed func share(_ sharing: Sharing) async throws {
-        try await run(.share(sharing))
-    }
-
-    /// What it agrees to without asking whoever decides, as `person`, one of its people, may read it.
-    public distributed func requestPolicy(for person: UserID) async throws -> RequestPolicy {
-        guard try made().permissions(of: person) != nil else { throw SpaceRefusal.notInIt }
-        return try await requests().policy()
-    }
-
-    /// What it agrees to without asking whoever decides, as `person`, who may configure it, says:
-    /// what waits for an answer it now agrees to goes on.
-    public distributed func setRequestPolicy(_ policy: RequestPolicy, by person: UserID) async throws {
-        guard let permissions = try made().permissions(of: person) else { throw SpaceRefusal.notInIt }
-        guard permissions.configureSpace else { throw SpaceRefusal.notAllowed }
-        guard try await requests().setPolicy(policy) else { return }
-        try await changed(.requests)
-    }
-
     /// The scope of work that starts here for `asker`, one of its people or one of its own actors,
-    /// as it starts: what's allowed them once is in it, and spent.
+    /// as it starts.
     public distributed func opening(scopeOf asker: Party) async throws -> CallScope {
-        let scope = try made().scope(of: asker)
-        let once = try await requests().spendOnce(for: asker)
-        return once.isEmpty ? scope : scope.allowingOnce(once)
+        try made().scope(of: asker)
     }
 
     /// The scope of work that starts here for `person`, one of its conversations' people: theirs,
@@ -367,14 +477,14 @@ public distributed actor Space {
     }
 
     /// What waits for an answer.
-    public distributed func waiting() async throws -> [AccessRequest] {
+    public distributed func waiting() async throws -> [Request.Asked] {
         try await requests().waiting()
     }
 
     /// What waits for an answer `person` may give, oldest first: what its admins are asked.
-    public distributed func waiting(answerableBy person: UserID) async throws -> [AccessRequest] {
+    public distributed func waiting(answerableBy person: UserID) async throws -> [Request.Asked] {
         let space = try made()
-        return try await requests().waiting().filter { space.mayAnswer($0.request, person) }
+        return space.mayAnswer(person) ? try await requests().waiting() : []
     }
 
     // MARK: Running
@@ -416,7 +526,7 @@ public distributed actor Space {
                 let people = state.space.map { Set($0.admins.elements).union($0.members.keys) } ?? []
                 told = people.map { ($0, nil) }
             case .integrationAdded, .integrationChanged, .integrationRemoved, .groupMade, .botAdded, .botChanged,
-                .botRemoved, .mainChosen, .shared, .invited, .inviteUsed, .inviteTakenBack, .objectJoined, .objectLeft:
+                .botRemoved, .mainChosen, .shared, .ruled, .ruleUsed, .rulesDropped, .invited, .inviteUsed, .inviteTakenBack, .objectJoined, .objectLeft:
                 told = []
             }
             for (person, isIn) in told {
@@ -442,10 +552,13 @@ public distributed actor Space {
     }
 }
 
-/// How the space decided exactly a request.
-public enum RequestDecision: Codable, Hashable, Sendable {
-    case granted
-    /// Refused, with the request that waits for whoever decides: asked now, or before and not
-    /// answered yet. None when none waits.
-    case refused(AccessRequest?)
+/// How the space decided what some work needs, at once.
+public enum ActionDecision: Codable, Hashable, Sendable {
+    /// It may be done.
+    case allowed
+    /// It may not: a rule of the space says this, of what was asked for, never may.
+    case refused(Action)
+    /// Whoever decides was asked, now or before, and hasn't answered: the request that waits for
+    /// them. It doesn't run, and nothing was refused.
+    case asked(Request.Asked)
 }

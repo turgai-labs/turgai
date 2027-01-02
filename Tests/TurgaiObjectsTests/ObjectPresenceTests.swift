@@ -46,7 +46,7 @@ struct ObjectPresenceTests {
         try await withClusterSystem("presence", store: store, hostsVirtualActors: true, people: [ann]) {
             node in
             let objects = try await DynamicObjects.of(family.address, on: node)
-            let identity = try await CallChain.$current.withValue(.start(ann, in: nil)) {
+            let identity = try await CallChain.asking(ann, in: nil) {
                 try await objects.create(
                     name: "Counter",
                     spec: .new(try Script(code: "actor Counter {\n    var count = 0\n}", type: "Counter")))

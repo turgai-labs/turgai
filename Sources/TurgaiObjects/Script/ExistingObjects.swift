@@ -29,8 +29,8 @@ enum ExistingObjects {
         named.walk(file)
         return named.calls.compactMap { call, type, written in
             let ids = script.uses.ids(of: type).map(\.rawValue)
-            // As the runtime keeps ids: the id written, as a handle.
-            guard !ids.isEmpty, !ids.contains(ObjectNames.handle(for: written)) else { return nil }
+            // As the runtime keeps ids: one there is, as it is, or the id written, as a handle.
+            guard !ids.isEmpty, !ids.contains(ObjectNames.id(written: written, among: ids)) else { return nil }
             return CodeProblem(
                 line: lines.location(for: call.positionAfterSkippingLeadingTrivia).line,
                 span: call.trimmedDescription,

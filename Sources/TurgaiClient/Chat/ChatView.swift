@@ -532,6 +532,7 @@ private struct RequestAnswers: View {
         Button("Always") { answered(.always) }
         Button("Everyone") { answered(.everyone) }
         Button("No", role: .destructive) { answered(.no) }
+        Button("Never", role: .destructive) { answered(.never) }
     }
 }
 

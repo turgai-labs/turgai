@@ -33,7 +33,8 @@ public enum ConversationChange: Hashable, Codable, Sendable {
             case .deleted: changes.append((.deleted, people))
             case .titled: retitled = true
             case .said: said = true
-            case .started, .joined(.bot), .left(.bot), .seen, .settled, .delivered, .reset, .followed, .unfollowed:
+            case .started, .joined(.bot), .left(.bot), .seen, .settled, .closed, .delivered, .reset, .followed,
+                .unfollowed:
                 break
             }
         }
@@ -255,12 +256,22 @@ public distributed actor Conversation {
 
     /// The answer to `answered`, which a message in it asked, as its space counted it: the message's
     /// buttons go, and those following it are told, so whoever asked goes on from it.
-    public distributed func answered(_ answered: AccessRequest, _ answer: AccessAnswer, by person: Person) async throws {
+    public distributed func answered(_ answered: Request.Asked, _ answer: Request.Answer, by person: Person) async throws {
         let settled = try await changing { state in
             let events = state.settling(answered, answer, by: person)
             return (events, !events.isEmpty)
         }
         if settled { tellFollowers(.settled(conversationID: conversationID, answered, answer, by: person)) }
+    }
+
+    /// `request`, which a message in it asked, closed with no answer, as `closing` says: the
+    /// message's buttons go, and those following it are told.
+    public distributed func closed(_ request: Request.Asked, as closing: Request.Closing) async throws {
+        let closed = try await changing { state in
+            let events = state.closing(request.id, as: closing)
+            return (events, !events.isEmpty)
+        }
+        if closed { tellFollowers(.closed(conversationID: conversationID, request, closing)) }
     }
 
     /// `following`, from `follower`, as swift-chat's room receives its participant's: it follows it
@@ -364,11 +375,12 @@ public distributed actor Conversation {
     }
 
     /// The buttons that answer `request`.
-    private static func answers(to request: AccessRequest) -> [MessageAction] {
+    private static func answers(to request: Request.Asked) -> [MessageAction] {
         [
             MessageAction(label: "Allow once", command: "allow-once:\(request.id.rawValue.uuidString)"),
             MessageAction(label: "Always", command: "allow-always:\(request.id.rawValue.uuidString)"),
             MessageAction(label: "Deny", command: "deny:\(request.id.rawValue.uuidString)"),
+            MessageAction(label: "Never", command: "never:\(request.id.rawValue.uuidString)"),
         ]
     }
 
@@ -448,7 +460,7 @@ public distributed actor Conversation {
 
     /// `request` asked in it by its space, for one of its own actors working by itself: shown with
     /// the buttons that answer it.
-    public distributed func ask(_ request: AccessRequest) async throws {
+    public distributed func ask(_ request: Request.Asked) async throws {
         try await say(
             TurgaiConversations.Message(
                 id: MessageID(rawValue: request.id.rawValue), conversationID: conversationID, by: .space,

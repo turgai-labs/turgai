@@ -295,7 +295,7 @@ func follow(
         // between this and what's read now is missed. One that was removed is said to be, and
         // closes wherever it's open.
         do {
-            try await CallChain.$current.withValue(chain) {
+            try await chain.asking {
                 guard try await object.describe().conforms.contains(Page.name) else { throw NotAPage() }
             }
         } catch DynamicObjectError.removed {
@@ -305,7 +305,7 @@ func follow(
         }
         // What it shows as it worked it out after it last changed: the page runs no code here.
         let now: @Sendable () async -> LiveEvent.Payload? = {
-            await CallChain.$current.withValue(chain) {
+            await chain.asking {
                 let started = ContinuousClock.now
                 defer {
                     system.log.info(
@@ -341,10 +341,10 @@ func follow(
         // Observed before what it shows now is read, so no change between them is missed. Each
         // change told as what it shows then, heard for whoever opened it: each pull is a call to
         // the page on their behalf. Removed, it's told so, and heard no more.
-        let observed = try await CallChain.$current.withValue(chain) { try await object.observeProperties() }
+        let observed = try await chain.asking { try await object.observeProperties() }
         let hearing = Task {
             do {
-                try await CallChain.$current.withValue(chain) {
+                try await chain.asking {
                     for try await _ in observed {
                         guard let told = await now() else { continue }
                         try await writer.write(.init(payload: told))
@@ -390,7 +390,7 @@ func follow(
                 return (try? await reached.reading(try TurgaiConversations.ConversationID(chat), by: person)) != nil
             case .object(let object, _):
                 // Whoever may read the object: asked of the object itself, by its id.
-                let read = try? await CallChain.$current.withValue(chain) {
+                let read = try? await chain.asking {
                     try await DynamicObject.identified(
                         by: object, reachedBy: try await space.reference(on: system), on: system
                     ).access
@@ -403,7 +403,7 @@ func follow(
             do {
                 var seen: [KeptTask] = []
                 for task in try await keptTasks(in: space, on: system)
-                where await CallChain.$current.withValue(chain, operation: { await sees(task) }) {
+                where await chain.asking({ await sees(task) }) {
                     seen.append(task)
                 }
                 return .tasks(space: id, tasks: try seen.map(TaskListing.init))
@@ -438,7 +438,7 @@ func pageListings(
     let reached = try await Space.identified(by: space, on: system)
     let scope = try await reached.scope(of: person)
     let entries = try await reached.objects(for: person)
-    return try await CallChain.$current.withValue(.start(scope, in: nil)) { () async throws in
+    return try await CallChain.asking(scope, in: nil) { () async throws in
         var pages: [PageListing] = []
         for listed in entries {
             // A page is what says it is, as its space lists it: one that isn't reachable now is

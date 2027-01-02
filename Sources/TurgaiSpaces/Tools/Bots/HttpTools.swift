@@ -205,6 +205,16 @@ public struct HttpEffect: CompositeScopedEffect, Sendable {
             body: response.body, url: configuration.url)
     }
 
+}
+
+extension HttpEffect: PlacedEffect {
+    /// Where its request goes: its host, with leave for good being for the host.
+    public var place: EffectPlace { request.request.place }
+
+    public var does: String { "send" }
+}
+
+extension HttpEffect {
     /// A body's content type: JSON when it reads as JSON, plain text otherwise.
     private static func contentType(of body: Data) -> String {
         switch try? JSONDecoder().decode(AnyLanguageModel.JSONValue.self, from: body) {

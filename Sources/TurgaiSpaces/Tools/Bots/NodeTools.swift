@@ -14,22 +14,18 @@ import TurgaiObjects
 /// same commands, each call from code decided by the node's authority, as a turn's are.
 public struct NodeTools: Sendable {
     public let http: Http
-    public let search: Search
     public let chat: Chat
     /// The authority of the node a call from code runs on.
     private let authority: @Sendable (ClusterSystem) -> any Authority
 
-    public init(
-        searchBackend: WebSearchBackend = .duckDuckGo, authority: @escaping @Sendable (ClusterSystem) -> any Authority
-    ) {
+    public init(authority: @escaping @Sendable (ClusterSystem) -> any Authority) {
         self.http = Http()
-        self.search = Search(backend: searchBackend)
         self.chat = Chat()
         self.authority = authority
     }
 
     /// The commands a turn offers the model.
-    public var turn: [any HailCore.Tool] { http.tools + search.tools }
+    public var turn: [any HailCore.Tool] { http.tools }
 
     /// What object code calls: each tool by its type's name, with the commands whose input and
     /// output code can hold. The chat is code's alone: a turn's model answers in it already.
@@ -37,8 +33,6 @@ public struct NodeTools: Sendable {
         ToolsAPI(tools: [
             ToolsAPI.Tool(
                 name: "\(Http.self)", description: http.group.description, functions: functions(http.commands)),
-            ToolsAPI.Tool(
-                name: "\(Search.self)", description: search.group.description, functions: functions(search.commands)),
             ToolsAPI.Tool(
                 name: "\(Chat.self)", description: chat.group.description, functions: functions(chat.commands)),
         ])
@@ -65,7 +59,7 @@ public struct NodeTools: Sendable {
         ) { value, node in
             let written = String(decoding: try JSONEncoder().encode(value), as: UTF8.self)
             let effect = try command.effect(for: try Command.Input(try GeneratedContent(json: written)))
-            let answer = try await withEffect(effect, authority: authority(node)) { token in
+            let answer = try await withEffect(effect, authority: authority(node), called: command.command) { token in
                 try await Command.Effect.run(in: token)
             }
             guard let encodable = answer as? any Encodable else { throw NotEncodable(command: name) }

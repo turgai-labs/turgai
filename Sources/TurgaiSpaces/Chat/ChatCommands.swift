@@ -163,7 +163,7 @@ struct ChatCommands {
         _ = try await space.reading(conversation, by: person)
         let scope = try await space.scope(of: person)
         let system = self.system
-        return try await CallChain.$current.withValue(.start(scope, in: conversation.address(in: scope.space))) {
+        return try await CallChain.asking(scope, in: conversation.address(in: scope.space)) {
             try await ask(system, try SpaceID(scope.space))
         }
     }

@@ -36,6 +36,7 @@ public struct ObjectWriter: Sendable {
         CodableValues.rule,
         "Model data as algebraic data types: enums, with associated values, for alternatives, structs for records. Branch with `switch` and pattern matching, not string constants and if-else chains.",
         "It uses another object as one Swift actor uses another: it reaches it by its type and its id, as the objects here are listed, and calls its methods and reads its properties with `try await`.",
+        "An object listed with no id is the one of its kind here: what it does is called on its type, `try await Search.web(query: …)`.",
         "`@Subscribed` only follows another object's events: calling it needs none.",
         "Only the object goes in the file: code outside it never runs.",
         "An object conforming to `Page` is a page people can open; conforming to `Previewed` too, its page has a preview, like a widget, shown before it's opened.",
@@ -104,11 +105,20 @@ public struct ObjectWriter: Sendable {
         return .failed(problem)
     }
 
+    /// What the model being measured answers `entries` with, in text: one request, with no tools,
+    /// since it's the model alone that's measured here.
     private func respond(_ entries: [ModelEntry]) async throws -> String {
-        guard let answer = try await endpoint.answer(entries) else {
-            throw AgentRuntimeError.modelMisbehavior("The object's writer gave no answer.")
+        let stream = endpoint.stream(
+            request: ModelRequest(input: entries, entries: entries), tools: [], authority: FullAuthority(),
+            generating: String.self, purpose: .generation)
+        for await event in stream {
+            switch event {
+            case .generated(let text): return text
+            case .failed(let error): throw AgentRuntimeError.modelMisbehavior(String(describing: error))
+            default: continue
+            }
         }
-        return answer
+        throw AgentRuntimeError.modelMisbehavior("The object's writer gave no answer.")
     }
 
     /// The code without the Markdown fence a chat model wraps it in, which is never Swift.

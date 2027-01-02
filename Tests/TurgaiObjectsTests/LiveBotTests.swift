@@ -182,7 +182,7 @@ private actor Replies {
     }
 
     /// What one of its bots asked its space for, once it does, or none after `limit`.
-    func asked(within limit: Duration) async -> AccessRequest? {
+    func asked(within limit: Duration) async -> Request.Asked? {
         await waiting(limit) { replies in
             replies.changes.lazy.compactMap {
                 guard case .conversation(_, .said(let message)) = $0 else { return nil }

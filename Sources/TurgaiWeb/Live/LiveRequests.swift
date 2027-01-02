@@ -132,7 +132,7 @@ func respond(
             let reached = try await Space.identified(by: space, on: system)
             _ = try await reached.reading(chat, by: person)
             let scope = try await reached.scope(of: person)
-            try await CallChain.$current.withValue(.start(scope, in: chat.address(in: scope.space))) {
+            try await CallChain.asking(scope, in: chat.address(in: scope.space)) {
                 let scheduler = try await Scheduler.of(space, on: system)
                 switch InChatCommand.TaskChange(change) {
                 case .pause: _ = try await scheduler.pause(name: name)
@@ -151,7 +151,7 @@ func respond(
             let reached = try await Space.identified(by: space, on: system)
             _ = try await reached.reading(chat, by: person)
             let scope = try await reached.scope(of: person)
-            try await CallChain.$current.withValue(.start(scope, in: chat.address(in: scope.space))) {
+            try await CallChain.asking(scope, in: chat.address(in: scope.space)) {
                 _ = try await Timers.of(space, on: system).cancel(name: name)
             }
             return .ok
@@ -163,14 +163,14 @@ func respond(
             let object = try await DynamicObject.identified(
                 by: ObjectIdentity(rawValue: page.rawValue), reachedBy: try await space.reference(on: system),
                 on: system)
-            _ = try await CallChain.$current.withValue(.start(scope, in: nil)) {
+            _ = try await CallChain.asking(scope, in: nil) {
                 try await Page.act(event, at: path, on: version, of: object)
             }
             return .ok
         case .answerRequest(let space, let id, let answer):
             guard let space = TurgaiSpaces.SpaceID(space) else { return .failed(notASpace) }
             // Its space decides whose answer counts.
-            try await Space.identified(by: space, on: system).answer(AccessRequestID(id), answer.domain, by: person)
+            try await Space.identified(by: space, on: system).answer(TurgaiCalls.Request.ID(id), answer.domain, by: person)
             return .ok
         }
     } catch let refusal as DueInChatError {
@@ -180,6 +180,8 @@ func respond(
     } catch let refusal as ConversationRefusal {
         return .failed(TurgaiModels.ChatError(code: "refused", message: refusal.description))
     } catch {
+        // Whoever decides was asked whether it may be done: nothing failed.
+        if let pending = DynamicObject.pending(in: error) { return .asked(pending.rawValue) }
         dependencies.system.log.warning("Request not answered", metadata: ["request": "\(request)", "error": "\(error)"])
         return .failed(TurgaiModels.ChatError(code: "push_failed", message: "That didn't work. Try again."))
     }

@@ -56,4 +56,21 @@ import TurgaiModels
         #expect(store.state.messageList.loaded?.map(\.shown.asks) == [nil])
         #expect(store.state.messageList.loaded?.map(\.shown.answered) == ["Always allowed by you"])
     }
+
+    /// Closed with no answer, as when what it was for is gone, it's no longer asked under the
+    /// message, which says why.
+    @Test func closedWithNoAnswerItIsNoLongerAskedUnderTheMessage() async {
+        let store = TestStore(initialState: ChatFeature.State(connection: .connected, open: .told(chat, [asking]))) {
+            ChatFeature()
+        } withDependencies: {
+            $0.date = .constant(Date(timeIntervalSince1970: 9))
+        }
+        store.exhaustivity = .off
+
+        await store.send(
+            .received(LiveEvent(payload: .closed(conversationID: chat, requestID: request.id, closing: .withdrawn))))
+        #expect(store.state.open.messages.map(\.buttons) == [[]])
+        #expect(store.state.messageList.loaded?.map(\.shown.asks) == [nil])
+        #expect(store.state.messageList.loaded?.map(\.shown.answered) == ["No longer needed."])
+    }
 }

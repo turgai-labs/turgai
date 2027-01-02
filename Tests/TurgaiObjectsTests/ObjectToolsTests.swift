@@ -132,7 +132,7 @@ struct ObjectToolsTests {
             #expect(lines.contains("Available objects:"))
             #expect(lines.contains { $0.hasPrefix("- id: `board`; type: `Board`") })
             #expect(Set(links).isSuperset(of: ["create_object", "search_objects", "list_objects"]))
-            #expect(links.contains("object_board"))
+            #expect(links.contains("board"))
             #expect(!links.contains("use_object"))
             // Its link says what objects are for in a sentence.
             #expect(ObjectTools.link.description == ObjectTools.description)

@@ -105,7 +105,7 @@ public distributed actor ConversationBot {
     public static let recovery = RunningActors.Recovery.of(
         ConversationBot.self, keptFor: VirtualActorID.self
     ) { bot, id in
-        try await Call.asWork(of: id) { try await bot.recovered() }
+        try await CallChain.asWork(of: id) { try await bot.recovered() }
     }
 
     /// Brought back after a restart: it goes on.
@@ -181,9 +181,26 @@ public distributed actor ConversationBot {
         try await room.join(try await itself())
     }
 
-    /// Whether it asked for `request`, which its space's admins haven't answered yet.
-    public func asked(_ request: AccessRequestID) -> Bool {
-        state.asked.contains(request)
+    /// What its answering asked whoever decides for its space, `request`, for which its turn said
+    /// it waits, ended, as `ending` says: answered, it goes on in a round the answer opens, for
+    /// whoever asked; allowed some other way, it goes on as if allowed from now on; no longer
+    /// needed, there's nothing to go on with.
+    public distributed func ended(_ request: Request.Asked, _ ending: Request.Ending) async throws {
+        let answer: Request.Answer
+        switch ending {
+        case .answered(let given): answer = given
+        case .closed(.satisfied): answer = .always
+        case .closed(.withdrawn): return
+        }
+        try await take(
+            Round(id: Round.ID(rawValue: request.id.rawValue), opening: .answered(request, answer), behalf: request.by))
+    }
+
+    /// The role of the bot the actor `id` is, answering in a conversation: none for any other actor.
+    public static func role(ofBot id: VirtualActorID) -> Role? {
+        guard let steps = id.steps, steps.count == 3, steps[1].kind == "conversation", steps[2].kind == "answering"
+        else { return nil }
+        return Role(steps[2].name)
     }
 
     /// `round`, opened for it in its room: kept as owed, then answered.
@@ -300,7 +317,7 @@ public distributed actor ConversationBot {
                     else { throw CancellationError() }
                     // The agent's turns start a chain of their own, on behalf of whoever they
                     // answer, in the room they answer in: what they call comes from it.
-                    try await CallChain.$current.withValue(.start(scope, in: place)) {
+                    try await CallChain.asking(scope, in: place) {
                         // What's spoken it answers aloud, when one of its models talks.
                         if aloud {
                             for try await update in agent.streamResponse(to: rounds, generating: Spoken.self) {
@@ -331,7 +348,7 @@ public distributed actor ConversationBot {
 
     /// One thing its agent did, in the answering `token`: it does what answering decides of it.
     private func saw<Answer: BotAnswer>(_ update: AgentRunUpdate<Answer>, in token: UUID) async throws {
-        guard running?.token == token, let effects = try running?.answering.saw(update) else { return }
+        guard running?.token == token, let effects = running?.answering.saw(update) else { return }
         for effect in effects {
             switch effect {
             case .tell(let event): try await tell(event)
@@ -340,12 +357,6 @@ public distributed actor ConversationBot {
                 try await memory().heard(
                     message, by: party, at: try room().1, answered: response, from: config.name)
             case .name(let message, let response): nameIfUntitled(after: message, answered: response)
-            case .ask(let request):
-                // The turn's scope didn't allow it: it asks, in the turn's own chain, and its room
-                // shows what's asked. The answer opens a round, which it goes on in.
-                guard let opened = try await access().needed(request) else { continue }
-                try await emit { _ in ([.asked(opened.id)], ()) }
-                try await tell(.asked(opened))
             case .finish:
                 if running?.token == token { running?.rounds.finish() }
             }
@@ -416,7 +427,7 @@ public distributed actor ConversationBot {
     public distributed func showContext(for party: Party) async throws {
         let scope = try await access().opening(scopeOf: party)
         let agent = try await agent()
-        let snapshot = try await CallChain.$current.withValue(.start(scope, in: try room().1)) {
+        let snapshot = try await CallChain.asking(scope, in: try room().1) {
             try await agent.contextSnapshot
         }
         try await tell(.notice(ContextPresentation.text(for: snapshot)))

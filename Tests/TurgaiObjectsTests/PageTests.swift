@@ -34,7 +34,7 @@ struct PageTests {
     private let uses = Uses(interface: Uses.interface(of: []), objects: [:], lasting: [])
 
     private func `as`<Value: Sendable>(_ scope: CallScope, _ body: () async throws -> Value) async throws -> Value {
-        try await CallChain.$current.withValue(.start(scope, in: nil)) { try await body() }
+        try await CallChain.asking(scope, in: nil) { try await body() }
     }
 
     /// `body`, done for `person` in `space` with what the space says they may do now: as a route
@@ -43,7 +43,7 @@ struct PageTests {
         by person: UserID, in space: SpaceID, on node: ClusterSystem, _ body: () async throws -> Value
     ) async throws -> Value {
         let scope = try await Space.identified(by: space, on: node).scope(of: person)
-        return try await CallChain.$current.withValue(.start(scope, in: nil), operation: body)
+        return try await CallChain.asking(scope, in: nil, body)
     }
 
     /// What observing a page heard next: that it changed, or that observing ended, and why.
@@ -54,9 +54,9 @@ struct PageTests {
 
     /// `page` observed through `chain`, from now on: what's heard next.
     private func observing(_ page: DynamicObject, through chain: CallChain) async throws -> Task<Heard, any Error> {
-        let observed = try await CallChain.$current.withValue(chain) { try await page.observeProperties() }
+        let observed = try await chain.asking { try await page.observeProperties() }
         return Task {
-            try await CallChain.$current.withValue(chain) {
+            try await chain.asking {
                 var changes = observed.makeAsyncIterator()
                 return try await changes.next() == nil ? .ended(observed.end) : .changed
             }

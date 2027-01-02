@@ -365,6 +365,7 @@ public final class ScriptInstance {
         // What its scope didn't allow, or what it may not use, is itself: not its code's problem.
         switch error {
         case let denied as EffectDenied: denied
+        case let asked as EffectAsked: asked
         case let refused as NotAllowed: refused
         default: problem(error)
         }
@@ -388,6 +389,10 @@ public final class ScriptInstance {
         /// The object itself, of its own type.
         let itself: ObjectHandle
         private let reaches: Reaches
+        /// The ids of the objects there are, which code names as they are.
+        private let ids: Set<String>
+        /// What the code was checked against: the one of each kind, by its type.
+        private let uses: Uses
         private let makes: Makes
         private let tools: CallsTool
         /// Whether its `init()` is running: what it makes then is its object's to make.
@@ -402,6 +407,8 @@ public final class ScriptInstance {
             schedules: @escaping @Sendable (Int) -> Void, cancels: @escaping @Sendable (Int) -> Void
         ) {
             itself = ObjectHandle("itself", type: source.type)
+            self.ids = Set(source.uses.objects.keys.map(\.rawValue))
+            self.uses = source.uses
             self.reaches = reaches
             self.makes = makes
             self.tools = tools
@@ -435,7 +442,7 @@ public final class ScriptInstance {
             }
             // As code writes them, crossing into the runtime: the type's name, and the id as ids are kept.
             let made = ObjectTypeName(rawValue: type)
-            let id = ObjectIdentity(rawValue: ObjectNames.handle(for: written))
+            let id = ObjectIdentity(rawValue: ObjectNames.id(written: written, among: ids))
             return handle(for: building ? .unmade(type: made, id: id) : try await makes(made, id))
         }
 
@@ -451,6 +458,20 @@ public final class ScriptInstance {
                     throw CodeProblem("`\(function)` takes one value.")
                 }
                 return portable(try await tools(tool, try json(input)))
+            }
+            // What the one of its kind does, called on its type: `Search.web`, sent to that object.
+            let named = function.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+            if named.count == 2, uses.only.contains(named[0]) {
+                guard let id = uses.ids(of: named[0]).first else {
+                    throw CodeProblem("There's no `\(named[0])` here.")
+                }
+                var members: [String: JSONValue] = [:]
+                for (index, argument) in arguments.enumerated() {
+                    members[argument.label ?? "_\(index)"] = try json(argument.value)
+                }
+                let object = try await makes(ObjectTypeName(rawValue: named[0]), id)
+                return portable(
+                    try await reaches(object, .call(named[1], arguments: .object(members), through: named[0])))
             }
             guard function == RuntimeMacros.announce, arguments.count == 2, case .string(let event) = arguments[0].value
             else {

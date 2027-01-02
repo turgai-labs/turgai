@@ -67,8 +67,6 @@ public enum HailModelEvent: Sendable {
     case toolCalled(name: String, arguments: String, at: Date)
     /// A tool call's result; `failure` says why it failed, when it did.
     case toolFinished(name: String, output: String, failure: String?, at: Date)
-    /// A call refused exactly this, which the turn's scope didn't allow.
-    case needed(ExactRequest)
     case completed
 }
 
@@ -85,22 +83,14 @@ public enum HailRunMapper {
         switch kind {
         case .invalidArguments: "invalidArguments"
         case .rejected: "rejected"
+        case .asked: "asked"
         case .unavailable: "unavailable"
         case .failed: "failed"
         }
     }
 
-    /// The exact request a call's refusal refused, which its scope didn't allow: refused when what
-    /// it refused doesn't read as one.
-    private static func needed(by result: ToolResult) throws -> [HailModelEvent] {
-        // A refusal that says only why refused nothing written down.
-        guard case .rejected(let refusal)? = result.failureKind, !refusal.refused.isEmpty else { return [] }
-        return [.needed(try ExactRequest(refused: refusal.refused))]
-    }
-
-    /// What the agent did in a turn, as the turn's call brought it back: refused when a call's
-    /// refusal carries a request that doesn't read.
-    public static func map<Answer: BotAnswer>(_ update: AgentRunUpdate<Answer>) throws -> [HailModelEvent] {
+    /// What the agent did in a turn, as the turn's call brought it back.
+    public static func map<Answer: BotAnswer>(_ update: AgentRunUpdate<Answer>) -> [HailModelEvent] {
         switch update.event {
         case .runStarted:
             [.started(AgentTurnID(update.turn))]
@@ -119,7 +109,7 @@ public enum HailRunMapper {
                 .toolFinished(
                     name: result.name, output: result.output.textRepresentation,
                     failure: result.failureKind.map(failure), at: at)
-            ] + (try needed(by: result))
+            ]
         // A reply set aside, for more that was said or for work it left unfinished, is taken back:
         // the turn may work a while before it replies again, and what was shown of it mustn't stay.
         case .modelOutputDiscarded:

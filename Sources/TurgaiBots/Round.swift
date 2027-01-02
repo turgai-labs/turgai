@@ -21,7 +21,7 @@ public struct Round: Identifiable, Hashable, Codable, Sendable {
     /// for in an earlier round, which it goes on from.
     public enum Opening: Hashable, Codable, Sendable {
         case said(Round.Message)
-        case answered(AccessRequest, AccessAnswer)
+        case answered(Request.Asked, Request.Answer)
     }
 
     public let id: ID
@@ -234,8 +234,6 @@ public enum BotEvent: Hashable, Codable, Sendable {
     case progress(Round.ID, Round.Progress)
     case replied(Reply)
     case failed(Failure)
-    /// It needs what its scope didn't allow, which its space's admins are asked for.
-    case asked(AccessRequest)
     /// Something it shows that belongs to no round.
     case notice(String)
     /// It read what was said: the message with this id.

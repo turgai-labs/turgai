@@ -123,7 +123,7 @@ struct EvalNode: Sendable {
         }
         let session = try await ObjectSession(
             in: Self.space, actorSystem: actorSystem, agents: offered, builtIns: builtIns)
-        let roots: [any HailCore.Tool] = try await ObjectTools(session: session).offered()
+        let roots: [any HailCore.Tool] = try await ObjectTools(session: session).tools().filter { $0.name != "use_object" }
         // The node's own tools, for a task that sends requests: as every conversation has them.
         let tools: [any HailCore.Tool] =
             roots + (try await session.objectTools()) + (sendsRequests ? Self.nodeTools.turn : [])

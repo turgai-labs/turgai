@@ -142,6 +142,9 @@ public enum LiveResponse: Equatable, Sendable {
     case memory(MemorySummary)
     /// A page of what's been said in a conversation.
     case messages(MessagePage)
+    /// Neither done nor refused: whoever decides was asked whether it may be, as the request
+    /// `id` on ``LiveTopic/requests`` says. Done again once they allow it, it's done.
+    case asked(UUID)
     /// It couldn't be done, and why.
     case failed(ChatError)
 }
@@ -154,6 +157,7 @@ extension LiveResponse: CustomStringConvertible {
         case .joined(let now): "joined \(now.type.rawValue)"
         case .memory: "memory"
         case .messages(let page): "messages \(page.messages.count)"
+        case .asked(let id): "asked \(id)"
         case .failed(let error): "failed \(error.code)"
         }
     }
@@ -206,6 +210,7 @@ extension LiveResponse {
     /// How it went, as the socket says it.
     enum Status: String, Codable {
         case ok
+        case asked
         case failed
     }
 }

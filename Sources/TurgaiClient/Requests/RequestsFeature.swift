@@ -163,10 +163,13 @@ extension ConfirmationDialogState where Action == RequestsFeature.Dialog {
             ButtonState(action: .answer(waiting, .everyone)) { TextState("Everyone") }
             // Not its cancel: put away unanswered, it goes on waiting.
             ButtonState(role: .destructive, action: .answer(waiting, .no)) { TextState("No") }
+            ButtonState(role: .destructive, action: .answer(waiting, .never)) { TextState("Never") }
         } message: {
             TextState(
                 ([problem].compactMap { $0 } + [
-                    waiting.request.request, "Always and Everyone allow \(waiting.request.fromNowOn).",
+                    (["\(waiting.request.asker) asks to:"] + waiting.request.requests.map { "• \($0)" })
+                        .joined(separator: "\n"),
+                    "Always and Everyone allow: \(waiting.request.lasting.joined(separator: "; ")).",
                 ]).joined(separator: "\n\n"))
         }
     }

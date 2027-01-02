@@ -141,7 +141,7 @@ struct StepOptions: HTML, Sendable {
                     p(.class("hint")) { "Give this result another name if a later step needs it." }
                 }
                 label(.class("form-field")) {
-                    span(.class("field-label")) { "Permission" }
+                    span(.class("field-label")) { "Grant" }
                     TurgaiSelect(name: "stagePermission", value: step.permission.rawValue, options: Self.permissions)
                 }
             }

@@ -69,8 +69,8 @@ struct TelegramTests {
         let asker = TelegramUser(id: 7, firstName: "Kid")
         let tapper = TelegramUser(id: 8, firstName: "Parent")
         let chat = TelegramChat(id: 42)
-        let request = AccessRequestID(UUID())
-        func tap(_ answer: AccessAnswer) -> Heard? {
+        let request = Request.ID(UUID())
+        func tap(_ answer: Request.Answer) -> Heard? {
             TelegramProvider.heard(
                 for: TelegramUpdate(
                     updateID: 1,
@@ -84,7 +84,7 @@ struct TelegramTests {
 
         // Whoever taps answers; whoever the chat is integrated with decides whether it counts.
         let parent = ChatUser(id: "8", displayName: "Parent", handle: nil)
-        for answer in [AccessAnswer.once, .always, .everyone, .no] {
+        for answer in [Request.Answer.once, .always, .everyone, .no] {
             #expect(tap(answer) == .answered(request, answer, in: ChatID(rawValue: "42"), by: parent))
         }
         // Data that isn't a button's is no answer.
@@ -435,6 +435,38 @@ struct TelegramTests {
         #expect(await recorder.sentReactions == [.seen, .thinking, .typing, nil])
         #expect(await recorder.sentMessages == ["done"])
         #expect(await recorder.sentReplyMessageIDs == [123])
+    }
+
+    /// A request is asked as one message, who asks and each thing asked for on its own line; once
+    /// it's answered or closed, that message says how it ended, in place of its buttons.
+    @Test
+    func aRequestsMessageSaysHowItEnded() async throws {
+        let recorder = TelegramCallRecorder(responses: [])
+        let shower = TelegramShower(client: makeClient(recorder: recorder), delivery: TelegramDeliveryConfiguration())
+        func request(_ urls: String...) -> Request.Asked {
+            return Request.Asked(
+                id: Request.ID(UUID()), actions: urls.map { Actions.http($0) }, by: .person(UserAddress("ann")),
+                through: .bot("helper"), named: "Helper")
+        }
+        let (answered, closed) = (request("https://a.example/x", "https://b.example/y"), request("https://a.example/x"))
+        try await shower.show(.asked(answered), in: 42)
+        try await shower.show(.asked(closed), in: 42)
+        #expect(
+            await recorder.sentMessages == [
+                "Helper asks to:\n• GET https://a.example/x\n• GET https://b.example/y",
+                "Helper asks to:\n• GET https://a.example/x",
+            ])
+
+        try await shower.show(.answered(answered, .once), in: 42)
+        try await shower.show(.closed(closed, .withdrawn), in: 42)
+        #expect(
+            await recorder.editedMessages == [
+                "Helper asks to:\n• GET https://a.example/x\n• GET https://b.example/y\n\nAllowed once.",
+                "Helper asks to:\n• GET https://a.example/x\n\nNo longer needed.",
+            ])
+        // Its message not known, as after a restart, how it ended is said by itself.
+        try await shower.show(.answered(answered, .once), in: 42)
+        #expect(await recorder.sentMessages.count == 3)
     }
 
     @Test

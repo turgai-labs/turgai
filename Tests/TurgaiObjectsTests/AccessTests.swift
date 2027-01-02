@@ -40,7 +40,7 @@ struct AccessTests {
 
     /// A call for `scope` that no actor made, as an object it reaches sees it.
     private func reached(_ scope: CallScope) -> Reached {
-        Reached(chain: .start(scope, in: nil), caller: nil)
+        Reached(chain: .start(scope, in: nil), asker: scope.asker, caller: nil)
     }
 
     @Test

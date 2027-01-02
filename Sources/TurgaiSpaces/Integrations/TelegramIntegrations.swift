@@ -424,6 +424,8 @@ extension Showing {
             self = .seen(AnswerID(message))
         case .settled(_, let request, let answer, _):
             self = .answered(request, answer)
+        case .closed(_, let request, let closing):
+            self = .closed(request, closing)
         case .reset:
             self = .emptied
         case .frame, .withdrawn, .seen, .stopped, .joined, .left, .deleted:

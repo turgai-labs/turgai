@@ -1,5 +1,6 @@
 import AnyLanguageModel
 import Hail
+import ScopedEffect
 import Testing
 import TurgaiCalls
 
@@ -157,10 +158,15 @@ struct AnsweringTests {
     /// is in the scope of work that starts after it, so it waits and starts its own.
     @Test
     func anAdminsAnswerStartsWorkOfItsOwn() {
-        let request = AccessRequest(
-            id: AccessRequestID(UUID()),
-            request: .http(method: "GET", url: "https://example.com/forecast", body: Data()), by: .ann, place: nil,
-            standing: .waiting)
+        let request = Request.Asked(
+            id: Request.ID(UUID()),
+            actions: [
+                Action(
+                    NetworkEffect(
+                        host: "example.com", operation: "get",
+                        request: NetworkRequest(url: "https://example.com/forecast")))
+            ],
+            by: .ann)
         let allowed = Round(opening: .answered(request, .once), behalf: .ann)
         #expect(Answering.place(allowed, in: Answering(said("forecast?")), waiting: []) == .waits)
         #expect(Answering.place(allowed, in: nil, waiting: []) == .starts)

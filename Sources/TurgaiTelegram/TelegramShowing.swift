@@ -13,25 +13,26 @@ public import TurgaiIntegrations
 public enum TelegramAnswerButton {
     private static let prefix = "turgai-access"
 
-    public static func data(for id: AccessRequestID, _ answer: AccessAnswer) -> String {
+    public static func data(for id: Request.ID, _ answer: Request.Answer) -> String {
         "\(prefix):\(word(for: answer)):\(id.rawValue.uuidString)"
     }
 
     /// The request and the answer a button's data says, if it's one of these.
-    public static func answer(in data: String) -> (id: AccessRequestID, answer: AccessAnswer)? {
+    public static func answer(in data: String) -> (id: Request.ID, answer: Request.Answer)? {
         let parts = data.split(separator: ":", maxSplits: 2).map(String.init)
         guard parts.count == 3, parts[0] == prefix, let id = UUID(uuidString: parts[2]),
-            let answer = [AccessAnswer.once, .always, .everyone, .no].first(where: { word(for: $0) == parts[1] })
+            let answer = [Request.Answer.once, .always, .everyone, .no, .never].first(where: { word(for: $0) == parts[1] })
         else { return nil }
-        return (AccessRequestID(id), answer)
+        return (Request.ID(id), answer)
     }
 
-    private static func word(for answer: AccessAnswer) -> String {
+    private static func word(for answer: Request.Answer) -> String {
         switch answer {
         case .once: "once"
         case .always: "always"
         case .everyone: "everyone"
         case .no: "no"
+        case .never: "never"
         }
     }
 }
@@ -80,6 +81,9 @@ actor TelegramShower {
     private let clock = ContinuousClock()
     /// The message each answer under way answers.
     private var asked: [Answer: Int64] = [:]
+    /// The message each request waiting for an answer was asked with, by its chat: its buttons go
+    /// once it's answered or closed. Not kept across a restart: the outcome is then said by itself.
+    private var questions: [Request.ID: (chat: Int64, message: Int64)] = [:]
     private var drafts: [Answer: Int64] = [:]
     /// The chats that show a draft while an answer is written.
     private var draftChats: Set<Int64> = []
@@ -175,22 +179,32 @@ actor TelegramShower {
             // whose answer counts.
             let markup = TelegramInlineKeyboardMarkup(
                 inlineKeyboard: [
-                    [("Once", AccessAnswer.once), ("Always", .always), ("Everyone", .everyone), ("No", .no)].map {
+                    [("Once", Request.Answer.once), ("Always", .always), ("Everyone", .everyone), ("No", .no), ("Never", .never)].map {
                         TelegramInlineKeyboardButton(
                             text: $0.0, callbackData: TelegramAnswerButton.data(for: request.id, $0.1))
                     }
                 ])
-            _ = try await client.sendMessageWithMarkup(chat, "Allow this?\n\n\(request.request)", nil, nil, markup)
+            let sent = try await client.sendMessageWithMarkup(chat, Self.question(request), nil, nil, markup)
+            questions[request.id] = (chat, sent.messageID)
 
         case .answered(let request, let answer):
             let said =
                 switch answer {
-                case .once: "Allowed once"
-                case .always: "Allowed from now on"
-                case .everyone: "Allowed for everyone here from now on"
-                case .no: "Not allowed"
+                case .once: "Allowed once."
+                case .always: "Allowed from now on."
+                case .everyone: "Allowed for everyone here from now on."
+                case .no: "Not allowed."
+                case .never: "Never allowed."
                 }
-            _ = try await sendMessage(text: "\(said):\n\n\(request.request)", chatID: chat, replyParameters: nil)
+            try await ended(request, said, in: chat)
+
+        case .closed(let request, let closing):
+            let said =
+                switch closing {
+                case .satisfied: "Allowed another way."
+                case .withdrawn: "No longer needed."
+                }
+            try await ended(request, said, in: chat)
 
         case .seen(let answer):
             await react(.seen, to: answer, in: chat)
@@ -209,6 +223,23 @@ actor TelegramShower {
         for chunk in TelegramHTMLFormatter.chunks(markdown: text, maximumLength: maximumTextLength) {
             _ = try await sendMessage(text: chunk, chatID: chat, replyParameters: reply)
         }
+    }
+
+    /// How `request` is asked: who asks, then each thing asked for on a line of its own.
+    static func question(_ request: Request.Asked) -> String {
+        let who = request.named ?? request.through.map { "\($0)" } ?? "This space"
+        return (["\(who) asks to:"] + request.actions.map { "• \($0)" }).joined(separator: "\n")
+    }
+
+    /// `request` ended, as `said` says: the message it was asked with says so, with no buttons any
+    /// more; when that message isn't known, as after a restart, it's said by itself.
+    private func ended(_ request: Request.Asked, _ said: String, in chat: Int64) async throws {
+        let text = "\(Self.question(request))\n\n\(said)"
+        guard let question = questions.removeValue(forKey: request.id), question.chat == chat else {
+            _ = try await sendMessage(text: text, chatID: chat, replyParameters: nil)
+            return
+        }
+        try await client.editMessageText(chat, question.message, text, nil)
     }
 
     private func forget(_ answer: AnswerID, in chat: Int64) {

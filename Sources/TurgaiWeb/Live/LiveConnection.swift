@@ -317,7 +317,7 @@ extension LiveConnection {
                 do {
                     let space = try await Space.identified(by: conversation.space, on: system)
                     let chain = CallChain.start(try await space.scope(of: person), in: nil)
-                    try await CallChain.$current.withValue(chain) {
+                    try await chain.asking {
                         // Each shown as it changes: not again while it's the same.
                         var shown: TurgaiCalls.ParticipantStatus.Doing?
                         func show(_ doing: TurgaiCalls.ParticipantStatus.Doing) async throws {

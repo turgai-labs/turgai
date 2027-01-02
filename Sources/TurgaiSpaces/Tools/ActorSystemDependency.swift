@@ -47,8 +47,8 @@ public struct ActorSystemDependency<Effect: ScopedEffect>: Sendable {
         self.virtualActors = virtualActors
     }
 
-    /// The facade over a live node, whose chats' agents answer with `models`.
-    public static func live(on actorSystem: ClusterSystem, models: ChatModels) -> ActorSystemDependency<Effect> {
+    /// The facade over a live node.
+    public static func live(on actorSystem: ClusterSystem) -> ActorSystemDependency<Effect> {
         ActorSystemDependency<Effect>(
             virtualActors: VirtualActorActions(
                 resolveUser: { userID in
@@ -60,8 +60,15 @@ public struct ActorSystemDependency<Effect: ScopedEffect>: Sendable {
                 post: { space, conversationID, text, poster in
                     try await Space.identified(by: space, on: actorSystem).post(text, in: conversationID, by: poster)
                 },
-                ask: { space, conversationID, question in
-                    try await models.ask(question, in: conversationID, of: space, on: actorSystem)
+                ask: { space, _, question in
+                    // The agent that answers the chat, reached by its id and asked as any agent is: it
+                    // answers as it does anywhere, with what it can do.
+                    let bot = try await Space.identified(by: space, on: actorSystem).mainBot()
+                    let agent = try await Agent.asked(Role(bot.id.role), in: space, on: actorSystem)
+                    let answer = try await agent.invoke(
+                        "respond", arguments: .object(["request": .string(question)]), through: nil)
+                    guard case .string(let text) = answer else { throw ChatAskEffect.Error.unanswered }
+                    return text
                 }
             )
         )
@@ -76,8 +83,7 @@ public struct VirtualActorActions: Sendable {
     public var notify: @Sendable (SpaceID, ConversationID, String) async throws -> Void
     /// Posts text in a conversation of a space, as one of its objects: kept there.
     public var post: @Sendable (SpaceID, ConversationID, String, ObjectPoster) async throws -> Void
-    /// Asks the model of the bot that answers a conversation of a space one question, on its own:
-    /// what it answers.
+    /// Asks the agent that answers a conversation of a space one question: what it answers.
     public var ask: @Sendable (SpaceID, ConversationID, String) async throws -> String
 
     public init(

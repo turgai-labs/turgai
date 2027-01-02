@@ -32,7 +32,7 @@ public enum Audience: Hashable, Codable, Sendable {
     }
 
     /// Whether a call on behalf of `scope` is for this audience.
-    func includes(_ scope: CallScope) -> Bool {
+    public func includes(_ scope: CallScope) -> Bool {
         switch self {
         case .everyone: true
         case .group(let space, let group): space == scope.space && scope.groups.contains(group)
@@ -108,9 +108,9 @@ public struct Access: Hashable, Codable, Sendable {
 /// decides is asked, with the request that waits for them.
 public struct NotAllowed: Error, Codable, Equatable, Sendable, CustomStringConvertible {
     public let level: AccessLevel
-    public let pending: PendingRequest?
+    public let pending: Request.ID?
 
-    public init(_ level: AccessLevel, pending: PendingRequest? = nil) {
+    public init(_ level: AccessLevel, pending: Request.ID? = nil) {
         self.level = level
         self.pending = pending
     }

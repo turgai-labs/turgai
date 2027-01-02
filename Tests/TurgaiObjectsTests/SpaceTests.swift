@@ -17,7 +17,7 @@ struct SpaceTests {
     private let ann = UserID.ann
     private let bob = UserID.bob
     private let cat = UserID.cat
-    private let forecast = ExactRequest.http(method: "GET", url: "https://example.com/forecast", body: Data())
+    private let forecast = Actions.http("https://example.com/forecast")
     private let pets = GroupID("pets")!
     private let helper: Bot
     private let chef: Bot

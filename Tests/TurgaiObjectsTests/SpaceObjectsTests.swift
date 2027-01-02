@@ -21,7 +21,7 @@ struct SpaceObjectsTests {
         "actor Counter {\n    var count = 0\n\n    func add() -> Int {\n        count += 1\n        return count\n    }\n}"
 
     private func `as`<Value: Sendable>(_ scope: CallScope, _ body: () async throws -> Value) async throws -> Value {
-        try await CallChain.$current.withValue(.start(scope, in: nil)) { try await body() }
+        try await CallChain.asking(scope, in: nil) { try await body() }
     }
 
     /// Two spaces each make a Counter: neither's is the other's, and neither is listed in the other.
@@ -141,18 +141,18 @@ struct SpaceObjectsTests {
                 return (counterID, loggerID)
             }
             let itself = try Party(DynamicObject.actorID(for: loggerID, in: family.address))
-            let wanted = ExactRequest.use(
+            let wanted = Action.use(
                 try #require(DynamicObject.actorID(for: counterID, in: family.address).spaceActor))
 
             // Refused, it asks: one request, however often it tries again.
-            var waiting: [AccessRequest] = []
+            var waiting: [Request.Asked] = []
             for _ in 0..<100 where waiting.isEmpty {
                 waiting = try await space.waiting()
                 if waiting.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
             }
             try await Task.sleep(for: .seconds(2))
             waiting = try await space.waiting()
-            #expect(waiting.map(\.request) == [wanted])
+            #expect(waiting.map(\.actions) == [[wanted]])
             #expect(waiting.map(\.by) == [itself])
             #expect(wanted.description == "use coffee-counter")
             // Meanwhile it says it waits to follow.
@@ -181,7 +181,7 @@ struct SpaceObjectsTests {
 
     /// Calls an object's own work makes to another it may not use wait on one request, asked once,
     /// for as long as it takes, and go on as it's answered: refused, each fails, and the next call
-    /// asks again; allowed once, all that waited go, and the next asks again; allowed always, all
+    /// asks again; allowed once, one of them goes, and the others ask again; allowed always, all
     /// go, and none after asks.
     @Test(.timeLimit(.minutes(2)))
     func anObjectsOwnCallsWaitOnWhatTheyAsked() async throws {
@@ -211,7 +211,7 @@ struct SpaceObjectsTests {
                     name: "CupReader", spec: .new(try Script(code: reader, type: "CupReader", uses: uses)))
                 return (counterID, readerID)
             }
-            let wanted = ExactRequest.use(
+            let wanted = Action.use(
                 try #require(DynamicObject.actorID(for: counterID, in: family.address).spaceActor))
             /// What the reader's calls came to, in the order they ended.
             func results() async throws -> [Int64] {
@@ -235,9 +235,9 @@ struct SpaceObjectsTests {
                 }
             }
             /// What's asked for it now: once all its calls wait.
-            func asked() async throws -> [AccessRequest] {
+            func asked() async throws -> [Request.Asked] {
                 try await Task.sleep(for: .seconds(1))
-                return try await space.waiting().filter { $0.request == wanted }
+                return try await space.waiting().filter { $0.actions == [wanted] }
             }
 
             // Three calls, one request: refused, each fails, and nothing more is asked.
@@ -249,21 +249,21 @@ struct SpaceObjectsTests {
             #expect(try await comeTo([-1, -1, -1]))
             #expect(try await asked().isEmpty)
 
-            // Asked again, as a no doesn't stick; allowed once, all three that waited go.
+            // Asked again, as a no doesn't stick; allowed once, one of the three that waited goes.
             try await started(3)
             let second = try await asked()
             #expect(second.count == 1)
             try await space.answer(try #require(second.first).id, .once, by: .tester)
-            #expect(try await comeTo([-1, -1, -1, 3, 3, 3]))
+            #expect(try await comeTo([-1, -1, -1, 3]))
 
-            // Spent: the next call asks again; allowed always, it goes, and the next asks nothing.
-            try await started(1)
+            // Spent: the two others asked again, as one request; allowed always, they go, and the
+            // next asks nothing.
             let third = try await asked()
-            #expect(third.count == 1)
+            #expect(third.count == 1 && third.first?.id != second.first?.id)
             try await space.answer(try #require(third.first).id, .always, by: .tester)
-            #expect(try await comeTo([-1, -1, -1, 3, 3, 3, 3]))
+            #expect(try await comeTo([-1, -1, -1, 3, 3, 3]))
             try await started(1)
-            #expect(try await comeTo([-1, -1, -1, 3, 3, 3, 3, 3]))
+            #expect(try await comeTo([-1, -1, -1, 3, 3, 3, 3]))
             #expect(try await asked().isEmpty)
         }
     }
@@ -313,7 +313,7 @@ struct SpaceObjectsTests {
                     }
                     throw CodeProblem("no reader landed on the other node")
                 }
-                let wanted = ExactRequest.use(
+                let wanted = Action.use(
                     try #require(DynamicObject.actorID(for: counterID, in: family.address).spaceActor))
                 func results() async throws -> [Int64] {
                     try await self.as(ann) {
@@ -328,9 +328,9 @@ struct SpaceObjectsTests {
                     try await DynamicObjects.of(family.address, on: second).held(readerID).respond(
                         "start", arguments: [:])
                 }
-                var asked: [AccessRequest] = []
+                var asked: [Request.Asked] = []
                 for _ in 0..<100 where asked.isEmpty {
-                    asked = try await space.waiting().filter { $0.request == wanted }
+                    asked = try await space.waiting().filter { $0.actions == [wanted] }
                     if asked.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
                 }
                 #expect(asked.count == 1)
@@ -381,7 +381,7 @@ struct SpaceObjectsTests {
                     try await DynamicObjects.of(family.address, on: node).held(loggerID).notFollowing
                 }
             }
-            var asked: [AccessRequest] = []
+            var asked: [Request.Asked] = []
             for _ in 0..<100 where asked.isEmpty {
                 asked = try await space.waiting()
                 if asked.isEmpty { try await Task.sleep(for: .milliseconds(100)) }

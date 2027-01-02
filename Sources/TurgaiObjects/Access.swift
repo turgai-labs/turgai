@@ -13,20 +13,25 @@ public protocol AccessControlled: DistributedActor where ActorSystem == ClusterS
     distributed func access(for chain: CallChain) -> Access
 }
 
-/// A call as the actor it reached sees it: what its work may do, as its space said, and the actor
-/// that made it, as the actor system says.
+/// A call as the actor it reached sees it: whom it's for and the actor that made it, as the actor
+/// system says, and what its work may do, as its space said.
 struct Reached {
     let chain: CallChain
+    /// Whom the work is for, as the actor system says.
+    let asker: Party
     /// The actor that made the call: none when no actor did.
     let caller: CallActor?
 
     var scope: CallScope { chain.scope }
     var place: ConversationAddress? { chain.place }
 
-    /// The call the current task is handling: refused when nothing says whom it's for.
+    /// The call the current task is handling: refused when nothing says whom it's for, and when
+    /// what it carries says it's for someone the actor system doesn't say it's for.
     static func current(at actor: CallActor) throws -> Reached {
         guard let chain = CallChain.current else { throw CallOnBehalfOfNoOne(actor: actor) }
-        return Reached(chain: chain, caller: Call.caller.map(CallActor.virtual))
+        let asker = try Party.asking(at: actor)
+        guard asker == chain.scope.asker else { throw CallForSomeoneElse(actor: actor, asker: asker) }
+        return Reached(chain: chain, asker: asker, caller: Call.caller.map(CallActor.virtual))
     }
 }
 
@@ -37,11 +42,12 @@ extension Access {
     }
 }
 
-/// What's decided for a call: allowed, or refused, with the request that waits for whoever decides
-/// when one does.
+/// What's decided for a call, at once: allowed; refused; or neither yet, as whoever decides was
+/// asked, with the request that waits for them.
 public enum CallDecision: Hashable, Sendable {
     case allowed
-    case refused(pending: PendingRequest?)
+    case refused
+    case asked(Request.ID)
 }
 
 /// What a node's objects ask whoever decides for their spaces. Whoever builds the node says how:
@@ -74,9 +80,9 @@ public struct ObjectCallDecisions: Sendable {
     /// said may nothing but what's shared with whoever asked.
     public static let `default` = ObjectCallDecisions(
         decide: { access, level, _, chain, caller, _ in
-            access.allows(chain.scope, calledBy: caller, level) ? .allowed : .refused(pending: nil)
+            access.allows(chain.scope, calledBy: caller, level) ? .allowed : .refused
         },
-        opening: { asker, space, _ in CallScope(asker, in: space, may: .none, groups: [], granted: [], allowedOnce: [])
+        opening: { asker, space, _ in CallScope(asker, in: space, may: .none, groups: [], granted: [])
         })
 }
 
@@ -104,7 +110,7 @@ public protocol SpaceReference: DistributedActor where ActorSystem == ClusterSys
 
     /// Whether `request` still waits for whoever decides: a call that waits on it asks, once it
     /// waits, so an answer given before then isn't missed.
-    distributed func isWaiting(_ request: AccessRequestID) async throws -> Bool
+    distributed func isWaiting(_ request: Request.ID) async throws -> Bool
 }
 
 /// Holds what a node's objects ask whoever decides for their spaces, where they reach it.
@@ -137,12 +143,14 @@ extension AccessControlled {
     nonisolated func checkReading(_ decisions: ObjectCallDecisions) async throws {
         let object = id.virtualActorID.map(ObjectID.virtual) ?? .actor(id, type: nil)
         let call = try Reached.current(at: object.callActor)
-        if let own = id.virtualActorID, call.scope.asker.actorID == own { return }
-        // Refused while whoever decides is asked, it says what waits for them: the caller waits.
+        if let own = id.virtualActorID, call.asker.actorID == own { return }
+        // While whoever decides is asked, it says what waits for them: whoever's work it is goes on
+        // once they answer.
         let access = try await access(for: call.chain)
         switch try await decisions.decide(access, .read, object, call.chain, call.caller, actorSystem) {
         case .allowed: return
-        case .refused(let pending): throw NotAllowed(.read, pending: pending)
+        case .refused: throw NotAllowed(.read)
+        case .asked(let pending): throw NotAllowed(.read, pending: pending)
         }
     }
 }

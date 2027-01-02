@@ -13,6 +13,12 @@ public enum ObjectNames {
         return handle.isEmpty ? "object" : handle
     }
 
+    /// The id `written` names among `ids`, those there are: one of them as it is, such as a bot's,
+    /// which isn't made from a name; or else the handle of what's written.
+    public static func id(written: String, among ids: some Collection<String>) -> String {
+        ids.contains(written) ? written : handle(for: written)
+    }
+
     /// The Swift type an object named `name` is to other objects' code: `RefundManagerAnn` for
     /// "Refund manager Ann", `WeatherAPI` for WeatherAPI. Its own code declares its actor with it too.
     public static func typeName(of name: String) -> String {
@@ -55,7 +61,10 @@ public enum ObjectNames {
     {
         var offered: [VirtualActorID: DiscoverableObject] = [:]
         for object in await system.receptionist.lookup(.virtualObjects(in: space)) {
-            guard let virtual = object.id.virtualActorID, ObjectID.virtual(virtual).name == handle(for: name) else {
+            guard let virtual = object.id.virtualActorID else { continue }
+            // By its id as it is, or by the handle of what's written.
+            let offeredName = ObjectID.virtual(virtual).name
+            guard offeredName == name || offeredName == handle(for: name) else {
                 continue
             }
             if offered[virtual] == nil || object.id.node == system.cluster.node { offered[virtual] = object }

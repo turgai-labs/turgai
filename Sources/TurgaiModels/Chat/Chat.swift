@@ -320,6 +320,9 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public let buttons: [MessageButton]
     /// How what it asks was answered, and by whom: none while it waits, or asks nothing.
     public let answered: RequestAnswer?
+    /// Why what it asks closed with no answer: none while it waits, once it's answered, or when
+    /// it asks nothing.
+    public let closed: RequestClosing?
     /// Who read it.
     public let seenBy: [ParticipantRef]
     /// When it was said.
@@ -328,9 +331,10 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public init(
         id: MessageID, text: String, author: ParticipantSummary? = nil, to: [ParticipantRef] = [],
         replyingTo: [MessageID] = [], asking: AccessRequest? = nil, buttons: [MessageButton] = [],
-        answered: RequestAnswer? = nil, seenBy: [ParticipantRef] = [], at: Date
+        answered: RequestAnswer? = nil, closed: RequestClosing? = nil, seenBy: [ParticipantRef] = [], at: Date
     ) {
         self.answered = answered
+        self.closed = closed
         self.id = id
         self.text = text
         self.author = author
@@ -450,7 +454,10 @@ public enum AccessAnswer: String, Codable, Sendable {
     case always
     /// It runs whenever anyone in the conversation asks, from now on.
     case everyone
+    /// Not this time: asked for again, it's asked again.
     case no
+    /// It never runs, for whoever asked, and isn't asked again.
+    case never
 }
 
 /// Someone in the conversation asked its admins to allow exactly what they may not do yet.
@@ -458,14 +465,70 @@ public struct AccessRequest: Codable, Equatable, Sendable, Identifiable {
     public let id: UUID
     /// Exactly what was asked for, as people read it, such as `GET https://example.com`.
     public let request: String
-    /// What answering it Always or Everyone allows from then on, as people read it: for an HTTP
-    /// request, its endpoint with any query.
+    /// What answering it for good decides from then on, as people read it: for an HTTP request,
+    /// its method at its site.
     public let fromNowOn: String
+    /// What the work goes through to ask for it, as the space knows it: a page's id, or a bot's.
+    /// None for work that goes through neither.
+    public let through: String?
+    /// What that's called, as people know it: a bot's name, or a page's.
+    public let throughName: String?
+    /// Each thing asked for, as people read it: one, or several that one piece of work needs
+    /// together.
+    public let requests: [String]
+    /// What answering it for good decides from then on, for each thing it's about.
+    public let lasting: [String]
 
-    public init(id: UUID, request: String, fromNowOn: String) {
+    public init(
+        id: UUID, requests: [String], lasting: [String], through: String? = nil, throughName: String? = nil
+    ) {
         self.id = id
-        self.request = request
-        self.fromNowOn = fromNowOn
+        self.request = requests.joined(separator: "\n")
+        self.fromNowOn = lasting.joined(separator: "; ")
+        self.through = through
+        self.throughName = throughName
+        self.requests = requests
+        self.lasting = lasting
+    }
+
+    /// A request for one thing.
+    public init(id: UUID, request: String, fromNowOn: String, through: String? = nil, throughName: String? = nil) {
+        self.init(id: id, requests: [request], lasting: [fromNowOn], through: through, throughName: throughName)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, request, fromNowOn, through, throughName, requests, lasting
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        request = try values.decode(String.self, forKey: .request)
+        fromNowOn = try values.decode(String.self, forKey: .fromNowOn)
+        through = try values.decodeIfPresent(String.self, forKey: .through)
+        throughName = try values.decodeIfPresent(String.self, forKey: .throughName)
+        // Said as one before a request listed what it asks for.
+        requests = try values.decodeIfPresent([String].self, forKey: .requests) ?? [request]
+        lasting = try values.decodeIfPresent([String].self, forKey: .lasting) ?? [fromNowOn]
+    }
+
+    /// Who asks, as people read it: what the work goes through, or the space itself.
+    public var asker: String { throughName ?? through ?? "This space" }
+}
+
+/// Why a request closed with no answer.
+public enum RequestClosing: String, Codable, Sendable {
+    /// What it asked was allowed some other way.
+    case satisfied
+    /// It isn't needed any more, or what it was for is gone.
+    case withdrawn
+
+    /// As people read it.
+    public var words: String {
+        switch self {
+        case .satisfied: "Allowed another way."
+        case .withdrawn: "No longer needed."
+        }
     }
 }
 

@@ -94,6 +94,15 @@ struct ChatLiveHistoryMessage: HTML, Sendable {
     let viewer: String
 
     var body: some HTML {
+        if let request = message.asking {
+            // What it asks is shown as what's asked, with its answers or how it ended.
+            ChatAccessBlock(request: request, ending: ChatAccessBlock.Ending(message), replaces: false)
+        } else {
+            said
+        }
+    }
+
+    private var said: some HTML {
         div(
             .class("chat-message \(Self.kind(of: message, to: viewer))"),
             .init(
@@ -137,25 +146,80 @@ struct ChatLiveError: HTML, Sendable {
     }
 }
 
-/// Someone asked the conversation's admins for access; the answer goes back over the socket, and
-/// only an admin's counts.
-struct ChatLiveAccessRequest: HTML, Sendable {
+/// What's asked of whoever decides for the space, in the conversation it was asked in: who asks,
+/// each thing asked for, and either the answers to pick from, while it waits, or how it ended. The
+/// answer goes back over the socket, and only one by someone who decides counts.
+struct ChatAccessBlock: HTML, Sendable {
+    /// Where a request stands, as it's shown.
+    enum Ending: Sendable {
+        case waiting
+        case answered(AccessAnswer)
+        case closed(RequestClosing)
+
+        /// Where what `message` asks stands.
+        init(_ message: Message) {
+            if let answered = message.answered {
+                self = .answered(answered.answer)
+            } else if let closed = message.closed {
+                self = .closed(closed)
+            } else if message.buttons.isEmpty {
+                // Its buttons gone with nothing said of how: as before a message kept why.
+                self = .closed(.withdrawn)
+            } else {
+                self = .waiting
+            }
+        }
+
+        var words: String? {
+            switch self {
+            case .waiting: nil
+            case .answered(.once): "Allowed once."
+            case .answered(.always): "Allowed from now on."
+            case .answered(.everyone): "Allowed for everyone here from now on."
+            case .answered(.no): "Not allowed."
+            case .answered(.never): "Never allowed."
+            case .closed(let closing): closing.words
+            }
+        }
+    }
+
     let request: AccessRequest
+    let ending: Ending
+    /// Whether it takes the place of the one already shown, as it's answered or closed.
+    let replaces: Bool
 
     var body: some HTML {
-        hxPartial(.hx.target("#chat-messages-content"), .hx.swap(.beforeEnd)) {
+        if replaces {
             div(
-                .id("access-\(request.id.uuidString)"),
-                .class("chat-message chat-message-assistant chat-access")
-            ) {
-                p { strong { "Allow this?" } }
-                p(.class("chat-access-request")) { code { request.request } }
-                div(.class("chat-access-actions")) {
-                    answer(.no, label: "No", style: "button")
-                    answer(.once, label: "Once", style: "button")
-                    answer(.always, label: "Always", style: "button")
-                    answer(.everyone, label: "Everyone", style: "button button-accent")
-                }
+                .id("access-\(request.id.uuidString)"), .class("chat-message chat-message-assistant chat-access"),
+                .hx.swapOOB(.outerHTML)
+            ) { content }
+        } else {
+            div(.id("access-\(request.id.uuidString)"), .class("chat-message chat-message-assistant chat-access")) {
+                content
+            }
+        }
+    }
+
+    @HTMLBuilder private var content: some HTML {
+        p { strong { "\(request.asker) asks to:" } }
+        ul(.class("chat-access-request")) {
+            for asked in request.requests {
+                li { code { asked } }
+            }
+        }
+        if let words = ending.words {
+            p(.class("chat-access-ended")) { words }
+        } else {
+            p(.class("chat-access-lasting")) {
+                "Always and Everyone allow: \(request.lasting.joined(separator: "; "))."
+            }
+            div(.class("chat-access-actions")) {
+                answer(.never, label: "Never", style: "button")
+                answer(.no, label: "No", style: "button")
+                answer(.once, label: "Once", style: "button")
+                answer(.always, label: "Always", style: "button")
+                answer(.everyone, label: "Everyone", style: "button button-accent")
             }
         }
     }
@@ -170,25 +234,13 @@ struct ChatLiveAccessRequest: HTML, Sendable {
     }
 }
 
-/// Replaces an answered access request with its answer.
-struct ChatLiveAccessAnswered: HTML, Sendable {
-    let requestID: UUID
-    let answer: AccessAnswer
+/// A request asked just now, added under what's said.
+struct ChatLiveAccessRequest: HTML, Sendable {
+    let request: AccessRequest
 
     var body: some HTML {
-        div(
-            .id("access-\(requestID.uuidString)"),
-            .class("chat-message chat-message-assistant chat-access"),
-            .hx.swapOOB(.outerHTML)
-        ) {
-            p {
-                switch answer {
-                case .once: "Allowed once."
-                case .always: "Allowed from now on."
-                case .everyone: "Allowed for everyone here from now on."
-                case .no: "Not allowed."
-                }
-            }
+        hxPartial(.hx.target("#chat-messages-content"), .hx.swap(.beforeEnd)) {
+            ChatAccessBlock(request: request, ending: .waiting, replaces: false)
         }
     }
 }
@@ -198,8 +250,12 @@ enum ChatLiveFragment {
         ChatLiveEmptyClear().render() + ChatLiveAccessRequest(request: request).render()
     }
 
-    static func accessAnswered(_ requestID: UUID, answer: AccessAnswer) -> String {
-        ChatLiveAccessAnswered(requestID: requestID, answer: answer).render()
+    static func accessAnswered(_ request: AccessRequest, answer: AccessAnswer) -> String {
+        ChatAccessBlock(request: request, ending: .answered(answer), replaces: true).render()
+    }
+
+    static func accessClosed(_ request: AccessRequest, closing: RequestClosing) -> String {
+        ChatAccessBlock(request: request, ending: .closed(closing), replaces: true).render()
     }
 
     static func history(_ messages: [Message], to viewer: String) -> String {

@@ -12,11 +12,11 @@ extension UserID {
 extension CallScope {
     /// `person` in `space` as one of its members: in its members group, with what that may.
     static func member(_ person: UserID, in space: SpaceID, granted: Set<Grant> = []) -> CallScope {
-        CallScope(person.actor, in: space.address, may: .members, groups: [.members], granted: granted, allowedOnce: [])
+        CallScope(person.actor, in: space.address, may: .members, groups: [.members], granted: granted)
     }
 
     /// `person` in `space` as one of its admins: they may everything, and are in every group.
     static func admin(_ person: UserID, in space: SpaceID, granted: Set<Grant> = []) -> CallScope {
-        CallScope(person.actor, in: space.address, may: .all, groups: [.members], granted: granted, allowedOnce: [])
+        CallScope(person.actor, in: space.address, may: .all, groups: [.members], granted: granted)
     }
 }

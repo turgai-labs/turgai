@@ -37,7 +37,7 @@ func integrations(
     let scope = try await space.scope(of: person)
     var listed: [SpaceIntegration] = []
     for integration in try await space.integrations(for: person) {
-        let status = try await CallChain.$current.withValue(.start(scope, in: nil)) {
+        let status = try await CallChain.asking(scope, in: nil) {
             try await IntegrationRun.of(integration.id, in: id, on: system).status
         }
         listed.append(

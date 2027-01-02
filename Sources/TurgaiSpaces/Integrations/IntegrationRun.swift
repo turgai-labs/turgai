@@ -64,7 +64,7 @@ public distributed actor IntegrationRun {
         IntegrationRun.self, keptFor: VirtualActorID.self
     ) { run, id in
         // Its own doing, as a space's own actor: no one asked.
-        try await Call.asWork(of: id) { try await run.recovered() }
+        try await CallChain.asWork(of: id) { try await run.recovered() }
     }
 
     /// Brought back after a restart: it runs as its space says now, or stops, as when the

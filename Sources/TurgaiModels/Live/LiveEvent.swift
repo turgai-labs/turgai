@@ -16,6 +16,7 @@ public enum LiveEventKind: String, Codable, Sendable {
     case withdrawn
     case seen
     case settled
+    case closed
     case notice
     case conversations
     case spaces
@@ -67,6 +68,9 @@ public struct LiveEvent: Codable, Equatable, Sendable {
         /// An admin, `by`, answered what the request `requestID` asked: its message's buttons go, and
         /// it says how it was answered.
         case settled(conversationID: ConversationID, requestID: UUID, answer: AccessAnswer, by: ParticipantRef)
+        /// What the request `requestID` asked closed with no answer, as `closing` says: its message's
+        /// buttons go, and it says why.
+        case closed(conversationID: ConversationID, requestID: UUID, closing: RequestClosing)
         /// Something went wrong: in a conversation, or none.
         case notice(conversationID: ConversationID?, error: ChatError)
         /// The conversations the person is in, as they're listed now, the one something was last
@@ -146,6 +150,7 @@ public struct LiveEvent: Codable, Equatable, Sendable {
             case .withdrawn: .withdrawn
             case .seen: .seen
             case .settled: .settled
+            case .closed: .closed
             case .notice: .notice
             case .conversations: .conversations
             case .spaces: .spaces
@@ -185,7 +190,7 @@ public struct LiveEvent: Codable, Equatable, Sendable {
     public var type: LiveEventKind { payload.type }
 
     private enum CodingKeys: String, CodingKey {
-        case type, conversationID, you, messageID, by, requestID, answer
+        case type, conversationID, you, messageID, by, requestID, answer, closing
         case message, messages, error, reply, status
         case conversation
         case ref, memory, preferences, tasks, task, id, space, listing
@@ -238,6 +243,11 @@ public struct LiveEvent: Codable, Equatable, Sendable {
                 requestID: try values.decode(UUID.self, forKey: .requestID),
                 answer: try values.decode(AccessAnswer.self, forKey: .answer),
                 by: try values.decode(ParticipantRef.self, forKey: .by))
+        case .closed:
+            payload = .closed(
+                conversationID: try values.decode(ConversationID.self, forKey: .conversationID),
+                requestID: try values.decode(UUID.self, forKey: .requestID),
+                closing: try values.decode(RequestClosing.self, forKey: .closing))
         case .notice:
             payload = .notice(
                 conversationID: try values.decodeIfPresent(ConversationID.self, forKey: .conversationID),
@@ -274,6 +284,7 @@ public struct LiveEvent: Codable, Equatable, Sendable {
                     } else {
                         try values.decodeIfPresent(MemorySummary.self, forKey: .memory).map(LiveResponse.memory) ?? .ok
                     }
+                case .asked: .asked(try values.decode(UUID.self, forKey: .requestID))
                 case .failed: .failed(try values.decode(ChatError.self, forKey: .error))
                 }
             payload = .response(to: try values.decode(LiveRequestID.self, forKey: .ref), reply)
@@ -371,6 +382,10 @@ public struct LiveEvent: Codable, Equatable, Sendable {
             try values.encode(requestID, forKey: .requestID)
             try values.encode(answer, forKey: .answer)
             try values.encode(by, forKey: .by)
+        case .closed(let conversationID, let requestID, let closing):
+            try values.encode(conversationID, forKey: .conversationID)
+            try values.encode(requestID, forKey: .requestID)
+            try values.encode(closing, forKey: .closing)
         case .notice(let conversationID, let error):
             try values.encodeIfPresent(conversationID, forKey: .conversationID)
             try values.encode(error, forKey: .error)
@@ -401,6 +416,9 @@ public struct LiveEvent: Codable, Equatable, Sendable {
             case .messages(let page):
                 try values.encode(LiveResponse.Status.ok, forKey: .status)
                 try values.encode(page, forKey: .page)
+            case .asked(let id):
+                try values.encode(LiveResponse.Status.asked, forKey: .status)
+                try values.encode(id, forKey: .requestID)
             case .failed(let error):
                 try values.encode(LiveResponse.Status.failed, forKey: .status)
                 try values.encode(error, forKey: .error)

@@ -16,7 +16,7 @@ import TurgaiObjects
 #endif
 
 /// The chat a call happens in: what an object's code says there, as a timer's message is said, and
-/// what it asks the chat's model on its own. Its code never names the chat; the call's chain says
+/// what it asks the chat's agent. Its code never names the chat; the call's chain says
 /// where it happens.
 @Tool("chat", description: "The chat this happens in.")
 public struct Chat: Sendable {
@@ -30,7 +30,7 @@ public struct Chat: Sendable {
     @Command(
         "ask",
         description:
-            "Ask the chat's model one question on its own: its answer comes back, and nothing is said in the chat."
+            "Ask the agent that answers this chat one question: it answers as it does in the chat, with what it can do, and nothing is said in the chat."
     )
     public func ask(_ asking: ChatAsking) throws -> ChatAskEffect {
         try ChatAskEffect(asking)
@@ -41,7 +41,7 @@ public struct Chat: Sendable {
         .text("Said: \(said.text)")
     }
 
-    /// What the chat's model answered.
+    /// What the chat's agent answered.
     public func render(_ answer: ChatAnswer) -> ToolOutput {
         .text(answer.text)
     }
@@ -106,8 +106,8 @@ public struct ChatSayEffect: ScopedEffect, Sendable {
     }
 }
 
-/// A question for the chat's model, asked on its own.
-@Generable(description: "A question for the chat's model, asked on its own.")
+/// A question for the agent that answers the chat.
+@Generable(description: "A question for the agent that answers the chat.")
 @Describable
 public struct ChatAsking: Sendable {
     /// The question, with all it's about.
@@ -115,16 +115,16 @@ public struct ChatAsking: Sendable {
     public var text: String
 }
 
-/// What the chat's model answered.
+/// What the chat's agent answered.
 @Describable
 public struct ChatAnswer: Codable, Sendable {
     /// The answer, in the model's words.
     public var text: String
 }
 
-/// Asking the model of the agent that answers the conversation the call's chain happens in one
-/// question, on its own: nothing comes before it, it's offered no tools, and nothing is said in the
-/// chat. Which chat is the chain's own: it reaches no other chat's model.
+/// Asking the agent that answers the conversation the call's chain happens in one question: it
+/// answers as an agent asked anywhere does, and nothing is said in the chat. Which chat is the
+/// chain's own: it reaches no other chat's agent.
 public struct ChatAskEffect: ScopedEffect, Sendable {
     public enum Error: Swift.Error, Equatable, Sendable, CustomStringConvertible {
         case nothingToAsk
@@ -135,7 +135,7 @@ public struct ChatAskEffect: ScopedEffect, Sendable {
             switch self {
             case .nothingToAsk: "there's nothing to ask"
             case .inNoChat: "this happens in no chat"
-            case .unanswered: "the chat's model gave no answer"
+            case .unanswered: "the chat's agent gave no answer"
             }
         }
     }
@@ -155,33 +155,5 @@ public struct ChatAskEffect: ScopedEffect, Sendable {
         return ChatAnswer(
             text: try await ActorSystemDependency<Self>.current.virtualActors.ask(
                 try SpaceID(chain.scope.space), try ConversationID(place), text))
-    }
-}
-
-/// The models chats' bots answer with, each asked a question on its own: the model of the bot
-/// that answers the chat, as its space has it now.
-public struct ChatModels: Sendable {
-    let endpoints: AgentModelEndpointFactory
-    let temperature: Double
-    let ollamaKeepAlive: String?
-
-    public init(endpoints: AgentModelEndpointFactory, temperature: Double, ollamaKeepAlive: String?) {
-        self.endpoints = endpoints
-        self.temperature = temperature
-        self.ollamaKeepAlive = ollamaKeepAlive
-    }
-
-    /// What the model of the space's main bot, who answers what's said to no one in particular,
-    /// answers `question` with, asked on its own in `conversation`.
-    func ask(_ question: String, in conversation: ConversationID, of space: SpaceID, on system: ClusterSystem)
-        async throws -> String
-    {
-        let bot = try await Space.identified(by: space, on: system).mainBot()
-        guard let model = bot.model(for: .text) else { throw ChatAskEffect.Error.unanswered }
-        let endpoint = try await endpoints.endpoint(
-            for: model, temperature: temperature, ollamaKeepAlive: ollamaKeepAlive)
-        guard let answer = try await endpoint.answer([.prompt(try Content(question))])
-        else { throw ChatAskEffect.Error.unanswered }
-        return answer
     }
 }

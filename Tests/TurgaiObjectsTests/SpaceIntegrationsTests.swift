@@ -57,7 +57,7 @@ struct SpaceIntegrationsTests {
             // Read as Ann, one of its people, as a page showing it does.
             let ann = try await space.scope(of: .ann)
             let status: @Sendable () async throws -> IntegrationStatus = {
-                try await CallChain.$current.withValue(.start(ann, in: nil)) { try await run.status }
+                try await CallChain.asking(ann, in: nil) { try await run.status }
             }
 
             try await space.addIntegration(telegram, by: .ann)
@@ -108,7 +108,7 @@ struct SpaceIntegrationsTests {
             let ann = try await space.scope(of: .ann)
             let run = try await IntegrationRun.of(enabled.id, in: family, on: system)
             try await eventually {
-                try await CallChain.$current.withValue(.start(ann, in: nil)) { try await run.status } == refused
+                try await CallChain.asking(ann, in: nil) { try await run.status } == refused
             }
             try await Task.sleep(for: .seconds(1))
             return family
@@ -124,7 +124,7 @@ struct SpaceIntegrationsTests {
             // Only now is it read, as Ann: it's running already.
             let ann = try await Space.identified(by: family, on: system).scope(of: .ann)
             let run = try await IntegrationRun.of(enabled.id, in: family, on: system)
-            let status = try await CallChain.$current.withValue(.start(ann, in: nil)) { try await run.status }
+            let status = try await CallChain.asking(ann, in: nil) { try await run.status }
             #expect(status == refused)
         }
     }

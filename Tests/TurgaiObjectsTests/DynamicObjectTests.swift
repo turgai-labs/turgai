@@ -918,7 +918,7 @@ struct DynamicObjectTests {
                 let space = try await madeSpace("Shop", by: .ann, on: node)
                 let ann = try await Space.identified(by: space, on: node).scope(of: .ann)
                 // Made from a node that hosts no objects: the call carries Ann to the one that does.
-                let id = try await CallChain.$current.withValue(.start(ann, in: nil)) {
+                let id = try await CallChain.asking(ann, in: nil) {
                     let objects = try await DynamicObjects.of(ann.space, on: customers)
                     _ = try await objects.create(
                         name: "Counter", spec: .new(try Script(code: counter, type: "Counter")))
@@ -929,7 +929,7 @@ struct DynamicObjectTests {
             }
             try await withDynamicNode(joining: shop, store: store) { node in
                 // Hers alone: read as her.
-                try await CallChain.$current.withValue(.start(ann, in: nil)) {
+                try await CallChain.asking(ann, in: nil) {
                     let objects = try await DynamicObjects.of(ann.space, on: node)
                     #expect(try await objects.held(drinksID).access == Access(madeBy: ann.asker))
                     let tea = try #require(try await Self.heldIdentity("tea", of: drinksID, on: node))
@@ -940,12 +940,15 @@ struct DynamicObjectTests {
                 // Read as Drinks' own work: it's Drinks' alone, which made it.
                 let drinks = DynamicObject.actorID(for: drinksID, in: ann.space)
                 let tea = try #require(
-                    try await CallChain.$current.withValue(.start(ann, in: nil)) {
+                    try await CallChain.asking(ann, in: nil) {
                         try await Self.heldIdentity("tea", of: drinksID, on: node)
                     })
-                try await Call.asWork(of: drinks) {
-                    let made = try await DynamicObject.identified(by: tea, in: ann.space, on: node)
-                    #expect(try await made.access == Access(heldBy: .virtual(drinks)))
+                // With nothing said of what anyone may: its space says what Drinks may, as it is.
+                try await CallChain.$current.withValue(nil) {
+                    try await Call.asWork(of: drinks) {
+                        let made = try await DynamicObject.identified(by: tea, in: ann.space, on: node)
+                        #expect(try await made.access == Access(heldBy: .virtual(drinks)))
+                    }
                 }
             }
         }

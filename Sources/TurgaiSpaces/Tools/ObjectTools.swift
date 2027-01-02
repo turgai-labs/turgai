@@ -33,6 +33,9 @@ public actor ObjectSession {
     /// itself, which it can't ask while it answers. They're described as every agent is, so none
     /// starts to be listed.
     let agents: [ObjectEntry]
+    /// Its own agent, as an object: not its to ask while it answers, but what an object it writes
+    /// may ask, as it asks any other.
+    let itself: [ObjectEntry]
     /// The built-in objects installed in its space, offered there.
     let builtIns: [ObjectEntry]
 
@@ -107,15 +110,20 @@ public actor ObjectSession {
             offered = try await BuiltIn.entries(in: space, objects, on: actorSystem)
         }
         let bots: [ObjectEntry]
+        var own: [ObjectEntry] = []
         if let agents {
             bots = agents
         } else if let person = CallChain.current?.scope.person {
-            bots = try await Space.identified(by: space, on: actorSystem).botObjects(
-                for: try TurgaiPeople.UserID(person), besides: asking)
+            let all = try await Space.identified(by: space, on: actorSystem).botObjects(
+                for: try TurgaiPeople.UserID(person), besides: nil)
+            let asked = asking.map { Agent.objectID(of: $0, in: space) }
+            bots = all.filter { $0.id != asked }
+            own = all.filter { $0.id == asked }
         } else {
             bots = []
         }
-        self.init(in: space, objects: objects, actorSystem: actorSystem, agents: bots, builtIns: offered)
+        self.init(
+            in: space, objects: objects, actorSystem: actorSystem, agents: bots, itself: own, builtIns: offered)
     }
 
     init(
@@ -123,12 +131,14 @@ public actor ObjectSession {
         objects: DynamicObjects,
         actorSystem: ClusterSystem,
         agents: [ObjectEntry] = [],
+        itself: [ObjectEntry] = [],
         builtIns: [ObjectEntry] = []
     ) {
         self.space = space
         self.spaceObjects = objects
         self.actorSystem = actorSystem
         self.agents = agents
+        self.itself = itself
         self.builtIns = builtIns
     }
 
@@ -294,7 +304,7 @@ public actor ObjectSession {
 
     /// What an object says it is and does.
     func described(_ handle: ObjectID) async throws -> ObjectDescription {
-        if agents.contains(where: { $0.id == handle }) { return Agent.describe() }
+        if (agents + itself).contains(where: { $0.id == handle }) { return Agent.describe() }
         return try await call(handle) { try await $0.describe() }
     }
 
@@ -651,14 +661,20 @@ public actor ObjectSession {
     /// saved or made from another code page, goes back to the one just below its own, of those
     /// `under`. One made is offered with the others from then on.
     func answer(_ change: CodeChange, under: [CodeTarget]) async throws -> CallReturn {
-        func done(_ text: String) -> CallReturn {
+        /// Done on `handle`'s code page: opened from another, it's finished with, and closes.
+        func done(_ text: String, on handle: String) -> CallReturn {
             guard let below = under.last else { return CallReturn(.text(text)) }
             return landing(text + " Back on \(below)'s code page.", on: .code(below, under: Array(under.dropLast())))
+                .closing([ObjectAddress.code(.unmade(handle), under: under).address])
         }
         return switch change {
-        case .saved(let handle, let said, let place): done("Saved \(handle): \(said)." + (place.map { "\n" + $0 } ?? ""))
+        case .saved(let handle, let said, let place):
+            done("Saved \(handle): \(said)." + (place.map { "\n" + $0 } ?? ""), on: "\(handle)")
         case .made(let handle, let said):
-            done("Made \(handle): \(said).").offering(try await ObjectTools(session: self).offered())
+            done(
+                "Made \(handle): \(said). Use it now, and check what it gives, before you say it works.",
+                on: "\(handle)"
+            ).offering(try await ObjectTools(session: self).offered())
         case .notSaved(let handle, let wrong): CallReturn(.text("\(handle) isn't saved yet: \(wrong)"))
         case .notMade(let written, let wrong): CallReturn(.text("\(written) isn't made yet: \(wrong)"))
         }
@@ -733,6 +749,10 @@ public actor ObjectSession {
         let here = declared.compactMap { thing -> (name: String, line: String)? in
             let ids = others.uses.ids(of: thing.name).map { "\"\($0.rawValue)\"" }
             guard !ids.isEmpty else { return nil }
+            // The one of its kind is called on its type: no id to name.
+            if others.uses.only.contains(thing.name) {
+                return (thing.name, "- `\(thing.name)`" + (thing.summary.isEmpty ? "" : ": \(thing.summary)"))
+            }
             return (
                 thing.name,
                 "- `\(thing.name)`, id \(ids.joined(separator: ", "))" + (thing.summary.isEmpty ? "" : ": \(thing.summary)")
@@ -875,7 +895,8 @@ extension ObjectSession {
         // Those made here are described once, as they're listed.
         let yours = try await runtimeObjects()
         var handles = Set(yours.keys)
-        for entry in try await entries() { handles.insert(listed(entry)) }
+        // Its own agent too: the object written isn't the agent, and may ask it.
+        for entry in try await entries() + itself { handles.insert(listed(entry)) }
         var objects: [Uses.Object] = []
         var existing: [ObjectIdentity: String] = [:]
         // The types whose objects are virtual actors: the same object, by the same id, after every
@@ -890,13 +911,17 @@ extension ObjectSession {
             // What it publishes is read, never written: what isn't `private`, as Swift reads another
             // actor's property.
             // Code reaches by id, `Type(id:)`, what has one that lasts: a virtual actor's.
+            // A built-in object is the one of its kind in its space: what it does is called on its
+            // type, with no id. It's an object all the same, held by its id where code reads what
+            // it publishes or follows it.
+            let only = builtIns.contains { listed($0) == handle }
             if case .virtual = handle {
                 existing[ObjectIdentity(rawValue: handle.name)] = typeName
                 lasting.insert(typeName)
             }
             // One actor per type: every object of it is a constant of that type.
             guard !objects.contains(where: { $0.type == typeName }) else { continue }
-            objects.append(Uses.Object(description: description, publishes: true))
+            objects.append(Uses.Object(description: description, publishes: true, only: only))
             summaries[typeName] = Self.given(description.description)
             descriptions[typeName] = description
         }
@@ -932,15 +957,23 @@ extension ObjectSession {
             // Each as the code that reaches it; a type no object is of yet, as the code that makes one;
             // one that doesn't last, which only a call gives, by its type.
             let reached = others.uses.ids(of: actor.name).map { "\(actor.name)(id: \"\($0)\")" }
+            // The one of its kind, by its type alone: what it does is called on the type.
+            let only = actor.answersOnType
             let written =
-                !reached.isEmpty
-                ? reached.joined(separator: ", ")
-                : others.uses.lasting.contains(actor.name) ? "\(actor.name)(id:)" : actor.name
+                only
+                ? actor.name
+                : !reached.isEmpty
+                    ? reached.joined(separator: ", ")
+                    : others.uses.lasting.contains(actor.name) ? "\(actor.name)(id:)" : actor.name
             var declaration = ["- \(written)"]
             if let summary = summaries[actor.name] { declaration.append("  \(summary).") }
+            // What it publishes and announces is read and followed on the object, held by its id.
+            if only, !actor.properties.isEmpty || !actor.events.isEmpty, let held = reached.first {
+                declaration.append("  Held as `\(held)` to read what it publishes and follow its events.")
+            }
             // Each with what its parameters are, as its object says, in words.
             let takes = actor.methods.sorted { $0.key < $1.key }.map { name, method in
-                ([method.written(as: name)] + Self.parameterWords(descriptions[actor.name]?.actions[name]?.input))
+                ([(only ? "\(actor.name)." : "") + method.written(as: name)] + Self.parameterWords(descriptions[actor.name]?.actions[name]?.input))
                     .joined(separator: "\n")
             }
             if !takes.isEmpty { declaration.append("  Methods:\n" + takes.map { "    \($0)" }.joined(separator: "\n")) }
@@ -1128,8 +1161,14 @@ extension ObjectSession {
 
     /// Uses one of your objects: what it holds now, with its actions as the tools it lands on.
     func use(_ handle: ObjectID) async throws -> CallReturn {
-        let type = try await described(handle).type
-        var lines = ["\(type) `\(handle)` now:", try await values(handle)]
+        let described = try await described(handle)
+        let type = described.type
+        // One that publishes nothing says so: empty braces read as "it has none", of whatever its
+        // actions list.
+        var lines =
+            described.properties.isEmpty
+            ? ["\(type) `\(handle)` holds nothing to read: use its actions."]
+            : ["\(type) `\(handle)` now:", try await values(handle)]
         if case .failing(let failure)? = try await madeObject(handle)?.health {
             lines.append("Last failed: \(failure.written)")
         }
@@ -1204,6 +1243,17 @@ extension ObjectSession {
     /// you first, then the rest.
     /// The tool list is the list of objects, all of them: a runtime too big for a model's context
     /// is one that model doesn't fit.
+    /// The built-in objects and the ones made for you, each a tool that opens it: offered from the
+    /// start, as the node's own tools are, so none has to be found before it's used. What each does
+    /// is offered once it's open.
+    public func objectLinks() async throws -> [any HailCore.Tool] {
+        var handles = builtIns.sorted(by: { $0.id < $1.id }).map { listed($0) }
+        for handle in try await yourObjects() where !handles.contains(handle) { handles.append(handle) }
+        var tools: [any HailCore.Tool] = []
+        for handle in handles { tools.append(try await pageLink(handle)) }
+        return tools
+    }
+
     public func objectTools() async throws -> [any HailCore.Tool] {
         let handles = try await handles()
         var tools: [any HailCore.Tool] = []
@@ -1230,7 +1280,9 @@ extension ObjectSession {
         if let type = returnedType(of: handle) {
             return try TypedReadTool(session: self, type: type.rawValue, among: returned(type))
         }
-        return ObjectReadTool(session: self, handle: handle, type: try await described(handle).type)
+        let described = try await described(handle)
+        return ObjectReadTool(
+            session: self, handle: handle, type: described.type, purpose: Self.given(described.description))
     }
 
     /// Removes an object made with create, for good.
@@ -1411,7 +1463,10 @@ extension ObjectSession {
         for handle in handles { objectLinks.append(try await pageLink(handle)) }
         named = []
         let tools = try await ObjectTools(session: self).offered()
-        return ToolPage(.text(lines.joined(separator: "\n\n")), links: tools + objectLinks)
+        // The root offers some objects already: each is linked once.
+        let offered = Set(tools.map(\.name))
+        return ToolPage(
+            .text(lines.joined(separator: "\n\n")), links: tools + objectLinks.filter { !offered.contains($0.name) })
     }
 
     /// Runs a call on a handle's object, explaining a failure the model can recover from.
@@ -1933,7 +1988,7 @@ extension ObjectSession: ToolPages {
                 "The objects couldn't be listed to find a tool", metadata: ["tool": .string(name), "problem": .string("\(error)")])
             return nil
         }
-        if handles.contains(where: { "object_\($0)" == name }) { return ObjectAddress.objects.address }
+        if handles.contains(where: { $0.description == name }) { return ObjectAddress.objects.address }
         // The object whose handle it starts with: the longest, when one's handle starts another's.
         let owner = handles.filter { name.hasPrefix("\($0)_") }.max { $0.description.count < $1.description.count }
         return owner.map { ObjectAddress.object(handle: $0).address }
@@ -2215,9 +2270,9 @@ public struct ObjectTools: Sendable {
     }
 
     /// The tools a turn offers at its root: all of these but `use_object`, which each object's own
-    /// link stands in for.
+    /// link stands in for. With them, the built-in objects and yours.
     public func offered() async throws -> [any HailCore.Tool] {
-        try await tools().filter { $0.name != "use_object" }
+        try await tools().filter { $0.name != "use_object" } + session.objectLinks()
     }
 }
 
@@ -2568,9 +2623,13 @@ public struct ObjectReadTool: HailCore.Tool {
     let session: ObjectSession
     let handle: ObjectID
     let type: String
-    /// Marked as an object's, so it isn't taken for one of its actions.
-    public var name: String { "object_\(handle)" }
-    public var description: String { "What \(type) `\(handle)` holds now, and what it takes." }
+    /// What the object is for, as it says itself.
+    var purpose: String? = nil
+    /// The object's own name: its actions' tools start with it.
+    public var name: String { handle.description }
+    public var description: String {
+        purpose.map { "\($0)." } ?? "What \(type) `\(handle)` holds now, and what it takes."
+    }
     public func effect(for input: Input) throws -> UseObjectEffect { UseObjectEffect(session: session, handle: handle) }
     public func run(_ input: Input, in scope: borrowing ToolScope<Never>, token: borrowing EffectToken<UseObjectEffect>)
         async throws -> CallReturn

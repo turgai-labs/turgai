@@ -52,8 +52,15 @@ public enum SpaceEvent: Hashable, Codable, Sendable {
     case integrationChanged(Integration)
     /// An integration is no way into it any more.
     case integrationRemoved(IntegrationID)
-    /// It shares what an answer to one of its requests shares.
+    /// It shared what an answer to one of its requests shared: how what it allows was kept before
+    /// its rules were.
     case shared(Sharing)
+    /// A rule of its own from now on, in place of one that said otherwise of the same.
+    case ruled(Rule)
+    /// A rule for one time was used up by what it allowed.
+    case ruleUsed(Rule)
+    /// Its rules for what goes through `through` are gone, as what they went through is.
+    case rulesDropped(through: Through)
     /// Someone who manages its people made an invite.
     case invited(SpaceInvite)
     /// Someone joined with the invite, which is spent.
@@ -113,8 +120,12 @@ public enum SpaceCommand: Hashable, Sendable {
     case leave(TurgaiPeople.UserID)
     case archive(by: TurgaiPeople.UserID)
     case unarchive(by: TurgaiPeople.UserID)
-    /// It shares what an answer to one of its requests shares, as its requests say.
-    case share(Sharing)
+    /// `rule` is its own from now on, as someone who decides for it answered.
+    case rule(Rule)
+    /// `rule`, for one time, is used up by what it allowed.
+    case useUp(Rule)
+    /// What goes through `through` is gone: its rules for it go too.
+    case dropRules(through: Through)
     /// One of its objects started on `node`.
     case objectJoined(ObjectIdentity, on: Cluster.Node)
     /// `nodes` are gone: its objects that last started on one of them are unavailable.
@@ -269,8 +280,9 @@ extension SpaceState {
         public fileprivate(set) var integrations: [IntegrationID: Integration]
         /// The invites made that aren't spent, by id.
         public fileprivate(set) var invites: [SpaceInviteID: SpaceInvite]
-        /// What each exact request it decided allows; the rest are its deciders' alone.
-        public fileprivate(set) var access: [Grant: Access]
+        /// What it decided about requests from then on: what may run, and what never may, for whom
+        /// and through what. The rest, whoever decides for it is asked.
+        public fileprivate(set) var rules: Set<Rule>
         /// Where its objects are, each as it last joined: one that never did is asleep, reached as
         /// it's called.
         public fileprivate(set) var objects: [ObjectIdentity: ObjectPresence] = [:]
@@ -287,7 +299,41 @@ extension SpaceState {
             self.bots = Bots(main: main)
             self.integrations = [:]
             self.invites = [:]
-            self.access = [:]
+            self.rules = []
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case id, name, admins, members, groups, bots, integrations, invites, rules, objects
+        }
+
+        /// What a space kept before it had rules: who may run each exact request it decided.
+        private enum KeptBefore: String, CodingKey {
+            case access
+        }
+
+        public init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            id = try values.decode(SpaceID.self, forKey: .id)
+            name = try values.decode(SpaceName.self, forKey: .name)
+            admins = try values.decode(NonEmptySet<TurgaiPeople.UserID>.self, forKey: .admins)
+            members = try values.decode([TurgaiPeople.UserID: NonEmptySet<GroupID>].self, forKey: .members)
+            groups = try values.decode([GroupID: Permissions].self, forKey: .groups)
+            bots = try values.decode(Bots.self, forKey: .bots)
+            integrations = try values.decode([IntegrationID: Integration].self, forKey: .integrations)
+            invites = try values.decode([SpaceInviteID: SpaceInvite].self, forKey: .invites)
+            objects = try values.decodeIfPresent([ObjectIdentity: ObjectPresence].self, forKey: .objects) ?? [:]
+            if let rules = try values.decodeIfPresent(Set<Rule>.self, forKey: .rules) {
+                self.rules = rules
+            } else {
+                // As it was kept before: each grant, with whom it was shared to run.
+                let access =
+                    try decoder.container(keyedBy: KeptBefore.self)
+                    .decodeIfPresent([Grant: Access].self, forKey: .access) ?? [:]
+                rules = Set(
+                    access.flatMap { grant, access in
+                        Sharing(grant, with: Set(access.levels.filter { $0.value == .read }.keys)).rules
+                    })
+            }
         }
 
         /// What `person` may do here: everything for an admin, what their groups may for anyone else,
@@ -325,20 +371,15 @@ extension SpaceState {
         }
 
         /// Whom a call `person` makes here is on behalf of: them, in this space, with what they may
-        /// do in it, the groups they're in, and the exact requests shared with them. Refused when
-        /// they're not in it.
+        /// do in it, the groups they're in, and what it allows them whatever their work goes
+        /// through. Refused when they're not in it.
         public func scope(of person: TurgaiPeople.UserID) throws(SpaceRefusal) -> CallScope {
             guard let permissions = permissions(of: person) else { throw .notInIt }
-            let groups = groupsReaching(person)
-            let asThem = CallScope(
-                person.actor, in: id.address, may: permissions, groups: groups, granted: [], allowedOnce: [])
-            let shared = access.filter { $0.value.allows(asThem, .read) }.keys
-            return CallScope(
-                person.actor, in: id.address, may: permissions, groups: groups, granted: Set(shared), allowedOnce: [])
+            return scope(of: .person(person.actor), may: permissions, in: groupsReaching(person))
         }
 
         /// Whom work `asker` asks for here is for: one of its people, as above; or one of its own
-        /// actors, which is in no group and may only what's shared with it. Refused for anyone
+        /// actors, which is in no group and may only what a rule allows it. Refused for anyone
         /// else: someone who isn't in it, and an actor that isn't its own.
         public func scope(of asker: Party) throws(SpaceRefusal) -> CallScope {
             switch asker {
@@ -347,17 +388,40 @@ extension SpaceState {
                 return try scope(of: person)
             case .actor(let actor):
                 guard actor.space == id.address else { throw .notInIt }
-                let asIt = CallScope(asker, in: id.address, may: .none, groups: [], granted: [], allowedOnce: [])
-                let shared = access.filter { $0.value.allows(asIt, .read) }.keys
-                return CallScope(
-                    asker, in: id.address, may: .none, groups: [], granted: Set(shared), allowedOnce: [])
+                return scope(of: asker, may: .none, in: [])
             }
         }
 
-        /// Whether what `asker` may, and what's shared with them, allows exactly `request`. Refused
-        /// when they're not in it.
-        public func allows(_ request: ExactRequest, for asker: Party) throws(SpaceRefusal) -> Bool {
-            try scope(of: asker).allows(request)
+        /// The scope of `asker`, who may what `permissions` says and is in `groups`: with what its
+        /// rules allow them through anything.
+        private func scope(of asker: Party, may permissions: Permissions, in groups: Set<GroupID>) -> CallScope {
+            let asThem = CallScope(asker, in: id.address, may: permissions, groups: groups, granted: [])
+            let allowed = rules.filter { $0.allows && $0.through == nil && $0.whom.includes(asThem) }
+            let never = rules.filter { !$0.allows && $0.through == nil && $0.whom.includes(asThem) }.map(\.what)
+            return CallScope(
+                asker, in: id.address, may: permissions, groups: groups,
+                granted: Set(allowed.map(\.what)).subtracting(never))
+        }
+
+        /// What it says of exactly `request`, asked for `asker` by work that goes through
+        /// `through`: that it may run, that it never may, or nothing, which whoever decides for it
+        /// is asked. A rule says, when one covers it; with none, whoever may run any request may
+        /// run one their work goes through nothing to make, and no other. Refused when `asker`
+        /// isn't in it.
+        /// `lasting`, only its rules from now on count: what's decided whenever it's asked.
+        public func decision(on action: Action, for asker: Party, through: Through?, lasting: Bool = false)
+            throws(SpaceRefusal) -> Bool?
+        {
+            let scope = try scope(of: asker)
+            let counted = (lasting ? rules.filter { !$0.once } : Array(rules)) + Search.rules(in: id.address)
+            if let ruled = counted.decision(on: action, for: scope, through: through) { return ruled }
+            return through == nil && scope.permissions.requests == .runAny ? true : nil
+        }
+
+        /// The rule for one time that `action`, done for `asker` through `through`, uses up: none
+        /// when a rule from now on allows it too.
+        public func ruleUsed(by action: Action, for asker: Party, through: Through?) throws(SpaceRefusal) -> Rule? {
+            (Array(rules) + Search.rules(in: id.address)).used(by: action, for: try scope(of: asker), through: through)
         }
 
         /// The invites that still work at `now`, the earliest made first.
@@ -365,36 +429,35 @@ extension SpaceState {
             invites.values.filter { $0.works(at: now) }.sorted { $0.id.rawValue.uuidString < $1.id.rawValue.uuidString }
         }
 
-        /// Who may run exactly `request` here, as the grant covering it says, and who decides that.
-        public func access(to request: ExactRequest) -> Access {
-            access[Grant(covering: request)] ?? Access(decidedBy: id.address)
+        /// Whether `person` may answer what's asked of it: who decides for it. Not someone who
+        /// isn't in it.
+        public func mayAnswer(_ person: TurgaiPeople.UserID) -> Bool {
+            permissions(of: person)?.requests != nil
         }
 
-        /// Whether `person` may answer what asks for exactly `request`: who decides for it. Not
-        /// someone who isn't in it.
-        public func mayAnswer(_ request: ExactRequest, _ person: TurgaiPeople.UserID) -> Bool {
-            do {
-                return access(to: request).allows(try scope(of: person), .write)
-            } catch {
-                return false
-            }
-        }
-
-        /// What answering `open` as `answer` shares: from now on, with whoever asked, or with the
-        /// groups they're in; once, or no, nothing.
-        public func sharing(for open: AccessRequest, _ answer: AccessAnswer) -> Sharing? {
-            let grant = Grant(covering: open.request)
+        /// The rules answering `open` as `answer` makes, through what they asked through: for good,
+        /// one for whoever asked, or one for each group they're in; once, one for whoever asked, for
+        /// one time; no, none.
+        public func rules(answering open: Request.Asked, _ answer: Request.Answer) -> [Rule] {
+            let whom: [Audience]
             switch answer {
-            case .once, .no:
-                return nil
-            case .always:
-                return Sharing(grant, with: [Audience(open.by)])
+            case .no:
+                return []
+            case .once:
+                // For one time, for whoever asked: what's asked for again uses it up.
+                return open.grants.map { Rule($0, for: Audience(open.by), through: open.through, allows: true, once: true) }
+            case .always, .never:
+                whom = [Audience(open.by)]
             case .everyone:
                 // Everyone in the groups whoever asked is in; an actor is in none, so it alone.
-                guard case .person(let actor) = open.by, let person = person(actor) else {
-                    return Sharing(grant, with: [Audience(open.by)])
+                if case .person(let actor) = open.by, let person = person(actor) {
+                    whom = groupsReaching(person).sorted { $0.rawValue < $1.rawValue }.map { .group(id.address, $0) }
+                } else {
+                    whom = [Audience(open.by)]
                 }
-                return Sharing(grant, with: Set(groupsReaching(person).map { .group(id.address, $0) }))
+            }
+            return open.grants.flatMap { grant in
+                whom.map { Rule(grant, for: $0, through: open.through, allows: answer.allows) }
             }
         }
 
@@ -425,6 +488,30 @@ public struct Bots: Hashable, Codable, Sendable {
     /// All of them, the main first.
     public var all: [Bot] {
         [main] + others.values.sorted { $0.name.rawValue < $1.name.rawValue }
+    }
+}
+
+/// What an answer shared, before a space had rules: who may run what the grant covers, through
+/// anything, or, for one of the space's own actors, as its own work.
+public struct Sharing: Hashable, Codable, Sendable {
+    public let grant: Grant
+    public let audiences: Set<Audience>
+
+    public init(_ grant: Grant, with audiences: Set<Audience>) {
+        self.grant = grant
+        self.audiences = audiences
+    }
+
+    /// The rules it is, as a space's rules keep it: one for each audience, which may run what the
+    /// grant covers. One of the space's own actors may as its own work; anyone else, through
+    /// anything.
+    public var rules: [Rule] {
+        audiences.map { audience in
+            guard case .actor(.virtual(let id)) = audience, let actor = id.spaceActor else {
+                return Rule(grant, for: audience, through: nil, allows: true)
+            }
+            return Rule(grant, for: audience, through: .object(actor), allows: true)
+        }
     }
 }
 
@@ -584,8 +671,12 @@ public enum SpaceDecider {
         case .unarchive(let person):
             try space.check(person) { $0.configureSpace }
             return archived ? [.unarchived(by: person)] : []
-        case .share(let sharing):
-            return [.shared(sharing)]
+        case .rule(let rule):
+            return space.rules.contains(rule) ? [] : [.ruled(rule)]
+        case .useUp(let rule):
+            return rule.once && space.rules.contains(rule) ? [.ruleUsed(rule)] : []
+        case .dropRules(let through):
+            return space.rules.contains { $0.isGone(with: through) } ? [.rulesDropped(through: through)] : []
         case .objectJoined(let identity, let node):
             return space.objects[identity] == .on(node) ? [] : [.objectJoined(identity, on: node)]
         case .nodesGone(let nodes):
@@ -649,6 +740,7 @@ public enum SpaceDecider {
         case .botRemoved(let id):
             // Never the main: deciding refuses it.
             next.bots.others[id] = nil
+            next.rules = space.rules.filter { !$0.isGone(with: .bot(id.role)) }
         case .mainChosen(let id):
             // One of its others: deciding says so.
             guard let chosen = space.bots.others[id] else { return next }
@@ -666,9 +758,13 @@ public enum SpaceDecider {
             // No one is in it alone: deciding refuses that.
             next.members = space.members.compactMapValues { $0.removing(group) }
         case .shared(let sharing):
-            next.access[sharing.grant] = sharing.audiences.reduce(
-                space.access[sharing.grant] ?? Access(decidedBy: space.id.address)
-            ) { $0.sharing(with: $1, .read) }
+            next.rules.formUnion(sharing.rules)
+        case .ruled(let rule):
+            next.rules = space.rules.filter { !rule.replaces($0) }.union([rule])
+        case .ruleUsed(let rule):
+            next.rules.remove(rule)
+        case .rulesDropped(let through):
+            next.rules = space.rules.filter { !$0.isGone(with: through) }
         case .invited(let invite):
             next.invites[invite.id] = invite
         case .inviteUsed(let id, _), .inviteTakenBack(let id):
@@ -696,7 +792,7 @@ extension SpaceTopic {
                 changed.insert(.bots)
             case .integrationAdded, .integrationChanged, .integrationRemoved, .archived, .unarchived:
                 changed.insert(.integrations)
-            case .named, .shared, .invited, .inviteUsed, .inviteTakenBack, .objectJoined, .objectLeft:
+            case .named, .shared, .ruled, .ruleUsed, .rulesDropped, .invited, .inviteUsed, .inviteTakenBack, .objectJoined, .objectLeft:
                 break
             }
         }

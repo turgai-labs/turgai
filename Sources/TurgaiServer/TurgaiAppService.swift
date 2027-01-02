@@ -160,9 +160,9 @@ struct TurgaiAppService: Service, Sendable {
             let wasmRunnerURL = WasmRunnerLocator.executableURL(environment: environment)
             // The tools every node has: a turn's, and those object code calls, each effect decided
             // by the space of whoever it's on behalf of, as things are then.
-            let nodeTools = NodeTools(
-                searchBackend: try Self.makeSearchBackend(environment: environment),
-                authority: { system in TurgaiAuthority(deciding: .bySpace(system)) })
+            let nodeTools = NodeTools(authority: { system in TurgaiAuthority(deciding: .bySpace(system)) })
+            // What its spaces' search goes through: none unless it's configured with one.
+            let searchBackend = try Self.makeSearchBackend(environment: environment)
             let userToolRegistry = Self.userToolRegistry(in: userToolsDirectory)
             let turnTools = TurnToolSources(
                 endpointFactory: endpointFactory,
@@ -253,19 +253,14 @@ struct TurgaiAppService: Service, Sendable {
                     ]))
                 settings.plugins.install(plugin: channelRuntimePlugin)
                 settings.plugins.install(plugin: ToolsAPIPlugin(nodeTools.api))
+                if let searchBackend { settings.plugins.install(plugin: SearchPlugin(searchBackend)) }
             }
 
             try await system.cluster.joined(endpoint: system.cluster.endpoint, within: .seconds(10))
             // The shared production dependency facade for tool effects. The
             // generic parameter is only a carrier; the stored virtual-actor
             // actions serve every effect type.
-            ActorSystemDependency<ChatSayEffect>.prepare(
-                .live(
-                    on: system,
-                    models: ChatModels(
-                        endpoints: endpointFactory,
-                        temperature: runtimeConfiguration.temperature,
-                        ollamaKeepAlive: runtimeConfiguration.ollamaKeepAlive)))
+            ActorSystemDependency<ChatSayEffect>.prepare(.live(on: system))
             let virtualNode = await VirtualNode(actorSystem: system, tags: HailNodeTags.current)
             // What's due, for whoever set it: its owner is told when it's due.
             let scheduleWorker = await DurableActivityDispatchWorker<ScheduleWorkflow>(
@@ -280,12 +275,18 @@ struct TurgaiAppService: Service, Sendable {
                 actorSystem: system,
                 activities: MemoryReadActivities()
             )
+            // Whoever's work stopped for a request is told how it ended.
+            let outcomeTeller = await DurableActivityDispatchWorker<TellOutcomeWorkflow>(
+                actorSystem: system,
+                activities: TellOutcomeActivities()
+            )
             let clusterService = TurgaiClusterService(
                 system: system,
                 virtualNode: virtualNode,
                 scheduleWorker: scheduleWorker,
                 timerWorker: timerWorker,
-                memoryReadWorker: memoryReadWorker
+                memoryReadWorker: memoryReadWorker,
+                outcomeTeller: outcomeTeller
             )
 
             let logger = system.log
@@ -298,6 +299,7 @@ struct TurgaiAppService: Service, Sendable {
                     try await system.workflows.recoverAll(ofType: ScheduleWorkflow.self)
                     try await system.workflows.recoverAll(ofType: TimerWorkflow.self)
                     try await system.workflows.recoverAll(ofType: MemoryReadWorkflow.self)
+                    try await system.workflows.recoverAll(ofType: TellOutcomeWorkflow.self)
                 },
                 // What ran by itself when the node stopped: each comes back by its own id.
                 Startup("running actors", logger: logger) {
@@ -344,13 +346,14 @@ struct TurgaiAppService: Service, Sendable {
         }
     }
 
-    private static func makeSearchBackend(environment: [String: String]) throws -> WebSearchBackend {
+    /// The search `TURGAI_SEARCH` names: SearXNG, or Ollama's API. None when it names none.
+    private static func makeSearchBackend(environment: [String: String]) throws -> WebSearchBackend? {
         let raw = environment["TURGAI_SEARCH"]?
             .trimmed()
             .lowercased()
         switch raw {
-        case nil, "", "duckduckgo":
-            return .duckDuckGo
+        case nil, "":
+            return nil
         case "searxng":
             guard let urlString = environment["TURGAI_SEARXNG_URL"],
                 let url = URL(string: urlString),
@@ -368,7 +371,7 @@ struct TurgaiAppService: Service, Sendable {
             return .ollama(baseURL: URL(string: "https://ollama.com")!, apiKey: key)
         case let other?:
             throw ValidationError(
-                "Unknown TURGAI_SEARCH backend \(other); expected duckduckgo, searxng, or ollama."
+                "Unknown TURGAI_SEARCH backend \(other); expected searxng or ollama."
             )
         }
     }
@@ -406,6 +409,7 @@ struct TurgaiClusterService: Service {
     let scheduleWorker: DurableActivityDispatchWorker<ScheduleWorkflow>
     let timerWorker: DurableActivityDispatchWorker<TimerWorkflow>
     let memoryReadWorker: DurableActivityDispatchWorker<MemoryReadWorkflow>
+    let outcomeTeller: DurableActivityDispatchWorker<TellOutcomeWorkflow>
 
     func run() async throws {
         let (shutdownRequests, shutdownContinuation) = AsyncStream<Void>.makeStream()

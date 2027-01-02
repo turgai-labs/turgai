@@ -21,7 +21,7 @@ struct SchedulerTests {
     static let bob = CallScope.member(UserID.bob, in: space)
 
     private func `as`<Answer: Sendable>(_ scope: CallScope, _ body: () async throws -> Answer) async throws -> Answer {
-        try await CallChain.$current.withValue(.start(scope, in: Self.chat.address(in: scope.space))) {
+        try await CallChain.asking(scope, in: Self.chat.address(in: scope.space)) {
             try await body()
         }
     }

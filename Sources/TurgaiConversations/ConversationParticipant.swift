@@ -151,7 +151,7 @@ public struct Said: Hashable, Codable, Sendable {
     /// What it answers: none for something new.
     public let replyingTo: [MessageID]
     /// What it asks its space's admins for, which they answer with buttons: none for most.
-    public let asking: AccessRequest?
+    public let asking: Request.Asked?
     /// The follower it came through, which shows it already: none from a participant's own apps.
     public let through: VirtualActorID?
     /// What was so when it was said.
@@ -161,7 +161,7 @@ public struct Said: Hashable, Codable, Sendable {
     public init(
         id: MessageID = MessageID(), channelMessageID: ChannelMessageID? = nil, author: MessageAuthor? = nil,
         text: String, attachments: [Attachment] = [], at: Date = Date(), to: Set<Participant> = [],
-        replyingTo: [MessageID] = [], asking: AccessRequest? = nil, through: VirtualActorID? = nil,
+        replyingTo: [MessageID] = [], asking: Request.Asked? = nil, through: VirtualActorID? = nil,
         context: [MessageFact] = [], kind: MessageKind = .written
     ) {
         self.kind = kind

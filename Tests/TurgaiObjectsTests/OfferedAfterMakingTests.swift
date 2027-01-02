@@ -64,7 +64,7 @@ struct OfferedAfterMakingTests {
             let page = try await session.open(ToolPageAddress(rawValue: "tea"))
             let action = try #require(page.links.map(\.name).first { $0.hasPrefix("tea_") }, "it links \(page.links.map(\.name))")
             #expect(await session.page(linking: action) == ToolPageAddress(rawValue: "tea"))
-            #expect(await session.page(linking: "object_tea") == ToolPageAddress(rawValue: "objects"))
+            #expect(await session.page(linking: "tea") == ToolPageAddress(rawValue: "objects"))
             #expect(await session.page(linking: "coffee_pour") == nil)
 
             var turn = AgentSession(authority: TurgaiAuthority())
@@ -224,7 +224,8 @@ struct OfferedAfterMakingTests {
             // One whose page is open, below or this one, is gone back to.
             let back = try await call("2b", "edit_object", GeneratedContent(properties: ["object": "coffee"]))
             #expect(back.landed?.rawValue == "code:coffee")
-            #expect(back.ended.map(\.rawValue) == ["code:coffee > tea"])
+            // Tea's page stays open to go back to: nothing ends while the turn goes on.
+            #expect(back.ended.isEmpty)
             let self_ = try await call("2c", "edit_object", GeneratedContent(properties: ["object": "coffee"]))
             #expect(self_.landed?.rawValue == "code:coffee")
             _ = try await call("2d", "edit_object", GeneratedContent(properties: ["object": "tea"]))

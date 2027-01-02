@@ -69,9 +69,12 @@ extension ModuleInterface {
     /// with one of `events` is an event the actor announces.
     public func actors(events: Set<String>) -> [DeclaredActor] {
         Parser.parse(source: source).statements.compactMap { statement in
-            statement.item.as(ActorDeclSyntax.self).map { DeclaredActor($0, events: events) }
+            statement.item.as(ActorDeclSyntax.self).map {
+                DeclaredActor(name: $0.name.text, members: $0.memberBlock, events: events)
+            }
         }
     }
+
 }
 
 /// An actor a module declares, as its interface shows it: what it takes, what it publishes, what
@@ -110,12 +113,15 @@ public struct DeclaredActor: Sendable {
     /// The protocols it declares, by the name code writes them with, `Shop.RefundManager`: each
     /// requirement, by name.
     public let protocols: [String: [String: Method]]
+    /// Whether what it does is called on its type too, as the one of its kind is: `Search.web(query:)`.
+    public let answersOnType: Bool
 
-    init(_ declaration: ActorDeclSyntax, events marks: Set<String>) {
+    init(name declared: String, members: MemberBlockSyntax, events marks: Set<String>) {
         var methods: [String: Method] = [:]
         var properties: [String: String] = [:]
         var events: [String: Event] = [:]
         var protocols: [String: [String: Method]] = [:]
+        var answersOnType = false
         func method(_ function: FunctionDeclSyntax) -> Method {
             Method(
                 parameters: function.signature.parameterClause.parameters.map { parameter in
@@ -132,7 +138,7 @@ public struct DeclaredActor: Sendable {
                 attribute.as(AttributeSyntax.self).map { marks.contains($0.attributeName.trimmedDescription) } ?? false
             }
         }
-        for member in declaration.memberBlock.members {
+        for member in members.members {
             if let event = member.decl.as(StructDeclSyntax.self), marked(event.attributes) {
                 events[event.name.text] = Event(name: event.name.text, written: Self.written(event))
             } else if let event = member.decl.as(EnumDeclSyntax.self), marked(event.attributes) {
@@ -142,9 +148,13 @@ public struct DeclaredActor: Sendable {
                 for requirement in nested.memberBlock.members.compactMap({ $0.decl.as(FunctionDeclSyntax.self) }) {
                     requirements[requirement.name.text] = method(requirement)
                 }
-                protocols["\(declaration.name.text).\(nested.name.text)"] = requirements
+                protocols["\(declared).\(nested.name.text)"] = requirements
             } else if let function = member.decl.as(FunctionDeclSyntax.self) {
-                methods[function.name.text] = method(function)
+                if function.modifiers.contains(where: { $0.name.tokenKind == .keyword(.static) }) {
+                    answersOnType = true
+                } else {
+                    methods[function.name.text] = method(function)
+                }
             } else if let variable = member.decl.as(VariableDeclSyntax.self) {
                 for binding in variable.bindings {
                     if let type = binding.typeAnnotation?.type {
@@ -153,11 +163,12 @@ public struct DeclaredActor: Sendable {
                 }
             }
         }
-        self.name = declaration.name.text
+        self.name = declared
         self.methods = methods
         self.properties = properties
         self.events = events
         self.protocols = protocols
+        self.answersOnType = answersOnType
     }
 
     /// A struct's stored fields, as its memberwise initializer takes them: `RaiseApproved(amount: Int)`.

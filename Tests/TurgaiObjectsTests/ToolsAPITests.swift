@@ -68,7 +68,7 @@ struct ToolsAPITests {
         ) { node in
             let objects = try await DynamicObjects.of(family.address, on: node)
             let ann = self.ann
-            try await CallChain.$current.withValue(.start(ann, in: nil)) {
+            try await CallChain.asking(ann, in: nil) {
                 let id = try await objects.create(
                     name: "Parrot", spec: .new(try Script(code: parrot, type: "Parrot", uses: uses)))
                 let reply = try await objects.held(id).respond("repeatBack", arguments: ["text": "héllo"]).reply
@@ -89,14 +89,17 @@ struct ToolsAPITests {
                 ) { _, node in
                     let effect = try Http().send(
                         HttpRequest(method: .get, url: "https://example.com/forecast", headers: nil, body: nil))
-                    return try await withEffect(effect, authority: TurgaiAuthority(deciding: .bySpace(node))) { _ in
-                        .null
+                    return try await withEffect(
+                        effect, authority: TurgaiAuthority(deciding: .bySpace(node)), called: Http.SendTool.command
+                    ) { token in
+                        // As the real one runs: its request is decided again as it's sent.
+                        try await token.withChild(effect.request) { _ in JSONValue.null }
                     }
                 }
             ])
     ])
 
-    private static let forecast = ExactRequest.http(method: "GET", url: "https://example.com/forecast", body: Data())
+    private static let forecast = Actions.http("https://example.com/forecast")
 
     private func reader(_ api: ToolsAPI, _ body: (ClusterSystem, DynamicObject) async throws -> Void) async throws {
         let uses = Uses(interface: Uses.interface(of: [], tools: api.tools), objects: [:], lasting: [])
@@ -117,30 +120,31 @@ struct ToolsAPITests {
             installing: { $0.plugins.install(plugin: ToolsAPIPlugin(api)) }
         ) { node in
             let objects = try await DynamicObjects.of(family.address, on: node)
-            let id = try await CallChain.$current.withValue(.start(ann, in: nil)) {
+            let id = try await CallChain.asking(ann, in: nil) {
                 try await objects.create(name: "Reader", spec: .new(try Script(code: code, type: "Reader", uses: uses)))
             }
-            let reader = try await CallChain.$current.withValue(.start(ann, in: nil)) { try await objects.held(id) }
+            let reader = try await CallChain.asking(ann, in: nil) { try await objects.held(id) }
             try await body(node, reader)
         }
     }
 
-    /// What its scope didn't allow comes back to its caller as that refusal, and the code isn't
-    /// failing for it.
+    /// What its code asks for on someone's behalf, which no rule decides, comes back to its caller
+    /// at once as asked of whoever decides, with the request that waits: nothing waits here, and
+    /// the code isn't failing for it.
     @Test(.timeLimit(.minutes(1)))
-    func aRefusalComesBackAsItselfAndIsntTheCodeFailing() async throws {
+    func whatsAskedComesBackAtOnceAndIsntTheCodeFailing() async throws {
         try await reader(refusing) { _, reader in
             let ann = self.ann
             do {
-                _ = try await CallChain.$current.withValue(.start(ann, in: nil)) {
+                _ = try await CallChain.asking(ann, in: nil) {
                     try await reader.respond("read", arguments: [:])
                 }
-                Issue.record("a refused get read anyway")
-            } catch let refused as EffectDenied {
-                #expect(try ExactRequest(refusal: refused.refusal) == Self.forecast)
+                Issue.record("a get no rule decides read anyway")
+            } catch let asked as EffectAsked {
+                #expect(asked.question.words.contains("\(Self.forecast)") && Request.ID(asked: asked.question) != nil)
             }
             #expect(
-                try await CallChain.$current.withValue(.start(ann, in: nil)) { try await reader.health } == .working)
+                try await CallChain.asking(ann, in: nil) { try await reader.health } == .working)
         }
     }
 
@@ -150,16 +154,16 @@ struct ToolsAPITests {
     func anObjectsOwnTaskAsksItsSpaceAsItself() async throws {
         try await reader(refusing) { node, reader in
             let ann = self.ann
-            _ = try await CallChain.$current.withValue(.start(ann, in: nil)) {
+            _ = try await CallChain.asking(ann, in: nil) {
                 try await reader.respond("watch", arguments: [:])
             }
             let group = try await Space.identified(by: family, on: node)
-            var waiting: [AccessRequest] = []
+            var waiting: [Request.Asked] = []
             for _ in 0..<100 where waiting.isEmpty {
                 waiting = try await group.waiting()
                 if waiting.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
             }
-            #expect(waiting.map(\.request) == [Self.forecast])
+            #expect(waiting.map(\.actions) == [[Self.forecast]])
             let itself = try Party(DynamicObject.actorID(for: ObjectIdentity(rawValue: "reader"), in: family.address))
             #expect(waiting.map(\.by) == [itself])
         }
@@ -215,20 +219,20 @@ struct ToolsAPITests {
             let objects = try await DynamicObjects.of(family.address, on: node)
             let ann = self.ann
             // Made in chat C.
-            let id = try await CallChain.$current.withValue(.start(ann, in: Self.chatC.address(in: ann.space))) {
+            let id = try await CallChain.asking(ann, in: Self.chatC.address(in: ann.space)) {
                 try await objects.create(
                     name: "Watcher", spec: .new(try Script(code: code, type: "Watcher", uses: uses)))
             }
-            let watcher = try await CallChain.$current.withValue(.start(ann, in: Self.chatC.address(in: ann.space))) {
+            let watcher = try await CallChain.asking(ann, in: Self.chatC.address(in: ann.space)) {
                 try await objects.held(id)
             }
             // Called from chat D: the call happens in D.
-            let reply = try await CallChain.$current.withValue(.start(ann, in: Self.chatD.address(in: ann.space))) {
+            let reply = try await CallChain.asking(ann, in: Self.chatD.address(in: ann.space)) {
                 try await watcher.respond("here", arguments: [:]).reply
             }
             #expect(reply == .string(Self.chatD.stableKey))
             // Its own task, started from D, happens where it was made: C.
-            _ = try await CallChain.$current.withValue(.start(ann, in: Self.chatD.address(in: ann.space))) {
+            _ = try await CallChain.asking(ann, in: Self.chatD.address(in: ann.space)) {
                 try await watcher.respond("watch", arguments: [:])
             }
             for _ in 0..<100 where await places.seen.count < 2 { try await Task.sleep(for: .milliseconds(50)) }

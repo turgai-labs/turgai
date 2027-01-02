@@ -94,7 +94,7 @@ extension TurgaiMainWebApp {
             let input = try await body(ModelsRequest.self, of: request, context: context)
             var saved: AgentProviderConfiguration?
             if let space = input.spaceID.flatMap(TurgaiSpaces.SpaceID.init), let id = input.botID,
-                let bot = TurgaiAgents.BotID(id.rawValue)
+                let bot = TurgaiAgents.BotID(role: id.rawValue)
             {
                 saved = try await Space.identified(by: space, on: dependencies.system).bots(for: person)
                     .first { $0.id == bot }?.model.location
@@ -307,7 +307,7 @@ extension TurgaiMainWebApp {
             guard let startedIn = TurgaiSpaces.SpaceID(input.spaceID) else { return noSuchSpace() }
             let bot: TurgaiAgents.BotID?
             if let written = input.botID {
-                guard let id = TurgaiAgents.BotID(written.rawValue) else { return noSuchBot() }
+                guard let id = TurgaiAgents.BotID(role: written.rawValue) else { return noSuchBot() }
                 bot = id
             } else {
                 bot = nil
@@ -643,7 +643,7 @@ extension TurgaiMainWebApp {
             async throws -> (Space, TurgaiAgents.Bot)?
         {
             guard let id = spaceID(in: context),
-                let bot = context.parameters.get("bot").flatMap({ TurgaiAgents.BotID($0) })
+                let bot = context.parameters.get("bot").flatMap({ TurgaiAgents.BotID(role: $0) })
             else { return nil }
             let space = try await Space.identified(by: id, on: system)
             guard let found = try await space.bots(for: person).first(where: { $0.id == bot }) else { return nil }
@@ -925,7 +925,7 @@ extension TurgaiMainWebApp {
                 let space = try await Space.identified(by: id, on: system)
                 let scope = try await space.scope(of: person)
                 // Asked on the person's behalf, as the list is: one they may not read isn't found.
-                let card = try await CallChain.$current.withValue(.start(scope, in: nil)) { () async throws -> Card? in
+                let card = try await CallChain.asking(scope, in: nil) { () async throws -> Card? in
                     // A made object's card is its own: read from it, by its id.
                     if let made = try await DynamicObjects.of(reachedBy: try await id.reference(on: system), on: system)
                         .existing(ObjectIdentity(rawValue: handle))
@@ -960,7 +960,7 @@ extension TurgaiMainWebApp {
                 let made = try await DynamicObject.identified(
                     by: ObjectIdentity(rawValue: object), reachedBy: try await id.reference(on: system), on: system)
                 do {
-                    try await CallChain.$current.withValue(.start(scope, in: nil)) {
+                    try await CallChain.asking(scope, in: nil) {
                         try await made.share(with: .everyone, level)
                     }
                 } catch is NotAllowed {
@@ -1531,6 +1531,7 @@ extension TurgaiModels.Message {
             asking: message.asking.map(TurgaiModels.AccessRequest.init),
             buttons: message.actions.map { MessageButton(label: $0.label, command: $0.command) },
             answered: message.answered.map { RequestAnswer($0.answer.public, by: ParticipantRef(.person($0.by))) },
+            closed: message.closed.map(\.public),
             seenBy: seenBy,
             at: message.at)
     }
@@ -1696,12 +1697,16 @@ private actor HTMLChatSocketWriter {
         switch event {
         case .said(let message):
             let shown = TurgaiModels.Message(message, author: try await author(of: message, names: names))
-            try await write(ChatLiveFragment.said(shown, to: viewer.key))
+            // What it asks is shown as what's asked, with its answers, in place of its words.
             if let request = message.asking, !message.actions.isEmpty {
                 try await write(ChatLiveFragment.accessRequested(.init(request)))
+            } else {
+                try await write(ChatLiveFragment.said(shown, to: viewer.key))
             }
         case .settled(_, let request, let answer, _):
-            try await write(ChatLiveFragment.accessAnswered(request.id.rawValue, answer: answer.public))
+            try await write(ChatLiveFragment.accessAnswered(.init(request), answer: answer.public))
+        case .closed(_, let request, let closing):
+            try await write(ChatLiveFragment.accessClosed(.init(request), closing: closing.public))
         case .reset:
             try await write(ChatLiveFragment.cleared())
         case .frame, .withdrawn, .seen, .stopped, .joined, .left, .deleted:
@@ -1772,7 +1777,7 @@ private func runHTMLChatSocket(
         case .answer(let id, let answer):
             // Its space decides whose answer counts.
             do {
-                try await conversation.reached(on: system).answer(AccessRequestID(id), answer.domain, by: userID)
+                try await conversation.reached(on: system).answer(TurgaiCalls.Request.ID(id), answer.domain, by: userID)
             } catch {
                 system.log.warning("An answer wasn't taken", metadata: ["request": "\(id)", "error": "\(error)"])
             }
@@ -1831,6 +1836,10 @@ struct PublicChatEvent: Sendable {
                 payload: .settled(
                     conversationID: publicConversationID, requestID: request.id.rawValue, answer: answer.public,
                     by: ParticipantRef(.person(person))))
+        case .closed(_, let request, let closing):
+            self.event = .init(
+                payload: .closed(
+                    conversationID: publicConversationID, requestID: request.id.rawValue, closing: closing.public))
         case .reset:
             self.event = .init(
                 payload: .notice(
@@ -1847,33 +1856,46 @@ struct PublicChatEvent: Sendable {
 }
 
 extension TurgaiModels.AccessAnswer {
-    var domain: TurgaiCalls.AccessAnswer {
+    var domain: TurgaiCalls.Request.Answer {
         switch self {
         case .once: .once
         case .always: .always
         case .everyone: .everyone
         case .no: .no
+        case .never: .never
         }
     }
 }
 
-extension TurgaiCalls.AccessAnswer {
+extension TurgaiCalls.Request.Answer {
     var `public`: TurgaiModels.AccessAnswer {
         switch self {
         case .once: .once
         case .always: .always
         case .everyone: .everyone
         case .no: .no
+        case .never: .never
+        }
+    }
+}
+
+extension TurgaiCalls.Request.Closing {
+    /// It, as the API says it.
+    var `public`: TurgaiModels.RequestClosing {
+        switch self {
+        case .satisfied: .satisfied
+        case .withdrawn: .withdrawn
         }
     }
 }
 
 extension TurgaiModels.AccessRequest {
     /// A request as a client shows it: exactly what was asked for, as people read it.
-    init(_ request: TurgaiCalls.AccessRequest) {
+    init(_ request: TurgaiCalls.Request.Asked) {
         self.init(
-            id: request.id.rawValue, request: request.request.description,
-            fromNowOn: Grant(covering: request.request).description)
+            id: request.id.rawValue, requests: request.actions.map(\.description),
+            lasting: request.grants.map(\.description), through: request.through.map { "\($0)" },
+            throughName: request.named)
     }
 }
 
