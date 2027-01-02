@@ -115,7 +115,7 @@
       "location" : "https://github.com/turgai-labs/doppel.git",
       "state" : {
         "branch" : "main",
-        "revision" : "80c8fb35e481302f29fb8cd38c16edcf8c5c4a7b"
+        "revision" : "01893bfbb54e8b7c77a79df7d8dfcd4df3558740"
       }
     },
     {
@@ -143,6 +143,15 @@
       "state" : {
         "revision" : "c3c9534a38895f13a6fd929ea18619c97f889631",
         "version" : "1.6.1"
+      }
+    },
+    {
+      "identity" : "hail",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/akbashev/hail.git",
+      "state" : {
+        "branch" : "main",
+        "revision" : "c272190910b13ca7f2a1510443031dce713f353a"
       }
     },
     {
